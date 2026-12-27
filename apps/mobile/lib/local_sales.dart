@@ -232,7 +232,9 @@ class _LocalSalesWorkspaceState extends State<LocalSalesWorkspace> {
   }) {
     if (!_probe.enabled) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || !TickerMode.of(context) || !(current?.call() ?? true)) {
+      if (!mounted ||
+          !TickerMode.valuesOf(context).enabled ||
+          !(current?.call() ?? true)) {
         return;
       }
       _probe.record(metric, timer.elapsed);
@@ -246,7 +248,11 @@ class _LocalSalesWorkspaceState extends State<LocalSalesWorkspace> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Text(
-          '${kReleaseMode ? 'Release' : kProfileMode ? 'Profile' : 'Debug'} '
+          '${kReleaseMode
+              ? 'Release'
+              : kProfileMode
+              ? 'Profile'
+              : 'Debug'} '
           '· ${Platform.operatingSystem} ${Platform.operatingSystemVersion}',
         ),
         const Text(
