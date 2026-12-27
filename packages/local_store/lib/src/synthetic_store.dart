@@ -119,15 +119,19 @@ class SyntheticLocalStore {
 
   /// Do not regenerate the fixture on every warm start. A different fixture
   /// size is an explicit synthetic catalog replacement, never a draft reset.
-  Future<bool> ensureCatalog(int count) async {
-    if (count != 157 && count != 5000) throw ArgumentError.value(count);
+  Future<int> catalogCount() async {
     final row = await _db
         .customSelect(
           'SELECT COUNT(*) AS product_count FROM local_products WHERE $_where',
           variables: scope._variables,
         )
         .getSingle();
-    if (row.read<int>('product_count') == count) return true;
+    return row.read<int>('product_count');
+  }
+
+  Future<bool> ensureCatalog(int count) async {
+    if (count != 157 && count != 5000) throw ArgumentError.value(count);
+    if (await catalogCount() == count) return true;
     await seedCatalog(count);
     return false;
   }
