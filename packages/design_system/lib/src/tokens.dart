@@ -74,14 +74,15 @@ abstract final class PosTheme {
       'th' => 'NotoSansThai',
       _ => 'Inter',
     };
+    const fallbacks = [
+      'packages/pos_design_system/Inter',
+      'packages/pos_design_system/NotoSansLao',
+      'packages/pos_design_system/NotoSansThai',
+    ];
     TextStyle type(double size, [FontWeight weight = FontWeight.w400]) =>
         TextStyle(
           fontFamily: 'packages/pos_design_system/$family',
-          fontFamilyFallback: const [
-            'packages/pos_design_system/Inter',
-            'packages/pos_design_system/NotoSansLao',
-            'packages/pos_design_system/NotoSansThai',
-          ],
+          fontFamilyFallback: fallbacks,
           fontSize: size,
           fontWeight: weight,
           height: 1.45,
@@ -109,6 +110,8 @@ abstract final class PosTheme {
         );
     return ThemeData(
       useMaterial3: true,
+      fontFamily: 'packages/pos_design_system/$family',
+      fontFamilyFallback: fallbacks,
       brightness: brightness,
       colorScheme: colors,
       scaffoldBackgroundColor: canvas,
@@ -122,6 +125,7 @@ abstract final class PosTheme {
         headlineSmall: type(24, FontWeight.w600),
         titleLarge: type(20, FontWeight.w600),
         titleMedium: type(16, FontWeight.w600),
+        titleSmall: type(14, FontWeight.w500),
         bodyLarge: type(16),
         bodyMedium: type(16),
         bodySmall: type(12),

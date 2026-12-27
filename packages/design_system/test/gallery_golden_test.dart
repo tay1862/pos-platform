@@ -54,4 +54,17 @@ void main() {
       matchesGoldenFile('goldens/backoffice-lo-desktop.png'),
     );
   }, skip: !Platform.isLinux);
+
+  testWidgets('Lao desktop catalog headings use localized typography', (
+    tester,
+  ) async {
+    await showGallery(tester, const Size(1440, 900), backOffice: true);
+    await tester.tap(find.text('ເມນູ'));
+    await tester.pumpAndSettle();
+    expect(find.text('ສິນຄ້າ'), findsOneWidget);
+    await expectLater(
+      find.byType(Navigator),
+      matchesGoldenFile('goldens/catalog-lo-desktop.png'),
+    );
+  }, skip: !Platform.isLinux);
 }
