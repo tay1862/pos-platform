@@ -1,6 +1,6 @@
 # CORE-01 PostgreSQL foundation
 
-**Status: REVIEW.** Base `950fd0b528f6699bacf250fd42e870c3f83dc883`. Review branch target `core/core-01`. The patch manifest binds the proposed files to the base and records their hashes. [Issue #5](https://github.com/tay1862/pos-platform/issues/5) records the authorized development sequence. Gate A remains open and FND-03/FND-04 physical evidence remains NOT_RUN.
+**Status VERIFIED (database foundation).** See the acceptance record below. Base `950fd0b528f6699bacf250fd42e870c3f83dc883`. Review branch target `core/core-01`. The patch manifest binds the proposed files to the base and records their hashes. [Issue #5](https://github.com/tay1862/pos-platform/issues/5) records the authorized development sequence. Gate A remains open and FND-03/FND-04 physical evidence remains NOT_RUN.
 
 ## Change scope
 
@@ -68,3 +68,17 @@ The original suite independently passed in a clean PostgreSQL 17.12 cluster; tar
 The combined development candidate builds on exact FND-03/04 software integration `88f552cb65dd48c9474059239b7066ee2f88bb2a` (PR #6); only the overlapping foundation workflow and backlog were combined, retaining both local/printing lock scans and all original strict jobs. The raster job uses existing path filters without a branch-name restriction. This candidate's hosted CI is still NOT_RUN at the time of this record; require actual final exact commit CI before CORE-01 is VERIFIED. FND-03/04 remain REVIEW, Gate A OPEN, physical NOT_RUN. No deployment or release approval.
 
 Carry forward these specifically documented later-task transaction invariants: CORE-02/03 owner recovery/session revocation, scoped auth/role and station checks; OPS-01 stable unit identity and no committed ticket hard-delete; OPS-03 outbox identity/committed cursor and OPS-07 lease transitions; FIN-02/03 receipt-series type/cross-row numbering and exact ledger invariants. None is claimed tested by CORE-01.
+
+## Acceptance on the combined development branch
+
+Reviewed source commit `b0b9ec0c64e5b91ee79cefe0f3d6fe9c2eb07749` in the GitHub draft [PR #8](https://github.com/tay1862/pos-platform/pull/8). The PR merge ref and the source head both resolve to tree `e0952f9d4cc6955ed0fa17b0c90e4d795681fe18`. The earlier independent source review, the corrected regressions, and the completed hosted results below satisfy CORE-01's database acceptance evidence.
+
+| Check | Observed result |
+|---|---|
+| Foundation CI on the exact source | Four successful jobs. Rust format, Clippy, unit test and build, contract checks, PostgreSQL smoke test, Android and web builds, Xcode 26.3 unsigned iOS simulator build, and security scans. [Run 52110509031](https://github.com/tay1862/pos-platform/actions/runs/52110509031) |
+| CORE-01 migrations and isolation in the server job | PostgreSQL 17.12 with SQLx CLI 0.9.1. The actual command was `python tests/integration/core01_postgres.py`. All four groups passed: 69-table clean and FND-01 retained-data upgrade with repeat no-op and health recovery, modified checksum rejection and failed migration rollback, direct-login role/transaction scope and composite/history constraints, synthetic dump/restore and SQLx ledger. [Job log](https://github.com/tay1862/pos-platform/actions/runs/52110509031/job/161132179573) |
+| Foundation software on the same commit | SQLite and native Drift tests and generated-output check passed. Five offline raster tests passed. The branch-specific device artifact job was skipped. [Local store](https://github.com/tay1862/pos-platform/actions/runs/52110508970) · [Raster](https://github.com/tay1862/pos-platform/actions/runs/52110508943) · [Skipped device job](https://github.com/tay1862/pos-platform/actions/runs/52110508944) |
+| Local audit of reviewed source | `git diff --check origin/foundation/integration-review..HEAD`, `actionlint`, `python tests/integration/foundation.py contracts`, and `python3 tests/integration/fnd03_sqlite_schema.py` passed. The last command passed 10/10 cases. |
+| Local clean PostgreSQL rerun | Fresh PostgreSQL 17.12 with SCRAM host logins and SQLx 0.9.1. All four migration and isolation groups passed again. The API returned HTTP 200 on both probes against the migrated FND-01 database. Rust format, locked lint, tests and build also passed. [Console evidence](CORE-01-validation.txt) |
+
+CORE-01 is VERIFIED in the development branch for schema, persistence and database isolation. The acceptance does not cover API identity and authorization, physical device or printer gates, production data or deployment. FND-03 and FND-04 stay in REVIEW and actual physical checks remain pending. CORE-02 has a verified CORE-01 dependency under the [owner’s existing development-sequencing decision](https://github.com/tay1862/pos-platform/issues/5#issuecomment-8120108241).

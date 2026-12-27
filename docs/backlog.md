@@ -2,6 +2,8 @@
 
 The [Master Blueprint §§14–15](blueprint/POS_Master_Blueprint_v1.0.md#14-development-roadmap-and-ai-task-backlog--ແຜນພັດທະນາ) defines the task IDs, dependency graph and acceptance criteria below. Use [AGENTS.md](../AGENTS.md) and the [ADR register](adr/README.md) for every task.
 
+[Project progress](progress.md) compares GitHub `main`, active draft branches and verified evidence. FND-03 and FND-04 stay in REVIEW while physical evidence is pending. The [owner’s sequencing decision](https://github.com/tay1862/pos-platform/issues/5#issuecomment-8120108241) allows dependency-eligible software work while Gate A stays open.
+
 | Status | Meaning |
 |---|---|
 | TODO | Scheduled under the blueprint and work has yet to start. |
@@ -18,7 +20,7 @@ Check each listed dependency and the relevant gate before implementation. Record
 | [FND-02](qa/FND-02.md) | Flutter / FND-01 | Shared Flutter design system and interactive gallery. See the QA record for the rendered gallery and verified hosted test/build evidence; physical QA remains separate. | VERIFIED |
 | [FND-03](qa/FND-03.md) | Flutter+QA / FND-02 | Local catalog 157 fixture, cached search/cart/Drift, release profiling; p95 local targets and kill/restart draft recovery. | REVIEW |
 | [FND-04](qa/FND-04.md) | Flutter+QA / FND-01 | Identify M804 protocol; physical Android/iOS supported transport, Lao raster slip; document unsupported paths and fallback. | REVIEW |
-| [CORE-01](qa/CORE-01.md) | Rust / FND-01 | Complete versioned PostgreSQL migrations, composite keys, RLS/runtime roles. Clean/upgrade and isolation tests. | REVIEW |
+| [CORE-01](qa/CORE-01.md) | Rust / FND-01 | Complete versioned PostgreSQL migrations, composite keys, RLS/runtime roles. Clean/upgrade and isolation tests. | VERIFIED |
 | CORE-02 | Rust / CORE-01 | Owner auth/recovery, employee activation/PIN/session/revoke; verify one-time code, rate limits, secure rotation. | TODO |
 | CORE-03 | Rust / CORE-02 | Three roles, individual grants, station scope, exact approval, last owner; table-driven permission tests. | TODO |
 | CORE-04 | Rust / CORE-01, CORE-03 | Catalog/price/options/tax/station routes/version and availability; snapshot historical-price tests. | TODO |
