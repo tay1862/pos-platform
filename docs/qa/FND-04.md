@@ -14,7 +14,7 @@ Official technical references:
 
 ## Software preparation
 
-`packages/printing` contains an offline-only synthetic Flutter multilingual slip renderer and pure Dart one-bit legacy ESC/POS raster band encoder, no printer transport/status or automatic send. Candidate widths 384/512/576 dots, explicit 1–10 unique fixture sequence, visibly NOT A SALE in Lao/EN/Thai, long modifier wrapping, integer LAK example and edge marks; bit framing validated by planned pure unit tests. No cutter, drawer or device reset command. Actual Flutter font/image tests written but **not run yet**; toolchain/lock bootstrap pending. The bytes are a candidate only, not physically printed evidence.
+`packages/printing` contains an offline-only synthetic Flutter multilingual slip renderer and pure Dart one-bit legacy ESC/POS raster band encoder, no printer transport/status or automatic send. Candidate widths 384/512/576 dots, explicit 1–10 unique fixture sequence, visibly NOT A SALE in Lao/EN/Thai, long modifier wrapping, integer LAK example and edge marks; bit framing validated by planned pure unit tests. No cutter, drawer or device reset command. Actual Flutter font/image tests written but **not run yet**. Hosted targeted run 52063379421 reached pinned Flutter/Dart, resolved and retained the lockfile, and formatted four Dart files. Static analysis stopped on one curly-braces style lint in test_slip.dart:115 before tests. The CI snapshot artifact 17957007812 was retrieved, SHA-256 verified, and its formatted sources plus lockfile retained; the single missing braces issue was fixed. Re-run pending; no test pass claimed. The bytes are a candidate only, not physically printed evidence.
 
 ## Owner evidence needed — safe sequence
 
