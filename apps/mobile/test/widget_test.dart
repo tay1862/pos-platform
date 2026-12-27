@@ -73,9 +73,17 @@ void main() {
     expect(find.text('2 ລາຍການ'), findsOneWidget);
     final cards = find.byType(PosProductCard);
     final viewport = tester.getRect(find.byType(GridView));
-    final fullyVisible = [
-      for (var i = 0; i < cards.evaluate().length; i++) tester.getRect(cards.at(i)),
-    ].where((rect) => rect.top >= viewport.top - .1 && rect.bottom <= viewport.bottom + .1).toList();
+    final fullyVisible =
+        [
+              for (var i = 0; i < cards.evaluate().length; i++)
+                tester.getRect(cards.at(i)),
+            ]
+            .where(
+              (rect) =>
+                  rect.top >= viewport.top - .1 &&
+                  rect.bottom <= viewport.bottom + .1,
+            )
+            .toList();
     expect(fullyVisible.length, greaterThanOrEqualTo(12));
     final firstTwelve = fullyVisible.take(12).toList();
     expect(firstTwelve.map((r) => r.left.round()).toSet(), hasLength(3));
