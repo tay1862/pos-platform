@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:math';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path_provider/path_provider.dart';
@@ -11,6 +12,7 @@ import 'package:pos_local_store/pos_local_store.dart';
 import 'package:pos_localization/pos_localization.dart';
 
 import 'local_performance.dart';
+import 'local_search_benchmark.dart';
 
 typedef SalesSessionOpener = Future<LocalSalesSession> Function(GalleryRole);
 typedef DraftTarget = ({String? ticketId, String? newName});
@@ -154,6 +156,8 @@ class _LocalSalesWorkspaceState extends State<LocalSalesWorkspace> {
   int _pending = 0;
   int _queryVersion = 0;
   int _fixtureSize = 0;
+  bool _benchmarkRunning = false;
+  FixtureSearchReport? _benchmarkReport;
   Future<void> _tail = Future.value();
 
   @override
@@ -208,27 +212,123 @@ class _LocalSalesWorkspaceState extends State<LocalSalesWorkspace> {
     }
   }
 
-  Future<void> _query(String query) async {
+  Future<bool> _query(
+    String query, {
+    LocalPerformanceProbe? benchmarkProbe,
+    int? expectedCount,
+  }) async {
     final session = _session;
-    if (session == null) return;
+    if (session == null || (_benchmarkRunning && benchmarkProbe == null)) {
+      return false;
+    }
     final version = ++_queryVersion;
     final timer = Stopwatch()..start();
     try {
       final data = await session.store.search(query);
-      if (mounted && version == _queryVersion) {
-        setState(() {
-          _products = data;
-          _searchFailed = false;
-        });
+      if (!mounted || version != _queryVersion) return false;
+      setState(() {
+        _products = data;
+        _searchFailed = false;
+      });
+      if (benchmarkProbe == null) {
         _afterFrame(
           LocalMetric.searchToFrame,
           timer,
           current: () => version == _queryVersion,
         );
+        return true;
       }
+      if (data.length != expectedCount) return false;
+      final frame = Completer<bool>();
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (frame.isCompleted) return;
+        final valid =
+            mounted &&
+            TickerMode.valuesOf(context).enabled &&
+            _benchmarkRunning &&
+            version == _queryVersion;
+        if (valid) {
+          benchmarkProbe.record(LocalMetric.searchToFrame, timer.elapsed);
+        }
+        frame.complete(valid);
+      });
+      // A hidden/suspended surface cannot supply valid frame evidence.
+      return await frame.future.timeout(
+        const Duration(seconds: 3),
+        onTimeout: () {
+          if (!frame.isCompleted) frame.complete(false);
+          return false;
+        },
+      );
     } catch (_) {
       if (mounted && version == _queryVersion) {
         setState(() => _searchFailed = true);
+      }
+      return false;
+    }
+  }
+
+  Future<void> _runSearchBenchmark() async {
+    final session = _session;
+    if (!_probe.enabled ||
+        session == null ||
+        _benchmarkRunning ||
+        _loading ||
+        _pending != 0 ||
+        (_fixtureSize != 157 && _fixtureSize != 5000)) {
+      return;
+    }
+    final size = _fixtureSize;
+    final originalQuery = _search.text;
+    final originalGroup = _group;
+    final inputs = fixtureSearchCases(size);
+    final samples = LocalPerformanceProbe(enabled: true);
+    var completed = 0;
+    setState(() {
+      _benchmarkRunning = true;
+      _benchmarkReport = null;
+      _group = null;
+      ++_queryVersion;
+    });
+    try {
+      // Let the QA sheet close before measuring only the Sales view.
+      await Future<void>.delayed(const Duration(milliseconds: 400));
+      completed = await runFixtureSearchCases(inputs, (testCase) async {
+        if (!mounted || !TickerMode.valuesOf(context).enabled) return false;
+        _search.text = testCase.query;
+        return _query(
+          testCase.query,
+          benchmarkProbe: samples,
+          expectedCount: testCase.expectedCount,
+        );
+      });
+    } finally {
+      // Restore the user's original search without adding a timing sample.
+      if (mounted) {
+        try {
+          final originalProducts = await session.store.search(originalQuery);
+          if (mounted) {
+            _search.text = originalQuery;
+            setState(() {
+              _products = originalProducts;
+              _searchFailed = false;
+            });
+          }
+        } catch (_) {
+          if (mounted) setState(() => _searchFailed = true);
+        }
+      }
+      if (mounted) {
+        setState(() {
+          _group = originalGroup;
+          _benchmarkRunning = false;
+          _benchmarkReport = FixtureSearchReport(
+            fixtureCount: size,
+            expectedSamples: inputs.length,
+            completed: completed,
+            probe: samples,
+          );
+        });
       }
     }
   }
@@ -254,6 +354,7 @@ class _LocalSalesWorkspaceState extends State<LocalSalesWorkspace> {
     if (!_probe.enabled ||
         session == null ||
         _pending != 0 ||
+        _benchmarkRunning ||
         _loading ||
         count == _fixtureSize) {
       return Future.value();
@@ -279,6 +380,7 @@ class _LocalSalesWorkspaceState extends State<LocalSalesWorkspace> {
           _target = target;
           _fixtureSize = products.length;
           _group = null;
+          _benchmarkReport = null;
         });
       } catch (_) {
         if (mounted) setState(() => _writeFailed = true);
@@ -322,6 +424,39 @@ class _LocalSalesWorkspaceState extends State<LocalSalesWorkspace> {
                     unawaited(_changeFixture(count));
                   },
           ),
+        PosButton(
+          'Run 120 automated searches',
+          kind: PosButtonKind.secondary,
+          onPressed: _pending != 0 || _benchmarkRunning
+              ? null
+              : () {
+                  Navigator.of(sheet).pop();
+                  unawaited(_runSearchBenchmark());
+                },
+        ),
+        if (_benchmarkReport case final report?) ...[
+          Text(
+            'Automated searches: ${report.completed}/${report.expectedSamples} '
+            '${report.complete ? 'complete' : 'INCOMPLETE'}',
+          ),
+          if (report.probe.summary(LocalMetric.searchToFrame) case final stats?)
+            Text(
+              'p50 ${stats.p50.toStringAsFixed(1)} ms · '
+              'p95 ${stats.p95.toStringAsFixed(1)} ms · '
+              'p99 ${stats.p99.toStringAsFixed(1)} ms',
+            ),
+          PosButton(
+            'Copy automated report (raw samples)',
+            kind: PosButtonKind.secondary,
+            onPressed: () {
+              unawaited(Clipboard.setData(ClipboardData(text: report.export(
+                build: const String.fromEnvironment('POS_BUILD_SHA', defaultValue: 'unrecorded'),
+                os: '${Platform.operatingSystem} ${Platform.operatingSystemVersion}',
+                mode: kReleaseMode ? 'release' : kProfileMode ? 'profile' : 'debug',
+              ))));
+            },
+          ),
+        ],
         const Text(
           'Framework post-frame timings, not physical display latency. '
           'Cached open excludes first-time seed. Use release/profile results.',
@@ -566,7 +701,9 @@ class _LocalSalesWorkspaceState extends State<LocalSalesWorkspace> {
         .toList();
     final count = _lines.fold<int>(0, (n, line) => n + line.quantity);
     final total = _lines.fold<int>(0, (n, line) => n + line.totalLak);
-    return LayoutBuilder(
+    return AbsorbPointer(
+      absorbing: _benchmarkRunning,
+      child: LayoutBuilder(
       builder: (context, bounds) {
         final list =
             _list || bounds.maxWidth < 335 || PosCompact.largeText(context);
@@ -656,6 +793,8 @@ class _LocalSalesWorkspaceState extends State<LocalSalesWorkspace> {
                 ),
             ],
           ),
+          if (_benchmarkRunning)
+            const Text('QA: automated searches running…'),
           if (_searchFailed)
             Text(
               context.tr(
@@ -726,6 +865,7 @@ class _LocalSalesWorkspaceState extends State<LocalSalesWorkspace> {
           ],
         );
       },
+      ),
     );
   }
 }
