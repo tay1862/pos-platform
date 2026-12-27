@@ -10,6 +10,13 @@ environment:
 dependencies:
   pos_design_system:
     path: ../../packages/design_system
+  pos_local_store:
+    path: ../../packages/local_store
+  pos_localization:
+    path: ../../packages/localization
+  path_provider: 2.1.7
+  material_ui: 1.14.0
+  lucide_icons_flutter: 4.0.5
   flutter:
     sdk: flutter
 
