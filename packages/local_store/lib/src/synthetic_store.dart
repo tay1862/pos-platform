@@ -117,6 +117,21 @@ class SyntheticLocalStore {
   static String _productId(int i) =>
       '00000001-0000-4000-8000-${i.toString().padLeft(12, '0')}';
 
+  /// Do not regenerate the fixture on every warm start. A different fixture
+  /// size is an explicit synthetic catalog replacement, never a draft reset.
+  Future<void> ensureCatalog(int count) async {
+    if (count != 157 && count != 5000) throw ArgumentError.value(count);
+    final row = await _db
+        .customSelect(
+          'SELECT COUNT(*) AS product_count FROM local_products WHERE $_where',
+          variables: scope._variables,
+        )
+        .getSingle();
+    if (row.read<int>('product_count') != count) {
+      await seedCatalog(count);
+    }
+  }
+
   /// Fixture replacement is scoped, atomic, and never deletes local drafts.
   Future<void> seedCatalog(int count) async {
     if (count != 157 && count != 5000) throw ArgumentError.value(count);
@@ -232,6 +247,26 @@ class SyntheticLocalStore {
       ],
       updates: {_db.localDrafts},
     );
+  }
+
+  /// Stable fixture draft IDs can be opened repeatedly without resetting
+  /// acknowledged lines or reviving a quarantined draft.
+  Future<void> resumeOrCreateDraft(String draftId) async {
+    final now = DateTime.now().toUtc().millisecondsSinceEpoch;
+    await _db.transaction(() async {
+      await _db.customInsert(
+        "INSERT INTO local_drafts VALUES (?,?,?,?,NULL,NULL,'DRAFT',?,?) "
+        'ON CONFLICT(tenant_id,store_id,user_id,draft_id) DO NOTHING',
+        variables: [
+          ...scope._variables,
+          Variable<String>(_checkedId(draftId)),
+          Variable<int>(now),
+          Variable<int>(now),
+        ],
+        updates: {_db.localDrafts},
+      );
+      await _requireActive(draftId);
+    });
   }
 
   Future<void> _requireActive(String draftId) async {
