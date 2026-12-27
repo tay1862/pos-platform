@@ -160,7 +160,7 @@ class _LocalSalesWorkspaceState extends State<LocalSalesWorkspace>
   int _queryVersion = 0;
   int _fixtureSize = 0;
   ModalRoute<dynamic>? _route;
-  ValueListenable<bool>? _tickerEnabled;
+  ValueListenable<TickerModeData>? _tickerEnabled;
   SearchBenchmarkRun? _benchmark;
   List<CachedProduct>? _benchmarkProducts;
   String? _benchmarkQuery;
@@ -168,7 +168,7 @@ class _LocalSalesWorkspaceState extends State<LocalSalesWorkspace>
   bool get _benchmarkVisible =>
       WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed &&
       (_route?.isCurrent ?? false) &&
-      (_tickerEnabled?.value ?? false);
+      (_tickerEnabled?.value.enabled ?? false);
   FixtureSearchReport? _benchmarkReport;
   Future<void> _tail = Future.value();
 
@@ -190,7 +190,7 @@ class _LocalSalesWorkspaceState extends State<LocalSalesWorkspace>
       _route = route;
       if (route != null) widget.qaRoutes?.subscribe(this, route);
     }
-    final ticker = TickerMode.getNotifier(context);
+    final ticker = TickerMode.getValuesNotifier(context);
     if (ticker != _tickerEnabled) {
       _tickerEnabled?.removeListener(_onTickerModeChanged);
       _tickerEnabled = ticker..addListener(_onTickerModeChanged);
@@ -424,111 +424,113 @@ class _LocalSalesWorkspaceState extends State<LocalSalesWorkspace>
     return job;
   }
 
-  Future<void> _showMetrics() => posBottomSheet<bool>(
-    context,
-    'FND-03 QA timings (synthetic)',
-    (sheet) => Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Text(
-          '${kReleaseMode
-              ? 'Release'
-              : kProfileMode
-              ? 'Profile'
-              : 'Debug'} '
-          '· ${Platform.operatingSystem} ${Platform.operatingSystemVersion}',
-        ),
-        const Text(
-          'Build: ${String.fromEnvironment('POS_BUILD_SHA', defaultValue: 'unrecorded')}',
-        ),
-        Text('Fixture products: $_fixtureSize'),
-        const Text('Programmatic query to Flutter framework frame.'),
-        const Text(
-          'Switch fixture size; existing synthetic drafts are retained.',
-        ),
-        for (final count in [157, 5000])
-          PosButton(
-            '$count products',
-            kind: PosButtonKind.secondary,
-            onPressed: _fixtureSize == count || _pending != 0
-                ? null
-                : () {
-                    Navigator.of(sheet).pop();
-                    unawaited(_changeFixture(count));
-                  },
-          ),
-        PosButton(
-          'Run 120 automated searches',
-          kind: PosButtonKind.secondary,
-          onPressed: _pending != 0 || _benchmarkRunning
-              ? null
-              : () {
-                  Navigator.of(sheet).pop(true);
-                },
-        ),
-        if (_benchmarkReport case final report?) ...[
-          Text(
-            'Automated searches: ${report.completed}/${report.expectedSamples} '
-            '${report.complete ? 'complete' : 'INCOMPLETE'}',
-          ),
-          if (report.probe.summary(LocalMetric.searchToFrame) case final stats?)
+  Future<void> _showMetrics() =>
+      posBottomSheet<bool>(
+        context,
+        'FND-03 QA timings (synthetic)',
+        (sheet) => Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
             Text(
-              'p50 ${stats.p50.toStringAsFixed(1)} ms · '
-              'p95 ${stats.p95.toStringAsFixed(1)} ms · '
-              'p99 ${stats.p99.toStringAsFixed(1)} ms',
+              '${kReleaseMode
+                  ? 'Release'
+                  : kProfileMode
+                  ? 'Profile'
+                  : 'Debug'} '
+              '· ${Platform.operatingSystem} ${Platform.operatingSystemVersion}',
             ),
-          PosButton(
-            'Copy automated report (raw samples)',
-            kind: PosButtonKind.secondary,
-            onPressed: () {
-              unawaited(
-                Clipboard.setData(
-                  ClipboardData(
-                    text: report.export(
-                      build: const String.fromEnvironment(
-                        'POS_BUILD_SHA',
-                        defaultValue: 'unrecorded',
-                      ),
-                      os: '${Platform.operatingSystem} ${Platform.operatingSystemVersion}',
-                      mode: kReleaseMode
-                          ? 'release'
-                          : kProfileMode
-                          ? 'profile'
-                          : 'debug',
-                    ),
-                  ),
+            const Text(
+              'Build: ${String.fromEnvironment('POS_BUILD_SHA', defaultValue: 'unrecorded')}',
+            ),
+            Text('Fixture products: $_fixtureSize'),
+            const Text('Programmatic query to Flutter framework frame.'),
+            const Text(
+              'Switch fixture size; existing synthetic drafts are retained.',
+            ),
+            for (final count in [157, 5000])
+              PosButton(
+                '$count products',
+                kind: PosButtonKind.secondary,
+                onPressed: _fixtureSize == count || _pending != 0
+                    ? null
+                    : () {
+                        Navigator.of(sheet).pop();
+                        unawaited(_changeFixture(count));
+                      },
+              ),
+            PosButton(
+              'Run 120 automated searches',
+              kind: PosButtonKind.secondary,
+              onPressed: _pending != 0 || _benchmarkRunning
+                  ? null
+                  : () {
+                      Navigator.of(sheet).pop(true);
+                    },
+            ),
+            if (_benchmarkReport case final report?) ...[
+              Text(
+                'Automated searches: ${report.completed}/${report.expectedSamples} '
+                '${report.complete ? 'complete' : 'INCOMPLETE'}',
+              ),
+              if (report.probe.summary(LocalMetric.searchToFrame)
+                  case final stats?)
+                Text(
+                  'p50 ${stats.p50.toStringAsFixed(1)} ms · '
+                  'p95 ${stats.p95.toStringAsFixed(1)} ms · '
+                  'p99 ${stats.p99.toStringAsFixed(1)} ms',
                 ),
-              );
-            },
-          ),
-        ],
-        const Text(
-          'Framework post-frame timings, not physical display latency. '
-          'Cached open excludes first-time seed. Use release/profile results.',
+              PosButton(
+                'Copy automated report (raw samples)',
+                kind: PosButtonKind.secondary,
+                onPressed: () {
+                  unawaited(
+                    Clipboard.setData(
+                      ClipboardData(
+                        text: report.export(
+                          build: const String.fromEnvironment(
+                            'POS_BUILD_SHA',
+                            defaultValue: 'unrecorded',
+                          ),
+                          os: '${Platform.operatingSystem} ${Platform.operatingSystemVersion}',
+                          mode: kReleaseMode
+                              ? 'release'
+                              : kProfileMode
+                              ? 'profile'
+                              : 'debug',
+                        ),
+                      ),
+                    ),
+                  );
+                },
+              ),
+            ],
+            const Text(
+              'Framework post-frame timings, not physical display latency. '
+              'Cached open excludes first-time seed. Use release/profile results.',
+            ),
+            for (final metric in LocalMetric.values)
+              if (_probe.summary(metric) case final stats?)
+                Text(
+                  '${metric.name}: n=${stats.count}, '
+                  'p50 ${stats.p50.toStringAsFixed(1)} ms, '
+                  'p95 ${stats.p95.toStringAsFixed(1)} ms, '
+                  'p99 ${stats.p99.toStringAsFixed(1)} ms',
+                )
+              else
+                Text('${metric.name}: no samples'),
+            PosButton(
+              'Reset samples',
+              kind: PosButtonKind.secondary,
+              onPressed: () {
+                _probe.reset();
+                Navigator.of(sheet).pop();
+              },
+            ),
+          ],
         ),
-        for (final metric in LocalMetric.values)
-          if (_probe.summary(metric) case final stats?)
-            Text(
-              '${metric.name}: n=${stats.count}, '
-              'p50 ${stats.p50.toStringAsFixed(1)} ms, '
-              'p95 ${stats.p95.toStringAsFixed(1)} ms, '
-              'p99 ${stats.p99.toStringAsFixed(1)} ms',
-            )
-          else
-            Text('${metric.name}: no samples'),
-        PosButton(
-          'Reset samples',
-          kind: PosButtonKind.secondary,
-          onPressed: () {
-            _probe.reset();
-            Navigator.of(sheet).pop();
-          },
-        ),
-      ],
-    ),
-  ).then((shouldRun) async {
-    if (shouldRun == true && mounted) await _runSearchBenchmark();
-  });
+      ).then((shouldRun) async {
+        if (shouldRun == true && mounted) await _runSearchBenchmark();
+      });
 
   Future<void> _enqueue(Future<void> Function(LocalSalesSession) operation) {
     final session = _session;
@@ -929,10 +931,7 @@ class _LocalSalesWorkspaceState extends State<LocalSalesWorkspace>
         if (_benchmarkQuery case final query?)
           Text(query.isEmpty ? 'QA query: (empty)' : 'QA query: $query'),
         Expanded(
-          child: ExcludeFocus(
-            excluding: _benchmarkRunning,
-            child: sales,
-          ),
+          child: ExcludeFocus(excluding: _benchmarkRunning, child: sales),
         ),
       ],
     );

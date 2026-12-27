@@ -67,16 +67,17 @@ class SearchBenchmarkRun {
   }
 
   Future<T?> waitFor<T extends Object>(Future<T> operation) async {
-    final result = await Future.any<T?>([
-      operation,
-      _cancelled.future.then<T?>((_) => null),
-    ]).timeout(
-      timeout,
-      onTimeout: () {
-        cancel();
-        return null;
-      },
-    );
+    final result =
+        await Future.any<T?>([
+          operation,
+          _cancelled.future.then<T?>((_) => null),
+        ]).timeout(
+          timeout,
+          onTimeout: () {
+            cancel();
+            return null;
+          },
+        );
     return isCancelled ? null : result;
   }
 }
