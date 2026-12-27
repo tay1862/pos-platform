@@ -15,6 +15,14 @@ use crate::{
     owner_enrollment::normalize_email,
 };
 
+pub trait RecoveryMail: Send + Sync {
+    fn send_recovery_code(
+        &self,
+        address: &str,
+        code: &str,
+    ) -> impl Future<Output = Result<()>> + Send;
+}
+
 pub trait PasskeySetupMail: Send + Sync {
     fn send_setup_code(&self, address: &str, code: &str)
     -> impl Future<Output = Result<()>> + Send;
@@ -57,6 +65,27 @@ impl OwnerFactors {
 
     pub fn email(input: &str) -> Result<String> {
         normalize_email(input).map_err(|_| AuthError::InvalidRequest)
+    }
+
+    pub async fn hash_replacement_password(&self, password: String) -> Result<Zeroizing<String>> {
+        let password = Zeroizing::new(password);
+        if password.len() > 256 || password.chars().count() < 12 {
+            return Err(AuthError::InvalidRequest);
+        }
+        let slot = self
+            .hash_slots
+            .clone()
+            .try_acquire_owned()
+            .map_err(|_| AuthError::Unavailable)?;
+        tokio::task::spawn_blocking(move || {
+            let _slot = slot;
+            Argon2::default()
+                .hash_password(password.as_bytes())
+                .map(|hash| Zeroizing::new(hash.to_string()))
+                .map_err(|_| AuthError::Unavailable)
+        })
+        .await
+        .map_err(|_| AuthError::Unavailable)?
     }
 
     pub async fn verify_password(&self, password: String, verifier: Option<&str>) -> Result<bool> {

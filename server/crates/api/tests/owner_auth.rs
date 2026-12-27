@@ -11,8 +11,8 @@ use axum::{
     http::{HeaderMap, Method, Request, StatusCode, header},
 };
 use pos_application::{
-    authentication::Result,
-    owner_factors::{OwnerFactors, PasskeySetupMail},
+    authentication::{OpaqueToken, Result},
+    owner_factors::{OwnerFactors, PasskeySetupMail, RecoveryMail},
 };
 use pos_infrastructure::{device_auth::PgDeviceAuth, owner_auth::PgOwnerAuth};
 use serde_json::{Value, json};
@@ -37,17 +37,43 @@ const REFRESH: &str = "/v1/auth/refresh";
 const ACTIVATE: &str = "/v1/auth/activate";
 const ACTIVATION_CODES: &str = "/v1/activation-codes";
 const DEVICES: &str = "/v1/devices";
+const RECOVERY_CODE: &str = "/v1/auth/recovery/code";
+const RECOVERY_START: &str = "/v1/auth/recovery/start";
+const RECOVERY_COMPLETE: &str = "/v1/auth/recovery/complete";
+const REPLACEMENT_PASSWORD: &str = "a separate synthetic replacement phrase";
 const DEVICE_PIN: &str = "516209";
 const DEVICE_PEPPER: [u8; 32] = [12; 32];
 
 #[derive(Clone, Default)]
-struct Mail(Arc<Mutex<Option<String>>>);
+struct Mail(Arc<Mutex<Option<String>>>, Arc<tokio::sync::Notify>);
 
 impl PasskeySetupMail for Mail {
     async fn send_setup_code(&self, address: &str, code: &str) -> Result<()> {
         assert_eq!(address, EMAIL);
         self.0.lock().unwrap().replace(code.to_owned());
+        self.1.notify_one();
         Ok(())
+    }
+}
+
+impl RecoveryMail for Mail {
+    async fn send_recovery_code(&self, address: &str, code: &str) -> Result<()> {
+        self.send_setup_code(address, code).await
+    }
+}
+
+impl Mail {
+    async fn receive(&self) -> String {
+        tokio::time::timeout(std::time::Duration::from_secs(2), async {
+            loop {
+                if let Some(code) = self.0.lock().unwrap().take() {
+                    return code;
+                }
+                self.1.notified().await;
+            }
+        })
+        .await
+        .expect("receive synthetic mail")
     }
 }
 
@@ -581,9 +607,248 @@ async fn exercise_scope_and_rotation(app: &Router, admin: &PgPool, user: Uuid, s
     );
 }
 
+async fn owner_sign_in(app: &Router, key: &mut SoftPasskey, password: &str) -> Reply {
+    let challenge = post(app, LOGIN, json!({"email":EMAIL,"password":password})).await;
+    assert_eq!(challenge.status, StatusCode::OK, "{}", challenge.body);
+    let assertion = key
+        .do_authentication(
+            Url::parse(ORIGIN).unwrap(),
+            serde_json::from_value(challenge.body["data"]["options"].clone()).unwrap(),
+        )
+        .unwrap();
+    post(
+        app,
+        VERIFY,
+        json!({"login":challenge.body["data"]["login"],"credential":assertion}),
+    )
+    .await
+}
+
+async fn expire_recovery(admin: &PgPool, handle: &str) {
+    let hash = OpaqueToken::parse(handle).unwrap().hash();
+    let changed = sqlx::query("UPDATE pos_private.owner_recovery_attempts SET expires_at = now() - INTERVAL '1 second' WHERE handle_hash = $1")
+        .bind(hash.as_slice()).execute(admin).await.unwrap();
+    assert_eq!(changed.rows_affected(), 1);
+}
+
+async fn exercise_recovery(
+    app: &Router,
+    admin: &PgPool,
+    mail: &Mail,
+    owner: Uuid,
+    key: &mut SoftPasskey,
+) {
+    sqlx::query("UPDATE pos_private.owner_auth_limits SET window_end = now() - INTERVAL '1 second' WHERE kind = 'login_email'")
+        .execute(admin).await.unwrap();
+    let original = owner_sign_in(app, key, PASSWORD).await;
+    assert_eq!(original.status, StatusCode::OK, "{}", original.body);
+    let access = read_cookie(&original, "__Host-pos-owner", Some(900));
+    let refresh = read_cookie(&original, "__Host-pos-owner-refresh", None);
+    let csrf = send(
+        app,
+        Method::POST,
+        RECOVERY_CODE,
+        Some(OTHER_ORIGIN),
+        Some(access),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(csrf.status, StatusCode::UNAUTHORIZED);
+    let generated = send(
+        app,
+        Method::POST,
+        RECOVERY_CODE,
+        Some(ORIGIN),
+        Some(access),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(generated.status, StatusCode::OK, "{}", generated.body);
+    let backup = generated.body["data"]["recovery_code"].as_str().unwrap();
+    let unknown = post(
+        app,
+        RECOVERY_START,
+        json!({"email":"unlisted@example.test","recovery_code":backup}),
+    )
+    .await;
+    let wrong = post(
+        app,
+        RECOVERY_START,
+        json!({"email":EMAIL,"recovery_code":"not correct"}),
+    )
+    .await;
+    for rejected in [unknown, wrong] {
+        assert_eq!(rejected.status, StatusCode::ACCEPTED);
+        assert_eq!(rejected.body["data"]["status"], "recovery_requested");
+        assert_eq!(
+            rejected.body["data"]["recovery"].as_str().unwrap().len(),
+            43
+        );
+        assert!(mail.0.lock().unwrap().is_none());
+    }
+    let expired_begin = post(
+        app,
+        RECOVERY_START,
+        json!({"email":EMAIL,"recovery_code":backup}),
+    )
+    .await;
+    let expired_handle = expired_begin.body["data"]["recovery"].as_str().unwrap();
+    let expired_proof = mail.receive().await;
+    expire_recovery(admin, expired_handle).await;
+    let expired_mail = post(
+        app,
+        RECOVERY_COMPLETE,
+        json!({
+            "step":"prepare","recovery":expired_handle,"email_code":expired_proof,
+        }),
+    )
+    .await;
+    assert_eq!(expired_mail.status, StatusCode::UNAUTHORIZED);
+
+    let expired_registration = post(
+        app,
+        RECOVERY_START,
+        json!({"email":EMAIL,"recovery_code":backup}),
+    )
+    .await;
+    let proof = mail.receive().await;
+    let registration = post(app, RECOVERY_COMPLETE, json!({
+        "step":"prepare","recovery":expired_registration.body["data"]["recovery"],"email_code":proof,
+    })).await;
+    assert_eq!(registration.status, StatusCode::OK, "{}", registration.body);
+    let challenge = registration.body["data"]["registration"].as_str().unwrap();
+    expire_recovery(admin, challenge).await;
+    let key = SoftPasskey::new(true)
+        .do_registration(
+            Url::parse(ORIGIN).unwrap(),
+            serde_json::from_value(registration.body["data"]["options"].clone()).unwrap(),
+        )
+        .unwrap();
+    let expired_passkey = post(app, RECOVERY_COMPLETE, json!({
+        "step":"replace","registration":challenge,"credential":key,"password": REPLACEMENT_PASSWORD,
+    })).await;
+    assert_eq!(expired_passkey.status, StatusCode::UNAUTHORIZED);
+
+    let requested = post(
+        app,
+        RECOVERY_START,
+        json!({"email":EMAIL,"recovery_code":backup}),
+    )
+    .await;
+    assert_eq!(requested.status, StatusCode::ACCEPTED);
+    let proof = mail.receive().await;
+    assert!(!requested.body.to_string().contains(&proof));
+    let handle = &requested.body["data"]["recovery"];
+    let wrong = post(
+        app,
+        RECOVERY_COMPLETE,
+        json!({"step":"prepare","recovery":handle,"email_code":"wrong"}),
+    )
+    .await;
+    assert_eq!(wrong.status, StatusCode::UNAUTHORIZED);
+    let prepare = json!({"step":"prepare","recovery":handle,"email_code":proof});
+    let continued = post(app, RECOVERY_COMPLETE, prepare.clone()).await;
+    assert_eq!(continued.status, StatusCode::OK, "{}", continued.body);
+    assert_eq!(
+        post(app, RECOVERY_COMPLETE, prepare).await.status,
+        StatusCode::UNAUTHORIZED
+    );
+    assert!(!continued.headers.contains_key(header::SET_COOKIE));
+
+    let mut replacement = SoftPasskey::new(true);
+    let credential = replacement
+        .do_registration(
+            Url::parse(ORIGIN).unwrap(),
+            serde_json::from_value(continued.body["data"]["options"].clone()).unwrap(),
+        )
+        .unwrap();
+    let change = json!({"step":"replace","registration":continued.body["data"]["registration"],
+                        "credential":credential,"password":REPLACEMENT_PASSWORD});
+    let (first, second) = tokio::join!(
+        post(app, RECOVERY_COMPLETE, change.clone()),
+        post(app, RECOVERY_COMPLETE, change)
+    );
+    let (restored, replayed) = if first.status == StatusCode::OK {
+        (first, second)
+    } else {
+        (second, first)
+    };
+    assert_eq!(restored.status, StatusCode::OK, "{}", restored.body);
+    assert_eq!(replayed.status, StatusCode::UNAUTHORIZED);
+    assert_eq!(restored.body["data"]["status"], "recovered");
+    assert_ne!(restored.body["data"]["recovery_code"], backup);
+    assert_eq!(
+        read_cookie(&restored, "__Host-pos-owner", Some(0)),
+        "__Host-pos-owner="
+    );
+    assert_eq!(
+        read_cookie(&restored, "__Host-pos-owner-refresh", Some(0)),
+        "__Host-pos-owner-refresh="
+    );
+    assert_eq!(
+        send(app, Method::GET, ME, None, Some(access), Value::Null)
+            .await
+            .status,
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(
+        send(
+            app,
+            Method::POST,
+            REFRESH,
+            Some(ORIGIN),
+            Some(refresh),
+            Value::Null
+        )
+        .await
+        .status,
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(
+        post(app, LOGIN, json!({"email":EMAIL,"password":PASSWORD}))
+            .await
+            .status,
+        StatusCode::UNAUTHORIZED
+    );
+    let old = post(
+        app,
+        RECOVERY_START,
+        json!({"email":EMAIL,"recovery_code":backup}),
+    )
+    .await;
+    assert_eq!(old.status, StatusCode::ACCEPTED);
+    assert!(mail.0.lock().unwrap().is_none());
+    let limited = post(
+        app,
+        RECOVERY_START,
+        json!({"email":EMAIL,"recovery_code":backup}),
+    )
+    .await;
+    assert_eq!(limited.status, StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(limited.headers[header::RETRY_AFTER], "900");
+    let reset = owner_sign_in(app, &mut replacement, REPLACEMENT_PASSWORD).await;
+    assert_eq!(reset.status, StatusCode::OK, "{}", reset.body);
+    let new_access = read_cookie(&reset, "__Host-pos-owner", Some(900));
+    let identity = send(app, Method::GET, ME, None, Some(new_access), Value::Null).await;
+    assert_eq!(identity.body["data"]["user_id"], json!(owner));
+    let (version, memberships): (i64, i64) = sqlx::query_as(
+        "SELECT credential_version, (SELECT count(*) FROM pos.memberships WHERE user_id = $1)
+         FROM pos.owner_credentials WHERE user_id = $1",
+    )
+    .bind(owner)
+    .fetch_one(admin)
+    .await
+    .unwrap();
+    assert_eq!(version, 2);
+    assert_eq!(memberships, 2);
+    let recovered: i64 = sqlx::query_scalar("SELECT count(*) FROM pos_private.owner_auth_events WHERE user_id = $1 AND action = 'RECOVERY_COMPLETED'")
+        .bind(owner).fetch_one(admin).await.unwrap();
+    assert_eq!(recovered, 1);
+}
+
 #[tokio::test]
 #[ignore = "requires disposable real PostgreSQL roles from core02_enrollment_postgres.py"]
-async fn owner_passkey_web_sessions_and_scoped_device_management() {
+async fn owner_passkey_sessions_devices_and_two_proof_recovery() {
     let admin_url = env::var("CORE02_ADMIN_DSN").unwrap();
     let owner_url = env::var("CORE02_OWNER_DSN").unwrap();
     let admin = PgPool::connect(&admin_url).await.unwrap();
@@ -851,4 +1116,6 @@ async fn owner_passkey_web_sessions_and_scoped_device_management() {
     let throttled = password(&app).await;
     assert_eq!(throttled.status, StatusCode::TOO_MANY_REQUESTS);
     assert_eq!(throttled.headers[header::RETRY_AFTER], "900");
+
+    exercise_recovery(&app, &admin, &mail, account, &mut key).await;
 }

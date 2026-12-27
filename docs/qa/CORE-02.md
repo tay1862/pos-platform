@@ -1,6 +1,6 @@
 # CORE-02 identity and device sessions
 
-**Status IN_PROGRESS.** Branch `core/core-02` is based on [verified CORE-01](CORE-01.md) at `9bdc2c9533f67a49531242e3365da09584495445`. Software work follows the [owner’s sequencing decision](https://github.com/tay1862/pos-platform/issues/5#issuecomment-8120108241). Gate A stays open for physical testing.
+**Status REVIEW.** Branch `core/core-02` is based on [verified CORE-01](CORE-01.md) at `9bdc2c9533f67a49531242e3365da09584495445`. Software work follows the [owner’s sequencing decision](https://github.com/tay1862/pos-platform/issues/5#issuecomment-8120108241). Gate A stays open for physical testing.
 
 ## Owner email enrollment checkpoint
 
@@ -31,13 +31,19 @@ Apply `server/db/bootstrap-device-auth.sql` as the provisioning administrator be
 - `POST /v1/auth/mfa/enroll/start` consumes the setup code. `/v1/auth/mfa/enroll/complete` verifies WebAuthn registration with user verification and records the first passkey. Registration is restricted to accounts that have no passkey.
 - `POST /v1/auth/mfa/verify` verifies an assertion for the pinned HTTPS origin and RP ID. One-shot handle consumption and account locking prevent repeated session issuance. The browser receives `Secure`, `HttpOnly`, `SameSite=Strict` host cookies for a 15-minute access credential and an absolute 30-day session family. Tokens are stored as digests and omitted from response JSON. The browser starts without store scope. `/v1/auth/refresh` rotates both cookies, rejects the previous access token and revokes the family on refresh reuse. `/v1/auth/logout` revokes the family and clears both cookies. Browser mutations require the exact Origin. Native bearer behavior is preserved.
 - `POST /v1/auth/select-store` accepts the requested tenant and store only when the current user has an active Owner membership assigned to that active store. `GET /v1/me` rechecks scope and reports the current permission epoch. Removing access to a selected store returns the session to unscoped identity.
-- Provision `server/db/bootstrap-owner-auth.sql` before migrations 010 and 011. Configure `POS_OWNER_AUTH_DATABASE_URL` with its dedicated login, `POS_OWNER_HTTPS_ORIGIN` with the exact HTTPS origin, and the authenticated SMTP settings above. This role can read Owner password verifiers required for sign-in. It cannot alter Owner passwords, read tickets, or rewrite Owner auth audit events. Configure expiry cleanup and the trusted edge before enabling live traffic. [Authentication decision](../adr/core-02-owner-auth.md)
+- Provision `server/db/bootstrap-owner-auth.sql` before CORE-02 migrations 010–013. Configure `POS_OWNER_AUTH_DATABASE_URL` with its dedicated login, `POS_OWNER_HTTPS_ORIGIN` with the exact HTTPS origin, and the authenticated SMTP settings above. This role can read Owner password verifiers required for sign-in. This login has no direct password-update grant, ticket access, or update grant on Owner audit events. Credential replacement uses the recovery function gated on a current attempt. Configure expiry cleanup and the trusted edge before enabling live traffic. [Authentication decision](../adr/core-02-owner-auth.md)
 
 ## Owner device management checkpoint
 
 - `POST /v1/activation-codes` creates an expiring proof for an active Staff or Kitchen membership with a PIN and a verified assignment in the selected store. `GET /v1/devices` returns that store's devices in bounded pages. `POST /v1/devices/{id}/revoke` marks the device and its sessions revoked in one PostgreSQL transaction. The device's next online access and refresh fail.
 - Issuance and revocation require same-origin cookie auth and a passkey-verified sign-in in the last five minutes. Browser refresh preserves the last strong-auth time. Migration 012 checks the owner session and active membership in transaction-local RLS policies for device management. The Owner auth role can check whether a PIN exists with a column grant limited to membership identities.
 - Real PostgreSQL tests used an Owner-issued proof to activate a native synthetic device. They verified cross-store denial, browser origin checks, scope-limited listing, code reuse denial, stale MFA denial before and after refresh, repeat device revocation, audit append and native access and refresh denial on revocation. [Console evidence](CORE-02-validation.txt)
+
+## Owner recovery checkpoint
+
+- An Owner with a fresh passkey-authenticated browser session can generate or rotate a high-entropy offline recovery code. `/v1/auth/recovery/start` requires it before sending the separate verification code to the already-verified mailbox. The response has the same shape for an unknown account or invalid code.
+- The email proof opens a five-minute challenge for a different passkey. A PostgreSQL transaction checks the live recovery attempt, rotates password, passkey and recovery code, and revokes existing web sessions. The existing user, Owner memberships and business history remain intact. The replacement credential needs a new sign-in.
+- The real PostgreSQL test verified both separate proofs, the same public acknowledgment on ineligible requests, expired mailbox and registration attempts, rate limits, replay and concurrency rejection, cookie clearing, old password and refresh rejection, new passkey login, preserved memberships and one recovery audit record. The mailbox and authenticator used synthetic test adapters. [Recovery runbook](../runbooks/owner-recovery.md) · [Console evidence](CORE-02-validation.txt)
 
 ## Actual validation
 
@@ -51,4 +57,6 @@ Apply `server/db/bootstrap-device-auth.sql` as the provisioning administrator be
 
 ## Acceptance remaining
 
-The checkpoint covers part of Blueprint §§5.2 and 12.1 and SEC-03/06/07. Owner recovery and integration with approved real email delivery and a browser passkey on the approved origin remain required before CORE-02 can be VERIFIED. Exact operation-bound approval for critical business actions, WSS disconnection, native secure storage and offline grant handling are tested under later tasks. CORE-03 still depends on that acceptance. No deployment or real account changes.
+- Independent CORE-02 security review remains open. Validate the least-privilege roles, recovery protocol, rate limits, concurrent transitions and contract on the exact review commit. CORE-03 depends on CORE-02 acceptance. [Review criteria](https://github.com/tay1862/pos-platform/issues/7)
+- Mail in the route suite was captured in-process. Real relay delivery, browser and platform authenticator checks on the approved origin, and the live credential-incident drill remain pending for staging and field acceptance. [Recovery runbook](../runbooks/owner-recovery.md)
+- Exact operation-bound approvals, last-owner membership protection, WSS disconnection, cache quarantine and native secure storage have their own downstream acceptance tests. No production deploy or real account changes occurred.

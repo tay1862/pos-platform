@@ -14,7 +14,7 @@ use axum::{
 };
 use pos_application::{
     authentication::{AuthError, Result},
-    owner_factors::PasskeySetupMail,
+    owner_factors::{PasskeySetupMail, RecoveryMail},
 };
 use pos_infrastructure::{
     device_auth::PgDeviceAuth,
@@ -41,7 +41,10 @@ struct OwnerRoutes<Mail> {
     mail: Mail,
 }
 
-pub fn routes<Mail: PasskeySetupMail + Clone + 'static>(auth: PgOwnerAuth, mail: Mail) -> Router {
+pub fn routes<Mail: PasskeySetupMail + RecoveryMail + Clone + 'static>(
+    auth: PgOwnerAuth,
+    mail: Mail,
+) -> Router {
     Router::new()
         .route("/v1/auth/login", post(login::<Mail>))
         .route("/v1/auth/mfa/enroll/start", post(start_enrollment::<Mail>))
@@ -50,6 +53,12 @@ pub fn routes<Mail: PasskeySetupMail + Clone + 'static>(auth: PgOwnerAuth, mail:
             post(finish_enrollment::<Mail>),
         )
         .route("/v1/auth/mfa/verify", post(verify::<Mail>))
+        .route("/v1/auth/recovery/code", post(issue_recovery_code::<Mail>))
+        .route("/v1/auth/recovery/start", post(start_recovery::<Mail>))
+        .route(
+            "/v1/auth/recovery/complete",
+            post(complete_recovery::<Mail>),
+        )
         .layer(DefaultBodyLimit::max(16_384))
         .with_state(OwnerRoutes { auth, mail })
 }
@@ -218,6 +227,39 @@ impl From<DeviceListItem> for ManagedDevice {
     }
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RecoveryRequest {
+    email: String,
+    recovery_code: String,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "step", rename_all = "snake_case", deny_unknown_fields)]
+enum RecoveryAction {
+    Prepare {
+        recovery: String,
+        email_code: String,
+    },
+    Replace {
+        registration: String,
+        password: String,
+        credential: RegisterPublicKeyCredential,
+    },
+}
+
+#[derive(Serialize)]
+struct RecoveryChallenge<'a> {
+    status: &'static str,
+    recovery: &'a str,
+}
+
+#[derive(Serialize)]
+struct RecoveryCode<'a> {
+    status: &'static str,
+    recovery_code: &'a str,
+}
+
 async fn login<Mail: PasskeySetupMail>(
     State(state): State<OwnerRoutes<Mail>>,
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
@@ -315,6 +357,110 @@ async fn verify<Mail: PasskeySetupMail>(
         .verify(&input.login, &input.credential, peer.ip(), request)
         .await?;
     Ok(browser_grant(request, "signed_in", grant)?)
+}
+
+async fn issue_recovery_code<Mail>(
+    State(state): State<OwnerRoutes<Mail>>,
+    headers: HeaderMap,
+) -> std::result::Result<Response, Failure> {
+    check_origin(&headers, &state.auth, true)?;
+    let access = cookie(&headers, SESSION_COOKIE)?.ok_or(AuthError::Rejected)?;
+    let request = Uuid::new_v4();
+    let code = state.auth.issue_recovery_code(access, request).await?;
+    Ok(success(
+        request,
+        RecoveryCode {
+            status: "recovery_code_created",
+            recovery_code: &code.expose_for_delivery(),
+        },
+    ))
+}
+
+async fn start_recovery<Mail: RecoveryMail + 'static>(
+    State(state): State<OwnerRoutes<Mail>>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    input: std::result::Result<Json<RecoveryRequest>, JsonRejection>,
+) -> std::result::Result<(StatusCode, Response), Failure> {
+    check_origin(&headers, &state.auth, true)?;
+    let Json(input) = input.map_err(|_| AuthError::InvalidRequest)?;
+    let request = Uuid::new_v4();
+    let start = state
+        .auth
+        .start_recovery(&input.email, &input.recovery_code, peer.ip())
+        .await?;
+    if let Some((address, code)) = start.mail {
+        tokio::spawn(async move {
+            if state
+                .mail
+                .send_recovery_code(&address, &code.expose_for_delivery())
+                .await
+                .is_err()
+            {
+                eprintln!("Owner recovery mail delivery failed for request {request}");
+            }
+        });
+    }
+    Ok((
+        StatusCode::ACCEPTED,
+        success(
+            request,
+            RecoveryChallenge {
+                status: "recovery_requested",
+                recovery: &start.handle.expose_for_delivery(),
+            },
+        ),
+    ))
+}
+
+async fn complete_recovery<Mail>(
+    State(state): State<OwnerRoutes<Mail>>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    input: std::result::Result<Json<RecoveryAction>, JsonRejection>,
+) -> std::result::Result<Response, Failure> {
+    check_origin(&headers, &state.auth, true)?;
+    let Json(input) = input.map_err(|_| AuthError::InvalidRequest)?;
+    let request = Uuid::new_v4();
+    let response = match input {
+        RecoveryAction::Prepare {
+            recovery,
+            email_code,
+        } => {
+            let (registration, options) = state
+                .auth
+                .prepare_recovery(&recovery, &email_code, peer.ip())
+                .await?;
+            success(
+                request,
+                RegistrationData {
+                    registration: &registration.expose_for_delivery(),
+                    options,
+                },
+            )
+        }
+        RecoveryAction::Replace {
+            registration,
+            password,
+            credential,
+        } => {
+            let code = state
+                .auth
+                .finish_recovery(&registration, password, &credential, peer.ip(), request)
+                .await?;
+            let mut response = success(
+                request,
+                RecoveryCode {
+                    status: "recovered",
+                    recovery_code: &code.expose_for_delivery(),
+                },
+            );
+            set_cookie(&mut response, SESSION_COOKIE, "", 0)?;
+            set_cookie(&mut response, REFRESH_COOKIE, "", 0)?;
+            response
+        }
+    };
+    Ok(response)
 }
 
 async fn me(

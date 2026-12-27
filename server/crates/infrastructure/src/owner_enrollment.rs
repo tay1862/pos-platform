@@ -238,6 +238,23 @@ impl pos_application::owner_factors::PasskeySetupMail for SmtpVerificationMail {
     }
 }
 
+impl pos_application::owner_factors::RecoveryMail for SmtpVerificationMail {
+    async fn send_recovery_code(
+        &self,
+        delivery_email: &str,
+        proof: &str,
+    ) -> pos_application::authentication::Result<()> {
+        self.send_code(
+            delivery_email,
+            "Kanghan Valley POS account recovery",
+            "ລະຫັດກູ້ບັນຊີ / Account recovery email code",
+            proof,
+        )
+        .await
+        .map_err(|_| pos_application::authentication::AuthError::Unavailable)
+    }
+}
+
 impl SmtpVerificationMail {
     async fn send_code(
         &self,

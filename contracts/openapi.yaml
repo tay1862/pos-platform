@@ -199,20 +199,7 @@ paths:
           content:
             application/json:
               schema:
-                type: object
-                required: [data, request_id]
-                properties:
-                  data:
-                    type: object
-                    required: [registration, options]
-                    properties:
-                      registration:
-                        $ref: '#/components/schemas/DeviceOpaqueToken'
-                      options:
-                        $ref: '#/components/schemas/WebAuthnOptions'
-                  request_id:
-                    type: string
-                    format: uuid
+                $ref: '#/components/schemas/PasskeyCreation'
         '400':
           $ref: '#/components/responses/OwnerAuthError'
         '401':
@@ -286,6 +273,132 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/OwnerAuthStatus'
+        '400':
+          $ref: '#/components/responses/OwnerAuthError'
+        '401':
+          $ref: '#/components/responses/OwnerAuthError'
+        '429':
+          $ref: '#/components/responses/OwnerRateLimited'
+        '503':
+          $ref: '#/components/responses/OwnerAuthError'
+  /v1/auth/recovery/code:
+    post:
+      operationId: issueOwnerRecoveryCode
+      summary: Issue a replacement offline recovery code after fresh Owner sign-in
+      description: Requires passkey-verified sign-in within five minutes. The code is displayed once and invalidates the previous one.
+      security:
+        - ownerWeb: []
+      parameters:
+        - $ref: '#/components/parameters/OwnerOrigin'
+      responses:
+        '200':
+          description: The offline code for the authenticated Owner.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OwnerRecoveryCode'
+        '401':
+          $ref: '#/components/responses/OwnerAuthError'
+        '403':
+          $ref: '#/components/responses/OwnerAuthError'
+        '503':
+          $ref: '#/components/responses/OwnerAuthError'
+  /v1/auth/recovery/start:
+    post:
+      operationId: startOwnerRecovery
+      summary: Request the mailbox proof using an offline recovery code
+      description: The response shape is the same for an eligible or ineligible request. A matching offline code enables delivery to the verified mailbox.
+      parameters:
+        - $ref: '#/components/parameters/OwnerOrigin'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [email, recovery_code]
+              properties:
+                email:
+                  type: string
+                  format: email
+                  maxLength: 254
+                recovery_code:
+                  $ref: '#/components/schemas/DeviceOpaqueToken'
+      responses:
+        '202':
+          description: The generic recovery request acknowledgment.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, request_id]
+                properties:
+                  data:
+                    type: object
+                    required: [status, recovery]
+                    properties:
+                      status:
+                        const: recovery_requested
+                      recovery:
+                        $ref: '#/components/schemas/DeviceOpaqueToken'
+                  request_id:
+                    type: string
+                    format: uuid
+        '400':
+          $ref: '#/components/responses/OwnerAuthError'
+        '401':
+          $ref: '#/components/responses/OwnerAuthError'
+        '429':
+          $ref: '#/components/responses/OwnerRateLimited'
+        '503':
+          $ref: '#/components/responses/OwnerAuthError'
+  /v1/auth/recovery/complete:
+    post:
+      operationId: completeOwnerRecovery
+      summary: Verify the mailbox proof and register the replacement Owner factors
+      parameters:
+        - $ref: '#/components/parameters/OwnerOrigin'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              oneOf:
+                - type: object
+                  additionalProperties: false
+                  required: [step, recovery, email_code]
+                  properties:
+                    step:
+                      const: prepare
+                    recovery:
+                      $ref: '#/components/schemas/DeviceOpaqueToken'
+                    email_code:
+                      $ref: '#/components/schemas/DeviceOpaqueToken'
+                - type: object
+                  additionalProperties: false
+                  required: [step, registration, password, credential]
+                  properties:
+                    step:
+                      const: replace
+                    registration:
+                      $ref: '#/components/schemas/DeviceOpaqueToken'
+                    password:
+                      type: string
+                      minLength: 12
+                      maxLength: 256
+                      description: The UTF-8 representation must be at most 256 bytes.
+                    credential:
+                      $ref: '#/components/schemas/WebAuthnCredential'
+      responses:
+        '200':
+          description: Passkey creation options for the prepare step, or a replacement backup code after rotating both factors and revoking sessions.
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/PasskeyCreation'
+                  - $ref: '#/components/schemas/OwnerRecoveryCode'
         '400':
           $ref: '#/components/responses/OwnerAuthError'
         '401':
@@ -661,6 +774,36 @@ components:
         type: string
         format: uri
   schemas:
+    PasskeyCreation:
+      type: object
+      required: [data, request_id]
+      properties:
+        data:
+          type: object
+          required: [registration, options]
+          properties:
+            registration:
+              $ref: '#/components/schemas/DeviceOpaqueToken'
+            options:
+              $ref: '#/components/schemas/WebAuthnOptions'
+        request_id:
+          type: string
+          format: uuid
+    OwnerRecoveryCode:
+      type: object
+      required: [data, request_id]
+      properties:
+        data:
+          type: object
+          required: [status, recovery_code]
+          properties:
+            status:
+              enum: [recovery_code_created, recovered]
+            recovery_code:
+              $ref: '#/components/schemas/DeviceOpaqueToken'
+        request_id:
+          type: string
+          format: uuid
     ManagedDevice:
       type: object
       additionalProperties: false
