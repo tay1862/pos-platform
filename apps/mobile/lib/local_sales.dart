@@ -12,11 +12,20 @@ import 'package:pos_localization/pos_localization.dart';
 typedef SalesSessionOpener = Future<LocalSalesSession> Function(GalleryRole);
 typedef DraftTarget = ({String? ticketId, String? newName});
 
-const _fixtureCount = int.fromEnvironment('POS_FIXTURE_COUNT', defaultValue: 157);
+const _fixtureCount = int.fromEnvironment(
+  'POS_FIXTURE_COUNT',
+  defaultValue: 157,
+);
 const _fixtureOption = '00000000-0000-4000-8000-000000000004';
 
 class LocalSalesSession {
-  LocalSalesSession._(this.store, this.draftId, this.products, this.lines, this.target);
+  LocalSalesSession._(
+    this.store,
+    this.draftId,
+    this.products,
+    this.lines,
+    this.target,
+  );
   final SyntheticLocalStore store;
   final String draftId;
   final List<CachedProduct> products;
@@ -25,13 +34,20 @@ class LocalSalesSession {
   Future<void>? _closing;
 
   static Future<LocalSalesSession> open(
-    SyntheticLocalStore store, String draftId, int fixtureCount,
+    SyntheticLocalStore store,
+    String draftId,
+    int fixtureCount,
   ) async {
     try {
       await store.ensureCatalog(fixtureCount);
       await store.resumeOrCreateDraft(draftId);
-      return LocalSalesSession._(store, draftId, await store.search(''),
-        await store.draftLines(draftId), await store.draftTarget(draftId));
+      return LocalSalesSession._(
+        store,
+        draftId,
+        await store.search(''),
+        await store.draftLines(draftId),
+        await store.draftTarget(draftId),
+      );
     } catch (_) {
       await store.close();
       rethrow;
@@ -47,12 +63,22 @@ Future<LocalSalesSession> openFixtureSession(GalleryRole identity) async {
     throw StateError('Sales workspace is not available for this fixture role');
   }
   final dir = await getApplicationSupportDirectory();
-  final profile = identity == GalleryRole.staff ? '000000000001' : '000000000002';
-  final scope = LocalScope('10000001-0000-4000-8000-000000000001',
-    '10000001-0000-4000-8000-000000000002', '10000002-0000-4000-8000-$profile');
-  return LocalSalesSession.open(SyntheticLocalStore.open(
-    File('${dir.path}/pos-fnd03-${identity.name}.sqlite'), scope),
-    '10000003-0000-4000-8000-$profile', _fixtureCount);
+  final profile = identity == GalleryRole.staff
+      ? '000000000001'
+      : '000000000002';
+  final scope = LocalScope(
+    '10000001-0000-4000-8000-000000000001',
+    '10000001-0000-4000-8000-000000000002',
+    '10000002-0000-4000-8000-$profile',
+  );
+  return LocalSalesSession.open(
+    SyntheticLocalStore.open(
+      File('${dir.path}/pos-fnd03-${identity.name}.sqlite'),
+      scope,
+    ),
+    '10000003-0000-4000-8000-$profile',
+    _fixtureCount,
+  );
 }
 
 String _uuid() {
@@ -85,8 +111,12 @@ String? _targetLabel(DraftTarget? target) {
 /// Real on-device cached Sales prototype in the existing role shell. It
 /// retains synthetic local edits, never sends an order or accepts money.
 class LocalSalesWorkspace extends StatefulWidget {
-  const LocalSalesWorkspace({super.key, required this.identity,
-    required this.openSession, this.request});
+  const LocalSalesWorkspace({
+    super.key,
+    required this.identity,
+    required this.openSession,
+    this.request,
+  });
   final GalleryRole identity;
   final SalesSessionOpener openSession;
   final TicketDraftRequest? request;
@@ -119,16 +149,24 @@ class _LocalSalesWorkspaceState extends State<LocalSalesWorkspace> {
   @override
   void didUpdateWidget(covariant LocalSalesWorkspace oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (_session != null && widget.request != null && widget.request != oldWidget.request) {
+    if (_session != null &&
+        widget.request != null &&
+        widget.request != oldWidget.request) {
       unawaited(_selectTicket(widget.request!.ticket));
     }
   }
 
   Future<void> _open() async {
-    setState(() { _loading = true; _failed = false; });
+    setState(() {
+      _loading = true;
+      _failed = false;
+    });
     try {
       final session = await widget.openSession(widget.identity);
-      if (!mounted) { await session.close(); return; }
+      if (!mounted) {
+        await session.close();
+        return;
+      }
       setState(() {
         _session = session;
         _products = session.products;
@@ -140,7 +178,12 @@ class _LocalSalesWorkspaceState extends State<LocalSalesWorkspace> {
         await _selectTicket(request.ticket);
       }
     } catch (_) {
-      if (mounted) setState(() { _loading = false; _failed = true; });
+      if (mounted) {
+        setState(() {
+          _loading = false;
+          _failed = true;
+        });
+      }
     }
   }
 
@@ -151,23 +194,36 @@ class _LocalSalesWorkspaceState extends State<LocalSalesWorkspace> {
     try {
       final data = await session.store.search(query);
       if (mounted && version == _queryVersion) {
-        setState(() { _products = data; _searchFailed = false; });
+        setState(() {
+          _products = data;
+          _searchFailed = false;
+        });
       }
     } catch (_) {
-      if (mounted && version == _queryVersion) setState(() => _searchFailed = true);
+      if (mounted && version == _queryVersion) {
+        setState(() => _searchFailed = true);
+      }
     }
   }
 
   Future<void> _enqueue(Future<void> Function(LocalSalesSession) operation) {
     final session = _session;
     if (session == null) return Future.value();
-    setState(() { _pending++; _writeFailed = false; });
+    setState(() {
+      _pending++;
+      _writeFailed = false;
+    });
     final job = _tail.then((_) async {
       try {
         await operation(session);
         final lines = await session.store.draftLines(session.draftId);
         final target = await session.store.draftTarget(session.draftId);
-        if (mounted) setState(() { _lines = lines; _target = target; });
+        if (mounted) {
+          setState(() {
+            _lines = lines;
+            _target = target;
+          });
+        }
       } catch (_) {
         if (mounted) setState(() => _writeFailed = true);
       } finally {
@@ -180,14 +236,19 @@ class _LocalSalesWorkspaceState extends State<LocalSalesWorkspace> {
 
   Future<void> _selectTicket(String label) => _enqueue((session) async {
     final id = _fixtureTicketId(label);
-    await session.store.setDraftTarget(session.draftId,
-      ticketId: id, newName: id == null ? label : null);
+    await session.store.setDraftTarget(
+      session.draftId,
+      ticketId: id,
+      newName: id == null ? label : null,
+    );
   });
 
   Future<void> _chooseTicket() async {
-    final picked = await posBottomSheet<String>(context,
+    final picked = await posBottomSheet<String>(
+      context,
       context.tr('ເລືອກບິນອໍເດີ', 'Choose a ticket', 'เลือกบิลออเดอร์'),
-      (_) => const PosTicketPicker());
+      (_) => const PosTicketPicker(),
+    );
     if (mounted && picked != null) await _selectTicket(picked);
   }
 
@@ -195,65 +256,128 @@ class _LocalSalesWorkspaceState extends State<LocalSalesWorkspace> {
   bool _hasFixtureModifier(CachedProduct p) =>
       (int.tryParse(p.sku.split('-').last) ?? 1) % 10 == 0;
 
-  MenuSample _card(CachedProduct p) => MenuSample(p.id,
-    (lo: p.nameLo, en: p.nameEn, th: p.nameTh), p.priceLak,
+  MenuSample _card(CachedProduct p) => MenuSample(
+    p.id,
+    (lo: p.nameLo, en: p.nameEn, th: p.nameTh),
+    p.priceLak,
     _isCoffee(p) ? MenuGroup.drinks : MenuGroup.food,
-    soldOut: !p.available, modifiers: _hasFixtureModifier(p),
-    photoId: _isCoffee(p) ? 'CF01' : 'FD01');
+    soldOut: !p.available,
+    modifiers: _hasFixtureModifier(p),
+    photoId: _isCoffee(p) ? 'CF01' : 'FD01',
+  );
 
   Future<void> _add(CachedProduct p) async {
     if (!p.available) return;
     String? optionId;
     if (_hasFixtureModifier(p)) {
-      final chosen = await posBottomSheet<String>(context,
+      final chosen = await posBottomSheet<String>(
+        context,
         context.tr('ເລືອກຕົວເລືອກ', 'Choose an option', 'เลือกตัวเลือก'),
-        (sheet) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          PosButton(sheet.tr('ປົກກະຕິ', 'Standard', 'ปกติ'),
-            onPressed: () => Navigator.pop(sheet, 'standard')),
-          PosButton(sheet.tr('ເພີ່ມນົມ +${sheet.lak(5000)}', 'Extra milk +${sheet.lak(5000)}', 'เพิ่มนม +${sheet.lak(5000)}'),
-            kind: PosButtonKind.secondary,
-            onPressed: () => Navigator.pop(sheet, _fixtureOption)),
-        ]));
+        (sheet) => Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            PosButton(
+              sheet.tr('ປົກກະຕິ', 'Standard', 'ปกติ'),
+              onPressed: () => Navigator.pop(sheet, 'standard'),
+            ),
+            PosButton(
+              sheet.tr(
+                'ເພີ່ມນົມ +${sheet.lak(5000)}',
+                'Extra milk +${sheet.lak(5000)}',
+                'เพิ่มนม +${sheet.lak(5000)}',
+              ),
+              kind: PosButtonKind.secondary,
+              onPressed: () => Navigator.pop(sheet, _fixtureOption),
+            ),
+          ],
+        ),
+      );
       if (chosen == null || !mounted) return;
       optionId = chosen == 'standard' ? null : chosen;
     }
-    await _enqueue((session) => session.store.addLine(draftId: session.draftId,
-      lineId: _uuid(), productId: p.id, quantity: 1, optionId: optionId));
+    await _enqueue(
+      (session) => session.store.addLine(
+        draftId: session.draftId,
+        lineId: _uuid(),
+        productId: p.id,
+        quantity: 1,
+        optionId: optionId,
+      ),
+    );
   }
 
   Widget _cart(BuildContext context, {required VoidCallback refresh}) => Column(
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
       if (_targetLabel(_target) case final target?)
-        Text(context.tr('ຮ່າງບິນ $target', 'Draft for $target', 'ฉบับร่างสำหรับ $target')),
-      if (_lines.isEmpty) Text(context.tr('ກະຕ່າຫວ່າງ', 'Cart is empty', 'ตะกร้าว่าง')),
+        Text(
+          context.tr(
+            'ຮ່າງບິນ $target',
+            'Draft for $target',
+            'ฉบับร่างสำหรับ $target',
+          ),
+        ),
+      if (_lines.isEmpty)
+        Text(context.tr('ກະຕ່າຫວ່າງ', 'Cart is empty', 'ตะกร้าว่าง')),
       for (final line in _lines) ...[
         Text(line.productName),
         Text(context.lak(line.totalLak)),
-        if (line.unitModifierLak > 0) Text(context.tr('ເພີ່ມພິເສດ', 'Extra', 'เพิ่มพิเศษ')),
-        PosQuantityStepper(value: line.quantity,
+        if (line.unitModifierLak > 0)
+          Text(context.tr('ເພີ່ມພິເສດ', 'Extra', 'เพิ่มพิเศษ')),
+        PosQuantityStepper(
+          value: line.quantity,
           min: _pending == 0 ? 0 : line.quantity,
           max: _pending == 0 ? 99 : line.quantity,
           onChanged: (quantity) async {
             if (_pending != 0) return;
-            final job = _enqueue((session) => session.store.setQuantity(session.draftId, line.id, quantity));
+            final job = _enqueue(
+              (session) =>
+                  session.store.setQuantity(session.draftId, line.id, quantity),
+            );
             refresh();
             await job;
             refresh();
-          }),
+          },
+        ),
         const Divider(),
       ],
-      if (_writeFailed) Text(context.tr('ບັນທຶກບໍ່ສຳເລັດ', 'Not saved. Please retry.', 'บันทึกไม่สำเร็จ กรุณาลองใหม่')),
-      PosButton(context.tr('ເລືອກບິນສຳລັບຮ່າງ', 'Choose ticket for draft', 'เลือกบิลสำหรับฉบับร่าง'),
+      if (_writeFailed)
+        Text(
+          context.tr(
+            'ບັນທຶກບໍ່ສຳເລັດ',
+            'Not saved. Please retry.',
+            'บันทึกไม่สำเร็จ กรุณาลองใหม่',
+          ),
+        ),
+      PosButton(
+        context.tr(
+          'ເລືອກບິນສຳລັບຮ່າງ',
+          'Choose ticket for draft',
+          'เลือกบิลสำหรับฉบับร่าง',
+        ),
         height: PosLayout.send,
-        onPressed: _lines.isEmpty || _pending != 0 ? null : () async { await _chooseTicket(); refresh(); }),
+        onPressed: _lines.isEmpty || _pending != 0
+            ? null
+            : () async {
+                await _chooseTicket();
+                refresh();
+              },
+      ),
     ],
   );
 
-  Future<void> _showCart() => posBottomSheet<void>(context,
+  Future<void> _showCart() => posBottomSheet<void>(
+    context,
     context.tr('ກະຕ່າ', 'Cart', 'ตะกร้า'),
-    (_) => StatefulBuilder(builder: (sheet, update) => _cart(sheet,
-      refresh: () { if (sheet.mounted) update(() {}); })));
+    (_) => StatefulBuilder(
+      builder: (sheet, update) => _cart(
+        sheet,
+        refresh: () {
+          if (sheet.mounted) update(() {});
+        },
+      ),
+    ),
+  );
 
   @override
   void dispose() {
@@ -266,65 +390,187 @@ class _LocalSalesWorkspaceState extends State<LocalSalesWorkspace> {
   @override
   Widget build(BuildContext context) {
     if (_loading) return const Center(child: CircularProgressIndicator());
-    if (_failed) return PosEmptyState(
-      context.tr('ເປີດຂໍ້ມູນບໍ່ສຳເລັດ', 'Local store unavailable', 'เปิดข้อมูลไม่สำเร็จ'),
-      context.tr('ລອງໃໝ່. ບໍ່ມີການລຶບຮ່າງ.', 'Retry. Drafts were not reset.', 'ลองใหม่ ไม่ได้ลบฉบับร่าง'),
-      action: PosButton(context.tr('ລອງໃໝ່', 'Retry', 'ลองใหม่'), onPressed: _open));
-    final visible = _products.where((p) => _group == null ||
-      (_isCoffee(p) ? MenuGroup.drinks : MenuGroup.food) == _group).toList();
+    if (_failed) {
+      return PosEmptyState(
+        context.tr(
+          'ເປີດຂໍ້ມູນບໍ່ສຳເລັດ',
+          'Local store unavailable',
+          'เปิดข้อมูลไม่สำเร็จ',
+        ),
+        context.tr(
+          'ລອງໃໝ່. ບໍ່ມີການລຶບຮ່າງ.',
+          'Retry. Drafts were not reset.',
+          'ลองใหม่ ไม่ได้ลบฉบับร่าง',
+        ),
+        action: PosButton(
+          context.tr('ລອງໃໝ່', 'Retry', 'ลองใหม่'),
+          onPressed: _open,
+        ),
+      );
+    }
+    final visible = _products
+        .where(
+          (p) =>
+              _group == null ||
+              (_isCoffee(p) ? MenuGroup.drinks : MenuGroup.food) == _group,
+        )
+        .toList();
     final count = _lines.fold<int>(0, (n, line) => n + line.quantity);
     final total = _lines.fold<int>(0, (n, line) => n + line.totalLak);
-    return LayoutBuilder(builder: (context, bounds) {
-      final list = _list || bounds.maxWidth < 335 || PosCompact.largeText(context);
-      final columns = bounds.maxWidth >= 650 ? 5 : 3;
-      final listBody = visible.isEmpty
-        ? PosEmptyState(context.tr('ບໍ່ພົບເມນູ', 'No products found', 'ไม่พบสินค้า'),
-            context.tr('ລອງຄຳຄົ້ນອື່ນ', 'Try a different search', 'ลองคำค้นอื่น'))
-        : list ? ListView.builder(primary: false, itemCount: visible.length, itemBuilder: (context, i) => Padding(
-            padding: const EdgeInsets.only(bottom: PosCompact.gap),
-            child: PosProductCard(_card(visible[i]), compact: true, onAdd: () => _add(visible[i]))))
-          : GridView.builder(primary: false, itemCount: visible.length,
-            gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(crossAxisCount: columns,
-              mainAxisExtent: PosCompact.cardHeight, mainAxisSpacing: PosCompact.gap,
-              crossAxisSpacing: PosCompact.gap),
-            itemBuilder: (context, i) => PosProductCard(_card(visible[i]),
-              key: ValueKey(visible[i].id), fixedGrid: true, onAdd: () => _add(visible[i])));
-      final header = <Widget>[
-        if (_targetLabel(_target) case final target?)
-          Text(context.tr('ຮ່າງບິນ $target', 'Draft for $target', 'ฉบับร่างสำหรับ $target')),
-        Row(children: [
-          Expanded(child: PosSearchBar(controller: _search,
-            label: context.tr('ຄົ້ນຫາເມນູ', 'Search menu', 'ค้นหาเมนู'), onChanged: _query)),
-          PosIconButton(_list ? LucideIcons.layoutGrid : LucideIcons.list,
-            context.tr('ປ່ຽນມຸມມອງ', 'Change view', 'เปลี่ยนมุมมอง'),
-            onPressed: () => setState(() => _list = !_list)),
-          const MenuCreditsButton(),
-        ]),
-        Wrap(spacing: PosSpace.sm, children: [
-          for (final group in [null, ...MenuGroup.values])
-            ChoiceChip(label: Text(group == null ? context.tr('ທັງໝົດ', 'All', 'ทั้งหมด') : context.label(group.label)),
-              selected: _group == group, onSelected: (_) => setState(() => _group = group)),
-        ]),
-        if (_searchFailed) Text(context.tr('ຄົ້ນຫາບໍ່ສຳເລັດ', 'Search failed; showing last results', 'ค้นหาไม่สำเร็จ แสดงผลล่าสุด')),
-        if (_pending > 0) Text(context.tr('ກຳລັງບັນທຶກ', 'Saving draft…', 'กำลังบันทึก')),
-        if (_writeFailed) Text(context.tr('ບັນທຶກບໍ່ສຳເລັດ', 'Not saved. Please retry.', 'บันทึกไม่สำเร็จ กรุณาลองใหม่')),
-        const SizedBox(height: PosCompact.gap),
-      ];
-      final cartBar = PosCartBar(count: count, total: total,
-        onPressed: count == 0 ? null : _showCart);
-      if (bounds.maxHeight < 400 || MediaQuery.textScalerOf(context).scale(16) > 24) {
-        return ListView(children: [cartBar, ...header, SizedBox(height: 420, child: listBody)]);
-      }
-      if (bounds.maxWidth >= 680) {
-        return Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [...header, Expanded(child: listBody)])),
-          const SizedBox(width: PosSpace.lg),
-          SizedBox(width: 270, child: ListView(children: [cartBar, _cart(context, refresh: () {})])),
-        ]);
-      }
-      return Column(crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [...header, Expanded(child: listBody), cartBar]);
-    });
+    return LayoutBuilder(
+      builder: (context, bounds) {
+        final list =
+            _list || bounds.maxWidth < 335 || PosCompact.largeText(context);
+        final columns = bounds.maxWidth >= 650 ? 5 : 3;
+        final listBody = visible.isEmpty
+            ? PosEmptyState(
+                context.tr('ບໍ່ພົບເມນູ', 'No products found', 'ไม่พบสินค้า'),
+                context.tr(
+                  'ລອງຄຳຄົ້ນອື່ນ',
+                  'Try a different search',
+                  'ลองคำค้นอื่น',
+                ),
+              )
+            : list
+            ? ListView.builder(
+                primary: false,
+                itemCount: visible.length,
+                itemBuilder: (context, i) => Padding(
+                  padding: const EdgeInsets.only(bottom: PosCompact.gap),
+                  child: PosProductCard(
+                    _card(visible[i]),
+                    compact: true,
+                    onAdd: () => _add(visible[i]),
+                  ),
+                ),
+              )
+            : GridView.builder(
+                primary: false,
+                itemCount: visible.length,
+                gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                  crossAxisCount: columns,
+                  mainAxisExtent: PosCompact.cardHeight,
+                  mainAxisSpacing: PosCompact.gap,
+                  crossAxisSpacing: PosCompact.gap,
+                ),
+                itemBuilder: (context, i) => PosProductCard(
+                  _card(visible[i]),
+                  key: ValueKey(visible[i].id),
+                  fixedGrid: true,
+                  onAdd: () => _add(visible[i]),
+                ),
+              );
+        final header = <Widget>[
+          if (_targetLabel(_target) case final target?)
+            Text(
+              context.tr(
+                'ຮ່າງບິນ $target',
+                'Draft for $target',
+                'ฉบับร่างสำหรับ $target',
+              ),
+            ),
+          Row(
+            children: [
+              Expanded(
+                child: PosSearchBar(
+                  controller: _search,
+                  label: context.tr('ຄົ້ນຫາເມນູ', 'Search menu', 'ค้นหาเมนู'),
+                  onChanged: _query,
+                ),
+              ),
+              PosIconButton(
+                _list ? LucideIcons.layoutGrid : LucideIcons.list,
+                context.tr('ປ່ຽນມຸມມອງ', 'Change view', 'เปลี่ยนมุมมอง'),
+                onPressed: () => setState(() => _list = !_list),
+              ),
+              const MenuCreditsButton(),
+            ],
+          ),
+          Wrap(
+            spacing: PosSpace.sm,
+            children: [
+              for (final group in [null, ...MenuGroup.values])
+                ChoiceChip(
+                  label: Text(
+                    group == null
+                        ? context.tr('ທັງໝົດ', 'All', 'ทั้งหมด')
+                        : context.label(group.label),
+                  ),
+                  selected: _group == group,
+                  onSelected: (_) => setState(() => _group = group),
+                ),
+            ],
+          ),
+          if (_searchFailed)
+            Text(
+              context.tr(
+                'ຄົ້ນຫາບໍ່ສຳເລັດ',
+                'Search failed; showing last results',
+                'ค้นหาไม่สำเร็จ แสดงผลล่าสุด',
+              ),
+            ),
+          if (_pending > 0)
+            Text(context.tr('ກຳລັງບັນທຶກ', 'Saving draft…', 'กำลังบันทึก')),
+          if (_writeFailed)
+            Text(
+              context.tr(
+                'ບັນທຶກບໍ່ສຳເລັດ',
+                'Not saved. Please retry.',
+                'บันทึกไม่สำเร็จ กรุณาลองใหม่',
+              ),
+            ),
+          const SizedBox(height: PosCompact.gap),
+        ];
+        final cartBar = PosCartBar(
+          count: count,
+          total: total,
+          onPressed: count == 0 ? null : _showCart,
+        );
+        if (bounds.maxHeight < 400 ||
+            MediaQuery.textScalerOf(context).scale(16) > 24) {
+          return ListView(
+            children: [
+              cartBar,
+              ...header,
+              SizedBox(height: 420, child: listBody),
+            ],
+          );
+        }
+        if (bounds.maxWidth >= 680) {
+          return Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    ...header,
+                    Expanded(child: listBody),
+                  ],
+                ),
+              ),
+              const SizedBox(width: PosSpace.lg),
+              SizedBox(
+                width: 270,
+                child: ListView(
+                  children: [
+                    cartBar,
+                    _cart(context, refresh: () {}),
+                  ],
+                ),
+              ),
+            ],
+          );
+        }
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            ...header,
+            Expanded(child: listBody),
+            cartBar,
+          ],
+        );
+      },
+    );
   }
 }
