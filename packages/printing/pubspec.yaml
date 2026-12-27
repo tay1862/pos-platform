@@ -1,0 +1,19 @@
+name: pos_printing
+description: Synthetic printer feasibility fixture, not production transport.
+publish_to: none
+version: 0.1.0
+
+environment:
+  sdk: 3.14.4
+  flutter: 3.50.4
+
+dependencies:
+  flutter:
+    sdk: flutter
+  pos_design_system:
+    path: ../design_system
+
+dev_dependencies:
+  flutter_lints: 6.0.0
+  flutter_test:
+    sdk: flutter
