@@ -5,6 +5,8 @@ use pos_infrastructure::Postgres;
 use serde::Serialize;
 use uuid::Uuid;
 
+pub mod owner_enrollment;
+
 pub fn router(postgres: Postgres) -> Router {
     Router::new()
         .route("/v1/health/live", get(live))

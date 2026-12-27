@@ -21,7 +21,7 @@ Check each listed dependency and the relevant gate before implementation. Record
 | [FND-03](qa/FND-03.md) | Flutter+QA / FND-02 | Local catalog 157 fixture, cached search/cart/Drift, release profiling; p95 local targets and kill/restart draft recovery. | REVIEW |
 | [FND-04](qa/FND-04.md) | Flutter+QA / FND-01 | Identify M804 protocol; physical Android/iOS supported transport, Lao raster slip; document unsupported paths and fallback. | REVIEW |
 | [CORE-01](qa/CORE-01.md) | Rust / FND-01 | Complete versioned PostgreSQL migrations, composite keys, RLS/runtime roles. Clean/upgrade and isolation tests. | VERIFIED |
-| CORE-02 | Rust / CORE-01 | Owner auth/recovery, employee activation/PIN/session/revoke; verify one-time code, rate limits, secure rotation. | TODO |
+| [CORE-02](qa/CORE-02.md) | Rust / CORE-01 | Owner auth/recovery, employee activation/PIN/session/revoke; verify one-time code, rate limits, secure rotation. | IN_PROGRESS |
 | CORE-03 | Rust / CORE-02 | Three roles, individual grants, station scope, exact approval, last owner; table-driven permission tests. | TODO |
 | CORE-04 | Rust / CORE-01, CORE-03 | Catalog/price/options/tax/station routes/version and availability; snapshot historical-price tests. | TODO |
 | CORE-05 | Flutter / FND-02, CORE-02, CORE-03 | Login, secure storage, one-app workspace, bounded offline grant; role/device tests. | TODO |

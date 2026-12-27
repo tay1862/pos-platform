@@ -8,3 +8,5 @@
 *.p12
 *.mobileprovision
 /server/target/
+
+__pycache__/

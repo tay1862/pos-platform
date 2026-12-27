@@ -1,0 +1,51 @@
+"""Exercise owner enrollment against a fresh, disposable PostgreSQL 17.12 cluster."""
+
+import os
+from urllib.parse import quote
+
+import core01_postgres as core
+
+
+def dsn(user, password, database):
+    return (
+        f"postgresql://{quote(user)}:{quote(password)}@{core.HOST}:{core.PORT}/"
+        f"{database}?sslmode=disable"
+    )
+
+
+def main():
+    assert core.HOST == "127.0.0.1", "Use a disposable loopback PostgreSQL cluster"
+    core.value("postgres", "SHOW server_version_num;", 170012)
+    admin_password = os.environ["PGPASSWORD"]
+    core.prepare_roles()
+    runtime = f"core02_enrollment_{core.SUFFIX}"
+    bootstrap = (core.ROOT / "server/db/bootstrap-owner-enrollment.sql").read_text()
+
+    for db in (core.CLEAN, core.UPGRADE):
+        core.sql(db, bootstrap)
+        core.migrate(db, core.ROOT / "server/migrations")
+    core.value(core.UPGRADE, "SELECT id FROM public.fnd01_upgrade_marker;", 17)
+
+    core.sql(
+        "postgres",
+        f"CREATE ROLE {runtime} LOGIN PASSWORD '{core.PASSWORD}'; "
+        f"GRANT pos_owner_enrollment TO {runtime} WITH INHERIT TRUE, SET FALSE;",
+    )
+    env = dict(
+        os.environ,
+        CORE02_ADMIN_DSN=dsn(core.ADMIN, admin_password, core.UPGRADE),
+        CORE02_ENROLLMENT_DSN=dsn(runtime, core.PASSWORD, core.UPGRADE),
+    )
+    output = core.run(
+        [
+            "cargo", "test", "--manifest-path", str(core.ROOT / "server/Cargo.toml"),
+            "--locked", "-p", "pos-api", "--test", "owner_enrollment", "--", "--ignored",
+        ],
+        env=env,
+    )
+    print(output)
+    print("PASS CORE-02 enrollment on clean and retained FND-01 schema; real PostgreSQL auth-route tests")
+
+
+if __name__ == "__main__":
+    main()

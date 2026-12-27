@@ -67,7 +67,7 @@ def value(db, statement, expected, user=ADMIN):
         raise AssertionError(f"{statement.strip()} expected {expected!r}; got {actual!r}")
 
 
-def migrate(db, source=ROOT / "server/migrations"):
+def migrate(db, source):
     env = dict(
         os.environ,
         DATABASE_URL=f"postgresql://{MIGRATOR}:{quote(PASSWORD)}@{HOST}:{PORT}/{db}",
@@ -336,10 +336,10 @@ def financial_constraints(db):
 
 
 
-def check_migration_errors(db):
+def check_migration_errors(db, baseline):
     with tempfile.TemporaryDirectory() as temp:
         source = Path(temp) / "migrations"
-        shutil.copytree(ROOT / "server/migrations", source)
+        shutil.copytree(baseline, source)
         first = sorted(source.glob("*.sql"))[0]
         contents = first.read_bytes()
         first.write_bytes(contents + b"-- synthetic checksum change\n")
@@ -363,7 +363,7 @@ def check_migration_errors(db):
             raise AssertionError("SQLx accepted an intentionally failing migration")
         value(db, "SELECT to_regclass('pos.migration_failure_probe') IS NULL;", "t")
         value(db, "SELECT count(*) FROM pos_migrations._sqlx_migrations;", 7)
-        migrate(db)
+        migrate(db, baseline)
     print("PASS modified checksum rejection and failed migration rollback")
 
 
@@ -371,14 +371,14 @@ def schema_dump(database):
     return run(pg_tool("pg_dump", "--schema-only", "--schema=pos", "--schema=pos_private", database))
 
 
-def main():
+def run_core01(baseline):
     assert HOST == "127.0.0.1", "CORE-01 requires a disposable loopback PostgreSQL cluster"
     value("postgres", "SHOW server_version_num;", 170012)
     prepare_roles()
     for db in (CLEAN, UPGRADE):
-        migrate(db)
+        migrate(db, baseline)
         before = sql(db, "SELECT version, encode(checksum, 'hex') FROM pos_migrations._sqlx_migrations ORDER BY version;")
-        migrate(db)
+        migrate(db, baseline)
         value(db, "SELECT version, encode(checksum, 'hex') FROM pos_migrations._sqlx_migrations ORDER BY version;", before)
         inventory(db)
     def comparable_ddl(db):
@@ -389,7 +389,7 @@ def main():
     value(UPGRADE, "SELECT 1;", 1, "pos_health")
     sql(UPGRADE, "SELECT * FROM pos.tickets;", "pos_health", error="42501")
     print("PASS exact 69-table clean and FND-01 upgrade; SQLx migrations and repeat no-op; health preserved")
-    check_migration_errors(CLEAN)
+    check_migration_errors(CLEAN, baseline)
     seed(UPGRADE)
     check_scopes(UPGRADE)
     financial_constraints(UPGRADE)
@@ -407,9 +407,17 @@ def main():
     value(RESTORE, "SELECT count(*) FROM pos.receipts;", 1)
     value(RESTORE, "SELECT id FROM public.fnd01_upgrade_marker;", 17)
     assert scoped(RESTORE, "SELECT name FROM pos.tickets") == "A1 ticket"
-    migrate(RESTORE)
+    migrate(RESTORE, baseline)
     print("PASS synthetic dump/restore, scoped data and SQLx ledger")
 
 
 if __name__ == "__main__":
-    main()
+    # Validate the immutable CORE-01 subset independently of later provisioning steps.
+    with tempfile.TemporaryDirectory() as directory:
+        baseline = Path(directory)
+        migrations = sorted((ROOT / "server/migrations").glob("*.sql"))
+        core01 = [path for path in migrations if int(path.name.split("_", 1)[0]) <= 202612270007]
+        assert len(core01) == 7
+        for path in core01:
+            shutil.copy2(path, baseline / path.name)
+        run_core01(baseline)
