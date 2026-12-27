@@ -8,6 +8,10 @@
 
 **Traceability** Blueprint §§3–4, ADR-01/02/03/04/14, and gallery-level evidence for R-01, R-04, R-05, R-07–R-13 and UX-01–UX-03. Domain, API, physical hardware, usability and performance tests have their own tasks.
 
+## Original review submission
+
+The evidence below covers the original submission. See the remediation record at the end for the latest changes and results.
+
 ## Implementation
 
 - `packages/design_system/lib` holds the theme and design tokens, shared components, role and responsive navigation, and synthetic previews. Sales supports menu search, filters, grid/list, modifiers, an in-memory cart, and named ticket picking. Kitchen sample jobs move between waiting, preparing and ready. Owner and Back Office include the sample dashboard, catalog search/filter/sort/selection/pagination, and operations cues.
@@ -46,3 +50,44 @@ Raw logs, including earlier unsuccessful attempts, are kept in the sibling `fnd0
 ### Pending acceptance
 
 Physical Android/iPhone, VoiceOver, TalkBack and printer behavior require external device review. Native-language approval of the Lao wording remains an owner review item. This task does not assert UX-04 profiling, UX-05 usability, FND-04 printer compatibility, or end-to-end business verification. No GitHub Actions, publication, or deployment was started for this branch.
+
+## Independent review remediation
+
+**Status** REVIEW. Started from the clean local handoff at `52bb792fdae5cc054abc709f82b81db0dbf820a2` on `foundation/fnd-02`. The accepted FND-01 base remains `dbd93fb7cf47cc5a460a3e7f4442247272935857`.
+
+The owner approved a compact visual refinement after reviewing the rendered Sales and catalog views. Shared `PosCompact` tokens reduce typography, glyphs, strokes and spacing without reducing the 48 dp interaction floor or suppressing OS text scaling. Sales shows a 3 × 4 grid of 12 equally sized synthetic products at 390 × 844. Images use consistent card crops and related product variants reuse six reference photos. The Photo credits action displays the authors, licenses and crop/reuse notes. The desktop catalog has compact 48–52 dp rows. Large text switches the table to a list and gives phone cards room to expand and scroll.
+
+| Blueprint pages | Implemented preview |
+| --- | --- |
+| A01–A06 | Entry and language choices, owner sign-in/sign-up, sample password and recovery verification, passkey/MFA states, business setup, assigned role and store/station, code/QR invite, expired/reused invite and masked PIN with local lockout. |
+| S01–S06 | Compact sale grid, modifiers, cart and named picker, ticket search/status/age/grid, separate payment and production status, item totals by round and add-order draft targets. |
+| S07–S12 | Rename with version context, separate merge source and target, whole-unit split with amounts left and moved, started/awaiting-approval cancellation, ready handoff and sync retry/conflict states. |
+| K01–K04 | Assigned station inbox and timer, individual job selection and cancelled units, preparing/ready/recall, station settings and visual fallback for notification sound. No financial content in the Kitchen workspace. |
+| F01–F09 | Unpaid bill and print preview, cash/transfer/mixed validation, sample receipt completion/unknown-outcome warning, access-gated receipt search and COPY audit, refund to original tenders with reason, register opening/cash movement/count/variance. |
+| P01–P04 | Last-seen printer list and dispatcher, transport/paper width and test-slip preview, route and fallback, pending/failed/accepted/unknown queue with reviewed COPY. |
+| O01–O06 | Branch/date dashboard and visible trend values, tickets and Sale draft handoff, live operational examples, distinct reports by date/branch and breakdown, exact approval target/version, workspace switch that retains Owner identity. |
+| B01–B14 | Overview, station-filtered catalog and image/category/modifier/routing/archive editor, category and station administration, employee scopes, device binding/revocation, printer routing and queue, sample CSV mapping and validation, filtered reports/transactions, business settings and activity, entitlement display and backup/export information. |
+
+All screen actions are synthetic. Existing FAQ-level detail previews remain lightweight where the later product screens require business APIs or physical hardware. The gallery illustrates selected states without session enrollment, transactions, printer transport, filesystem import or physical QR scanning. Draft and page state are isolated by role identity and workspace. Denied receipt access exposes no receipt rows. Offline state keeps drafts and history accessible and disables financial and privileged confirmation, including when opening a nested sheet.
+
+### Checks and evidence
+
+Use the official Flutter 3.50.4 / Dart 3.14.4 SDK and the locked workspace dependencies. The remediation uses `flutter --suppress-analytics config --no-analytics`, `dart --disable-analytics` and the Flutter suppression flag. The CI configuration also sets analytics suppression for its Flutter and Dart subprocesses and adds the shared package lockfile to the existing security scan.
+
+The remediation transcripts are in the sibling `fnd02-remediation-evidence` directory. Early runs show caught layout, semantic and test-driver regressions. A concurrent test compile failed with a heap allocation error. The subsequent package suite was run serially with a fresh generated test cache.
+
+- [Lao compact mobile Sales](../../packages/design_system/test/goldens/sell-lo-phone.png)
+- [Lao compact desktop catalog](../../packages/design_system/test/goldens/catalog-lo-desktop.png)
+- [Staff receipts granted](../../packages/design_system/test/goldens/staff-receipts-granted-en.png) and [denied](../../packages/design_system/test/goldens/staff-receipts-denied-en.png)
+- [Owner sign-in](../../packages/design_system/test/goldens/owner-sign-in-en.png), [reports](../../packages/design_system/test/goldens/owner-reports-en.png), [refund](../../packages/design_system/test/goldens/owner-refund-en.png) and [print queue](../../packages/design_system/test/goldens/owner-print-queue-en.png)
+- [Back Office import mapping](../../packages/design_system/test/goldens/backoffice-import-mapping-en.png)
+
+Independent native-language acceptance, TalkBack, VoiceOver and physical device checks remain open. The earlier automatic review block on continuing the local Android build is unchanged and the denied operation was not retried. Android packaging and iOS simulation are pending the authorized hosted CI. No workflow was dispatched.
+
+### Dot continuation after quota interruption (27 December 2026)
+
+The Codex remediation commit `7cd61c20878330a11403180ae45ac748c363bfb5` and uncommitted QA report were recovered from the private verified checkpoint archive (SHA-256 `83bd93a82fc1652fcc9f08fd945e3fbdcf0687f8b84293b72c2bc928a1e3a497`) after the cloud workspace restarted. The Blueprint SHA-256 remains `de8a31e415beffbbb9543bcf308c2e4b67f3a6749ef50c4f26db2e03336faa12`. The previous complete shared suite was 26 passed/1 failed (split/merge); the most recent partial transcript confirmed the compact grid and split/merge passed but was interrupted before a final suite result. Both app entry-point test logs passed; the source commit's mobile asset bundle and earlier web output succeeded. Do not treat incomplete transcripts as completed tests.
+
+Independent code inspection identified a repeated ticket-selection issue: after selecting ticket A from Tickets and changing the cart target to ticket B, another explicit Add order action for A had the same string as the original request and was ignored. The gallery now treats each action as a distinct request, preserves the cart and uses stable sample ticket IDs. The picker now includes Takeaway as in the Open Tickets list and filters on the short ID as well as name. The tablet's inline cart opens the picker directly instead of a redundant cart sheet. Two regression widget tests exercise the actual gallery navigation and tablet inline cart. These remain synthetic UI examples; business mutations belong to later tasks.
+
+`git diff --check` passed. The restored computer no longer contains the pinned Flutter installation; the official Linux release manifest and archive endpoints returned HTTP 404 during retrieval. No alternative SDK version was substituted, and no denied Android analytics operation was retried. The new tests, Dart format/analyzer, exact web and Android/iOS builds are pending the already authorized private hosted CI. FND-02 remains REVIEW; do not mark VERIFIED solely from this source change or screenshot.

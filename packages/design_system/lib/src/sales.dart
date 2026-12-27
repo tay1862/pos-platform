@@ -382,10 +382,11 @@ class PosProductCard extends StatelessWidget {
 }
 
 typedef DraftKey = ({MenuSample item, int option, String note});
+typedef TicketDraftRequest = ({String ticket, int sequence});
 
 class SellExample extends StatefulWidget {
   const SellExample({super.key, this.requestedTicket});
-  final String? requestedTicket;
+  final TicketDraftRequest? requestedTicket;
 
   @override
   State<SellExample> createState() => _SellExampleState();
@@ -396,14 +397,14 @@ class _SellExampleState extends State<SellExample> {
   final _draft = <DraftKey, int>{};
   bool _list = false;
   MenuGroup? _group;
-  late String? _ticket = widget.requestedTicket;
+  late String? _ticket = widget.requestedTicket?.ticket;
 
   @override
   void didUpdateWidget(covariant SellExample oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (widget.requestedTicket != null &&
         widget.requestedTicket != oldWidget.requestedTicket) {
-      _ticket = widget.requestedTicket;
+      _ticket = widget.requestedTicket!.ticket;
     }
   }
 
@@ -446,8 +447,8 @@ class _SellExampleState extends State<SellExample> {
     });
   }
 
-  Future<void> _chooseTicket(BuildContext cartContext) async {
-    Navigator.pop(cartContext);
+  Future<void> _chooseTicket({BuildContext? cartContext}) async {
+    if (cartContext != null) Navigator.pop(cartContext);
     final ticket = await posBottomSheet<String>(
       context,
       context.tr('ເລືອກບິນອໍເດີ', 'Choose a ticket', 'เลือกบิลออเดอร์'),
@@ -537,7 +538,7 @@ class _SellExampleState extends State<SellExample> {
       builder: (context, setCartState) => _cart(
         context,
         refresh: () => setCartState(() {}),
-        choose: () => _chooseTicket(context),
+        choose: () => _chooseTicket(cartContext: context),
       ),
     ),
   );
@@ -675,7 +676,11 @@ class _SellExampleState extends State<SellExample> {
                         style: Theme.of(context).textTheme.titleLarge,
                       ),
                       const SizedBox(height: PosSpace.md),
-                      _cart(context, refresh: () {}, choose: _openCart),
+                      _cart(
+                        context,
+                        refresh: () {},
+                        choose: () => _chooseTicket(),
+                      ),
                     ],
                   ),
                 ),
@@ -791,7 +796,13 @@ class _PosTicketPickerState extends State<PosTicketPicker> {
   static const _names = [
     (lo: 'ສາລາ 05', en: 'Sala 05', th: 'ศาลา 05'),
     (lo: 'VIP', en: 'VIP', th: 'VIP'),
+    (lo: 'ກັບບ້ານ', en: 'Takeaway', th: 'กลับบ้าน'),
   ];
+
+  bool _matches(PosCopy entry, int index, String query) {
+    final label = '${context.label(entry)} #012${index + 5}';
+    return label.toLowerCase().contains(query.toLowerCase());
+  }
 
   @override
   void dispose() {
@@ -831,14 +842,11 @@ class _PosTicketPickerState extends State<PosTicketPicker> {
           ],
         ),
         for (final (index, entry) in _names.indexed)
-          if (context.label(entry).toLowerCase().contains(name.toLowerCase()))
+          if (_matches(entry, index, name))
             PosButton(
               '${context.label(entry)} · #012${index + 5}',
               kind: PosButtonKind.secondary,
-              onPressed: () => Navigator.pop(
-                context,
-                '${context.label(entry)} #012${index + 5}',
-              ),
+              onPressed: () => Navigator.pop(context, '#012${index + 5}'),
             ),
         if (duplicate)
           PosStatusChip(

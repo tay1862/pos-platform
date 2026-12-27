@@ -394,6 +394,43 @@ void main() {
     },
   );
 
+  testWidgets('Repeated ticket selection retargets the same retained draft', (
+    tester,
+  ) async {
+    await showGallery(tester, const Size(390, 844));
+    await chooseEnglish(tester);
+    await tapLabel(tester, 'Tickets');
+    await tapLabel(tester, 'Sala 05');
+    await tapLabel(tester, 'Add order to this ticket');
+    expect(find.text('Draft for #0125'), findsOneWidget);
+    await tapLabel(tester, 'Grilled wings');
+    await tapLabel(tester, 'View cart');
+    await tapLabel(tester, 'Choose ticket for draft');
+    expect(find.text('Takeaway · #0127'), findsOneWidget);
+    await tapLabel(tester, 'VIP · #0126');
+    expect(find.text('Draft for #0126'), findsOneWidget);
+    await tapLabel(tester, 'Tickets');
+    await tapLabel(tester, 'Sala 05');
+    await tapLabel(tester, 'Add order to this ticket');
+    expect(find.text('Draft for #0125'), findsOneWidget);
+    expect(find.text('1 item'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Tablet selects the ticket directly from its inline cart', (
+    tester,
+  ) async {
+    await showGallery(tester, const Size(1024, 768));
+    await chooseEnglish(tester);
+    await tapLabel(tester, 'Grilled wings');
+    await tapLabel(tester, 'Choose ticket for draft');
+    expect(find.text('Choose a ticket'), findsOneWidget);
+    await tapLabel(tester, 'Takeaway · #0127');
+    expect(find.text('Draft for #0127'), findsOneWidget);
+    expect(find.text('Choose a ticket'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('Kitchen station details expose selected and cancelled units', (
     tester,
   ) async {

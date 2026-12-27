@@ -182,7 +182,8 @@ class _GalleryShellState extends State<_GalleryShell> {
   GalleryState _state = GalleryState.content;
   GalleryRole? _ownerWorkspace;
   bool _staffReceipts = false;
-  final _requestedTickets = <GalleryRole, String>{};
+  final _requestedTickets = <GalleryRole, TicketDraftRequest>{};
+  int _ticketRequestSequence = 0;
   int _station = 0;
   final _kitchenStages = [
     GalleryPage.orders,
@@ -397,7 +398,10 @@ class _GalleryShellState extends State<_GalleryShell> {
     GalleryPage.tickets => TicketExamples(
       owner: identity == GalleryRole.owner,
       onAddOrder: (ticket) => setState(() {
-        _requestedTickets[identity] = ticket;
+        _requestedTickets[identity] = (
+          ticket: ticket,
+          sequence: ++_ticketRequestSequence,
+        );
         if (identity == GalleryRole.owner) _ownerWorkspace = GalleryRole.staff;
         _selected[(identity, GalleryRole.staff)] = GalleryPage.sell;
       }),
