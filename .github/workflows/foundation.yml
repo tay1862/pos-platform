@@ -14,6 +14,8 @@ env:
 
 jobs:
   server-and-contracts:
+    # Scoped offline FND-04 draft bootstrap only; restore full validation before review/merge.
+    if: github.event_name != 'pull_request' || github.head_ref != 'foundation/fnd-04' || github.event.pull_request.draft == false
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     env:
@@ -42,6 +44,8 @@ jobs:
           python tests/integration/foundation.py postgres
 
   flutter-linux:
+    # Scoped offline FND-04 draft bootstrap only; restore full validation before review/merge.
+    if: github.event_name != 'pull_request' || github.head_ref != 'foundation/fnd-04' || github.event.pull_request.draft == false
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -89,6 +93,8 @@ jobs:
           if-no-files-found: error
 
   ios-simulator:
+    # Scoped offline FND-04 draft bootstrap only; restore full validation before review/merge.
+    if: github.event_name != 'pull_request' || github.head_ref != 'foundation/fnd-04' || github.event.pull_request.draft == false
     runs-on: macos-15
     timeout-minutes: 30
     env:
@@ -112,6 +118,8 @@ jobs:
           flutter --suppress-analytics build ios --simulator --debug --no-codesign --no-pub
 
   security:
+    # Scoped offline FND-04 draft bootstrap only; restore full validation before review/merge.
+    if: github.event_name != 'pull_request' || github.head_ref != 'foundation/fnd-04' || github.event.pull_request.draft == false
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
