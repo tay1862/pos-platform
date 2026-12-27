@@ -449,11 +449,24 @@ class _LocalSalesWorkspaceState extends State<LocalSalesWorkspace> {
             'Copy automated report (raw samples)',
             kind: PosButtonKind.secondary,
             onPressed: () {
-              unawaited(Clipboard.setData(ClipboardData(text: report.export(
-                build: const String.fromEnvironment('POS_BUILD_SHA', defaultValue: 'unrecorded'),
-                os: '${Platform.operatingSystem} ${Platform.operatingSystemVersion}',
-                mode: kReleaseMode ? 'release' : kProfileMode ? 'profile' : 'debug',
-              ))));
+              unawaited(
+                Clipboard.setData(
+                  ClipboardData(
+                    text: report.export(
+                      build: const String.fromEnvironment(
+                        'POS_BUILD_SHA',
+                        defaultValue: 'unrecorded',
+                      ),
+                      os: '${Platform.operatingSystem} ${Platform.operatingSystemVersion}',
+                      mode: kReleaseMode
+                          ? 'release'
+                          : kProfileMode
+                          ? 'profile'
+                          : 'debug',
+                    ),
+                  ),
+                ),
+              );
             },
           ),
         ],
@@ -704,167 +717,167 @@ class _LocalSalesWorkspaceState extends State<LocalSalesWorkspace> {
     return AbsorbPointer(
       absorbing: _benchmarkRunning,
       child: LayoutBuilder(
-      builder: (context, bounds) {
-        final list =
-            _list || bounds.maxWidth < 335 || PosCompact.largeText(context);
-        final columns = bounds.maxWidth >= 650 ? 5 : 3;
-        final listBody = visible.isEmpty
-            ? PosEmptyState(
-                context.tr('ບໍ່ພົບເມນູ', 'No products found', 'ไม่พบสินค้า'),
-                context.tr(
-                  'ລອງຄຳຄົ້ນອື່ນ',
-                  'Try a different search',
-                  'ลองคำค้นอื่น',
-                ),
-              )
-            : list
-            ? ListView.builder(
-                primary: false,
-                itemCount: visible.length,
-                itemBuilder: (context, i) => Padding(
-                  padding: const EdgeInsets.only(bottom: PosCompact.gap),
-                  child: PosProductCard(
+        builder: (context, bounds) {
+          final list =
+              _list || bounds.maxWidth < 335 || PosCompact.largeText(context);
+          final columns = bounds.maxWidth >= 650 ? 5 : 3;
+          final listBody = visible.isEmpty
+              ? PosEmptyState(
+                  context.tr('ບໍ່ພົບເມນູ', 'No products found', 'ไม่พบสินค้า'),
+                  context.tr(
+                    'ລອງຄຳຄົ້ນອື່ນ',
+                    'Try a different search',
+                    'ลองคำค้นอื่น',
+                  ),
+                )
+              : list
+              ? ListView.builder(
+                  primary: false,
+                  itemCount: visible.length,
+                  itemBuilder: (context, i) => Padding(
+                    padding: const EdgeInsets.only(bottom: PosCompact.gap),
+                    child: PosProductCard(
+                      _card(visible[i]),
+                      compact: true,
+                      onAdd: () => _add(visible[i]),
+                    ),
+                  ),
+                )
+              : GridView.builder(
+                  primary: false,
+                  itemCount: visible.length,
+                  gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                    crossAxisCount: columns,
+                    mainAxisExtent: PosCompact.cardHeight,
+                    mainAxisSpacing: PosCompact.gap,
+                    crossAxisSpacing: PosCompact.gap,
+                  ),
+                  itemBuilder: (context, i) => PosProductCard(
                     _card(visible[i]),
-                    compact: true,
+                    key: ValueKey(visible[i].id),
+                    fixedGrid: true,
                     onAdd: () => _add(visible[i]),
                   ),
-                ),
-              )
-            : GridView.builder(
-                primary: false,
-                itemCount: visible.length,
-                gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                  crossAxisCount: columns,
-                  mainAxisExtent: PosCompact.cardHeight,
-                  mainAxisSpacing: PosCompact.gap,
-                  crossAxisSpacing: PosCompact.gap,
-                ),
-                itemBuilder: (context, i) => PosProductCard(
-                  _card(visible[i]),
-                  key: ValueKey(visible[i].id),
-                  fixedGrid: true,
-                  onAdd: () => _add(visible[i]),
-                ),
-              );
-        final header = <Widget>[
-          if (_targetLabel(_target) case final target?)
-            Text(
-              context.tr(
-                'ຮ່າງບິນ $target',
-                'Draft for $target',
-                'ฉบับร่างสำหรับ $target',
-              ),
-            ),
-          Row(
-            children: [
-              Expanded(
-                child: PosSearchBar(
-                  controller: _search,
-                  label: context.tr('ຄົ້ນຫາເມນູ', 'Search menu', 'ค้นหาเมนู'),
-                  onChanged: _query,
+                );
+          final header = <Widget>[
+            if (_targetLabel(_target) case final target?)
+              Text(
+                context.tr(
+                  'ຮ່າງບິນ $target',
+                  'Draft for $target',
+                  'ฉบับร่างสำหรับ $target',
                 ),
               ),
-              PosIconButton(
-                _list ? LucideIcons.layoutGrid : LucideIcons.list,
-                context.tr('ປ່ຽນມຸມມອງ', 'Change view', 'เปลี่ยนมุมมอง'),
-                onPressed: () => setState(() => _list = !_list),
-              ),
-              const MenuCreditsButton(),
-              if (_probe.enabled)
-                PosIconButton(
-                  LucideIcons.timer,
-                  'FND-03 QA timings',
-                  onPressed: _showMetrics,
-                ),
-            ],
-          ),
-          Wrap(
-            spacing: PosSpace.sm,
-            children: [
-              for (final group in [null, ...MenuGroup.values])
-                ChoiceChip(
-                  label: Text(
-                    group == null
-                        ? context.tr('ທັງໝົດ', 'All', 'ทั้งหมด')
-                        : context.label(group.label),
+            Row(
+              children: [
+                Expanded(
+                  child: PosSearchBar(
+                    controller: _search,
+                    label: context.tr('ຄົ້ນຫາເມນູ', 'Search menu', 'ค้นหาเมนู'),
+                    onChanged: _query,
                   ),
-                  selected: _group == group,
-                  onSelected: (_) => setState(() => _group = group),
                 ),
-            ],
-          ),
-          if (_benchmarkRunning)
-            const Text('QA: automated searches running…'),
-          if (_searchFailed)
-            Text(
-              context.tr(
-                'ຄົ້ນຫາບໍ່ສຳເລັດ',
-                'Search failed; showing last results',
-                'ค้นหาไม่สำเร็จ แสดงผลล่าสุด',
-              ),
+                PosIconButton(
+                  _list ? LucideIcons.layoutGrid : LucideIcons.list,
+                  context.tr('ປ່ຽນມຸມມອງ', 'Change view', 'เปลี่ยนมุมมอง'),
+                  onPressed: () => setState(() => _list = !_list),
+                ),
+                const MenuCreditsButton(),
+                if (_probe.enabled)
+                  PosIconButton(
+                    LucideIcons.timer,
+                    'FND-03 QA timings',
+                    onPressed: _showMetrics,
+                  ),
+              ],
             ),
-          if (_pending > 0)
-            Text(context.tr('ກຳລັງບັນທຶກ', 'Saving draft…', 'กำลังบันทึก')),
-          if (_writeFailed)
-            Text(
-              context.tr(
-                'ບັນທຶກບໍ່ສຳເລັດ',
-                'Not saved. Please retry.',
-                'บันทึกไม่สำเร็จ กรุณาลองใหม่',
-              ),
+            Wrap(
+              spacing: PosSpace.sm,
+              children: [
+                for (final group in [null, ...MenuGroup.values])
+                  ChoiceChip(
+                    label: Text(
+                      group == null
+                          ? context.tr('ທັງໝົດ', 'All', 'ทั้งหมด')
+                          : context.label(group.label),
+                    ),
+                    selected: _group == group,
+                    onSelected: (_) => setState(() => _group = group),
+                  ),
+              ],
             ),
-          const SizedBox(height: PosCompact.gap),
-        ];
-        final cartBar = PosCartBar(
-          count: count,
-          total: total,
-          onPressed: count == 0 ? null : _showCart,
-        );
-        if (bounds.maxHeight < 400 ||
-            MediaQuery.textScalerOf(context).scale(16) > 24) {
-          return ListView(
+            if (_benchmarkRunning)
+              const Text('QA: automated searches running…'),
+            if (_searchFailed)
+              Text(
+                context.tr(
+                  'ຄົ້ນຫາບໍ່ສຳເລັດ',
+                  'Search failed; showing last results',
+                  'ค้นหาไม่สำเร็จ แสดงผลล่าสุด',
+                ),
+              ),
+            if (_pending > 0)
+              Text(context.tr('ກຳລັງບັນທຶກ', 'Saving draft…', 'กำลังบันทึก')),
+            if (_writeFailed)
+              Text(
+                context.tr(
+                  'ບັນທຶກບໍ່ສຳເລັດ',
+                  'Not saved. Please retry.',
+                  'บันทึกไม่สำเร็จ กรุณาลองใหม่',
+                ),
+              ),
+            const SizedBox(height: PosCompact.gap),
+          ];
+          final cartBar = PosCartBar(
+            count: count,
+            total: total,
+            onPressed: count == 0 ? null : _showCart,
+          );
+          if (bounds.maxHeight < 400 ||
+              MediaQuery.textScalerOf(context).scale(16) > 24) {
+            return ListView(
+              children: [
+                cartBar,
+                ...header,
+                SizedBox(height: 420, child: listBody),
+              ],
+            );
+          }
+          if (bounds.maxWidth >= 680) {
+            return Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      ...header,
+                      Expanded(child: listBody),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: PosSpace.lg),
+                SizedBox(
+                  width: 270,
+                  child: ListView(
+                    children: [
+                      cartBar,
+                      _cart(context, refresh: () {}),
+                    ],
+                  ),
+                ),
+              ],
+            );
+          }
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              cartBar,
               ...header,
-              SizedBox(height: 420, child: listBody),
+              Expanded(child: listBody),
+              cartBar,
             ],
           );
-        }
-        if (bounds.maxWidth >= 680) {
-          return Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    ...header,
-                    Expanded(child: listBody),
-                  ],
-                ),
-              ),
-              const SizedBox(width: PosSpace.lg),
-              SizedBox(
-                width: 270,
-                child: ListView(
-                  children: [
-                    cartBar,
-                    _cart(context, refresh: () {}),
-                  ],
-                ),
-              ),
-            ],
-          );
-        }
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            ...header,
-            Expanded(child: listBody),
-            cartBar,
-          ],
-        );
-      },
+        },
       ),
     );
   }
