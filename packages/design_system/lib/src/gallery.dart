@@ -406,7 +406,10 @@ class _GalleryShellState extends State<_GalleryShell> {
     GalleryPage page,
   ) => switch (page) {
     GalleryPage.sell =>
-      widget.salesWorkspaceBuilder?.call(identity, _requestedTickets[identity]) ??
+      widget.salesWorkspaceBuilder?.call(
+            identity,
+            _requestedTickets[identity],
+          ) ??
           SellExample(requestedTicket: _requestedTickets[identity]),
     GalleryPage.tickets => TicketExamples(
       owner: identity == GalleryRole.owner,
