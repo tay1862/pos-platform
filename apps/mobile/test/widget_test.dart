@@ -1,12 +1,141 @@
+import 'dart:io';
+
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:pos_design_system/pos_design_system.dart';
+import 'package:pos_local_store/pos_local_store.dart';
+import 'package:pos_mobile/local_sales.dart';
 import 'package:pos_mobile/main.dart';
 
 void main() {
-  testWidgets('Entry point renders the Lao gallery', (tester) async {
-    await tester.pumpWidget(const App());
+  late Directory dir;
+  late LocalSalesSession session;
+
+  // Native SQLite I/O and isolate lifecycle run in the real test zone. The
+  // widget test then reads the actual recovered session snapshot through the
+  // app's normal entry point without fake-clock/native-I/O deadlock.
+  setUpAll(() async {
+    dir = await Directory.systemTemp.createTemp('pos-app-test-');
+    final file = File('${dir.path}/fixture.sqlite');
+    final scope = LocalScope(
+      '20000000-0000-4000-8000-000000000001',
+      '20000000-0000-4000-8000-000000000002',
+      '20000000-0000-4000-8000-000000000003',
+    );
+    const draft = '20000000-0000-4000-8000-000000000004';
+    final store = SyntheticLocalStore.open(file, scope);
+    try {
+      await store.ensureCatalog(157);
+      await store.resumeOrCreateDraft(draft);
+      final product = (await store.search('fixture-0001')).single;
+      await store.addLine(
+        draftId: draft,
+        lineId: '20000000-0000-4000-8000-000000000005',
+        productId: product.id,
+        quantity: 2,
+      );
+      await store.setDraftTarget(draft, newName: 'ທົດລອງ 1');
+    } finally {
+      await store.close();
+    }
+    session = await LocalSalesSession.open(
+      SyntheticLocalStore.open(file, scope),
+      draft,
+      157,
+    );
+    await session.close();
+  });
+
+  tearDownAll(() async {
+    await dir.delete(recursive: true);
+  });
+
+  test('real application session restores the prior native draft', () {
+    expect(session.reusedCache, isTrue);
+    expect(session.products, hasLength(157));
+    expect(session.lines.single.quantity, 2);
+    expect(session.lines.single.totalLak, 20200);
+    expect(session.target.newName, 'ທົດລອງ 1');
+  });
+
+  test('QA fixture switch survives reopening without losing draft', () async {
+    final temp = await Directory.systemTemp.createTemp('pos-fixture-switch-');
+    final file = File('${temp.path}/fixture.sqlite');
+    final scope = LocalScope(
+      '20000000-0000-4000-8000-000000000011',
+      '20000000-0000-4000-8000-000000000012',
+      '20000000-0000-4000-8000-000000000013',
+    );
+    const draft = '20000000-0000-4000-8000-000000000014';
+    final store = SyntheticLocalStore.open(file, scope);
+    try {
+      await store.ensureCatalog(157);
+      await store.resumeOrCreateDraft(draft);
+      final product = (await store.search('fixture-0001')).single;
+      await store.addLine(
+        draftId: draft,
+        lineId: '20000000-0000-4000-8000-000000000015',
+        productId: product.id,
+        quantity: 2,
+      );
+      await store.setDraftTarget(draft, newName: 'Fixture switch');
+      await store.ensureCatalog(5000);
+      expect(await store.catalogCount(), 5000);
+    } finally {
+      await store.close();
+    }
+    final reopened = await LocalSalesSession.open(
+      SyntheticLocalStore.open(file, scope),
+      draft,
+      157,
+      preserveExistingFixture: true,
+    );
+    try {
+      expect(reopened.products, hasLength(5000));
+      expect(reopened.reusedCache, isTrue);
+      expect(reopened.lines.single.totalLak, 20200);
+      expect(reopened.target.newName, 'Fixture switch');
+    } finally {
+      await reopened.close();
+      await temp.delete(recursive: true);
+    }
+  });
+
+  testWidgets('Entry point shows the recovered cached Lao Sales snapshot', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 844);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(App(openSalesSession: (_) async => session));
     await tester.pumpAndSettle();
     expect(find.text('Kanghan Valley'), findsOneWidget);
     expect(find.text('ແກລເລີຣີຕົວຢ່າງ'), findsOneWidget);
+    expect(find.text('ຮ່າງບິນ ທົດລອງ 1'), findsOneWidget);
+    expect(find.text('2 ລາຍການ'), findsOneWidget);
+    final cards = find.byType(PosProductCard);
+    final viewport = tester.getRect(find.byType(GridView));
+    final fullyVisible =
+        [
+              for (var i = 0; i < cards.evaluate().length; i++)
+                tester.getRect(cards.at(i)),
+            ]
+            .where(
+              (rect) =>
+                  rect.top >= viewport.top - .1 &&
+                  rect.bottom <= viewport.bottom + .1,
+            )
+            .toList();
+    expect(fullyVisible.length, greaterThanOrEqualTo(12));
+    final firstTwelve = fullyVisible.take(12).toList();
+    expect(firstTwelve.map((r) => r.left.round()).toSet(), hasLength(3));
+    expect(firstTwelve.map((r) => r.top.round()).toSet(), hasLength(4));
+    expect(firstTwelve.map((r) => r.width.round()).toSet(), hasLength(1));
+    expect(firstTwelve.map((r) => r.height.round()).toSet(), hasLength(1));
+    expect(find.byType(LocalSalesWorkspace), findsOneWidget);
     expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpAndSettle();
   });
 }
