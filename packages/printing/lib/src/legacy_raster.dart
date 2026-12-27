@@ -37,9 +37,14 @@ List<Uint8List> encodeLegacyRaster({
     final band = Uint8List(8 + rowBytes * rows);
     // GS v 0, normal scale, width in bytes, height in dots, little endian.
     band.setAll(0, [
-      0x1d, 0x76, 0x30, 0x00,
-      rowBytes & 0xff, (rowBytes >> 8) & 0xff,
-      rows & 0xff, (rows >> 8) & 0xff,
+      0x1d,
+      0x76,
+      0x30,
+      0x00,
+      rowBytes & 0xff,
+      (rowBytes >> 8) & 0xff,
+      rows & 0xff,
+      (rows >> 8) & 0xff,
     ]);
     for (var y = 0; y < rows; y++) {
       for (var x = 0; x < width; x++) {
