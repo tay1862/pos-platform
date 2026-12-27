@@ -18,7 +18,8 @@ env:
 jobs:
   android-fixtures:
     # Isolated synthetic FND-03 draft candidate only. No distribution/deploy.
-    if: github.head_ref == 'foundation/fnd-03'
+    # Do not generate installer candidates until the targeted app test passes.
+    if: false
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
