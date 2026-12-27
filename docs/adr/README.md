@@ -23,6 +23,6 @@ The fourteen accepted decisions below come from [Master Blueprint §1.3](../blue
 
 [FND-01 toolchain selections](../engineering/development.md) pin reproducible implementation versions within the approved stack. The local operational probes and the initial event envelope are documented in [contracts](../../contracts/README.md).
 
-The blueprint places the concrete Rust-compatible authentication library, threat model and recovery design in CORE-02 (§§5.2 and 16). Hosting is provider-independent. A region and provider require measured Lao network latency, cost, availability and recovery evidence (§§13 and 16). Tax policy, legal receipt and retention rules, production budget, and printer compatibility or fallback require their respective owner decisions and evidence.
+Blueprint §2 lists authentication and hosting among foundation decisions. Its specific implementation and evidence requirements govern both choices. The concrete Rust-compatible authentication library, threat model and recovery design belong to CORE-02 (§§5.2 and 16). Hosting is provider-independent. A region and provider require measured Lao network latency, cost, availability and recovery evidence (§§13 and 16). Tax policy, legal receipt and retention rules, production budget, and printer compatibility or fallback require their respective owner decisions and evidence.
 
 For any approved architecture change, record the ADR, update the Master Blueprint with the owner-approved change, and review task, contract and deployment impact together.

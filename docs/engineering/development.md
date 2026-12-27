@@ -12,12 +12,12 @@ Run these commands from the repository root unless a block changes directory. Us
 | Rust framework | Axum `0.8.9`, Tokio `1.55.0`, SQLx `0.9.1`, pinned in the workspace manifest. |
 | PostgreSQL | PostgreSQL `17.12` on the official Alpine 3.23 image, pinned by version and manifest digest in [development.yaml](../../deploy/compose/development.yaml). |
 | Docker | Docker Engine with the Compose v2 plugin. The validation record identifies the exact versions used. |
-| Android | JDK 21, Android SDK Platform 36 with Build Tools 36.1.0, Gradle `9.5.0` pinned by version and checksum, Android Gradle Plugin `9.3.1` from the Flutter template. CI pins Temurin `21.0.13.1+2`. |
+| Android | JDK 21, Android SDK Platform 36 with Build Tools 36.1.0 and NDK `28.2.13676358`, Gradle `9.5.0` pinned by version and checksum, Android Gradle Plugin `9.3.1` from the Flutter template. CI pins Temurin `21.0.13.1+2`. |
 | iOS | CI uses macOS 15 with Xcode 26.3 for its unsigned simulator build. Signed builds, TestFlight and physical device checks are separate gates. |
 | Contract checks | Python `3.12.14` in CI with hash-locked OpenAPI 3.1 and JSON Schema tooling. |
 | Security checks | Gitleaks `8.30.1` and OSV-Scanner `2.8.1`, pinned by SHA-256 in the workflow. |
 
-Install Flutter from its stable release archive for your platform and verify `flutter --version`. Put Flutter’s `bin` on PATH. Install Rust through rustup and run the workspace commands from the checkout so it picks up the pinned toolchain. A C toolchain is needed to compile Rust dependencies. For Android, set `ANDROID_HOME` to the SDK, install the platform and build tools above using the Android SDK manager, and accept the SDK licenses. `flutter doctor -v` reports local platform availability. Verify Xcode separately on macOS.
+Install Flutter from its stable release archive for your platform and verify `flutter --version`. Put Flutter’s `bin` on PATH. Install Rust through rustup and run the workspace commands from the checkout so it picks up the pinned toolchain. A C toolchain is needed to compile Rust dependencies. For Android, set `ANDROID_HOME` to the SDK, install the platform, build tools and NDK above using the Android SDK manager, and accept the SDK licenses. `flutter doctor -v` reports local platform availability. Verify Xcode separately on macOS.
 
 Android and iOS bundle identifiers are generated development values under `com.kanghanvalley`. The Android release-mode build uses the standard debug keystore for synthetic test artifacts. Release signing and distribution require separate credentials and approval.
 
@@ -56,7 +56,7 @@ done
 (cd apps/backoffice && flutter build web --release --no-pub)
 ```
 
-From the mobile directory on macOS, run the simulator compile with the selected Xcode.
+On macOS, select the pinned Xcode and run the simulator build from the repository root.
 
 ```sh
 cd apps/mobile

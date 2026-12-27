@@ -1,0 +1,137 @@
+FND-01 local verification transcript excerpts
+Tested commit 90b9344c2a45912ef22013c01d36e3df64a52dd3
+Source: a git clone --no-local checkout. See FND-01.md for initial failures, remedies and pending checks.
+
+RUST AND CONTRACTS (Cargo commands run in server/)
+$ rustc --version
+rustc 1.101.0 (4fe83d837 2026-12-22)
+$ cargo fmt --all -- --check
+$ cargo clippy --workspace --all-targets --locked -- -D warnings
+    Finished `dev` profile [unoptimized] target(s) in 54.19s
+$ cargo test --workspace --locked
+    Finished `test` profile [unoptimized] target(s) in 1m 08s
+test tests::liveness_does_not_require_a_database_connection ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+$ cargo build --workspace --locked
+    Finished `dev` profile [unoptimized] target(s) in 2.34s
+$ python tests/integration/foundation.py contracts
+PASS OpenAPI 3.1 and 3 response examples
+PASS event envelope schema, valid fixture and 4 invalid fixtures
+
+POSTGRESQL (final sequential rerun using the binary built above)
+Commit 90b9344c2a45912ef22013c01d36e3df64a52dd3
+Docker Engine 29.9.2 (vfs)
+Docker Compose version v2.40.3
+$ docker compose -f deploy/compose/development.yaml pull --quiet
+ postgres Pulling
+ postgres Pulled
+$ python tests/integration/foundation.py postgres --binary /workspace/scratch/pos-foundation/bin/pos-api-clean
+ Network pos-fnd-e62a446759bc_default  Creating
+ Network pos-fnd-e62a446759bc_default  Created
+ Volume pos-fnd-e62a446759bc_postgres-data  Creating
+ Volume pos-fnd-e62a446759bc_postgres-data  Created
+ Container pos-fnd-e62a446759bc-postgres-1  Creating
+ Container pos-fnd-e62a446759bc-postgres-1  Created
+ Container pos-fnd-e62a446759bc-postgres-1  Starting
+ Container pos-fnd-e62a446759bc-postgres-1  Started
+ Container pos-fnd-e62a446759bc-postgres-1  Waiting
+ Container pos-fnd-e62a446759bc-postgres-1  Healthy
+PASS PostgreSQL 17.12; local probe role lacks SUPERUSER and BYPASSRLS
+PASS /v1/health/live HTTP 200 live
+PASS /v1/health/ready HTTP 200 ready
+ Container pos-fnd-e62a446759bc-postgres-1  Stopping
+ Container pos-fnd-e62a446759bc-postgres-1  Stopped
+PASS /v1/health/ready HTTP 503 TEMPORARY_UNAVAILABLE
+PASS /v1/health/live HTTP 200 live
+ Container pos-fnd-e62a446759bc-postgres-1  Starting
+ Container pos-fnd-e62a446759bc-postgres-1  Started
+ Container pos-fnd-e62a446759bc-postgres-1  Waiting
+ Container pos-fnd-e62a446759bc-postgres-1  Healthy
+PASS /v1/health/ready HTTP 200 ready
+ Container pos-fnd-e62a446759bc-postgres-1  Stopping
+ Container pos-fnd-e62a446759bc-postgres-1  Stopped
+ Container pos-fnd-e62a446759bc-postgres-1  Removing
+ Container pos-fnd-e62a446759bc-postgres-1  Removed
+ Volume pos-fnd-e62a446759bc_postgres-data  Removing
+ Network pos-fnd-e62a446759bc_default  Removing
+ Volume pos-fnd-e62a446759bc_postgres-data  Removed
+ Network pos-fnd-e62a446759bc_default  Removed
+PASS clean checkout has no tracked or untracked changes
+
+FLUTTER VALIDATION (per-app commands run in the recorded working directories)
+$ flutter --version
+Flutter 3.50.4 • channel [user-branch] • https://github.com/flutter/flutter.git
+Tools • Dart 3.14.4 • DevTools 2.61.0
+$ dart --version
+Dart SDK version: 3.14.4 (stable) (Tue Dec 15 00:00:34 2026 -0800) on "linux_x64"
+Working directory apps/mobile
+$ flutter pub get --enforce-lockfile
+Got dependencies!
+$ dart format --output=none --set-exit-if-changed lib test
+Formatted 2 files (0 changed) in 0.01 seconds.
+$ flutter analyze --no-pub
+No issues found! (ran in 34.2s)
+$ flutter test --no-pub --reporter expanded
+00:00 +0: renders the mobile bootstrap
+00:01 +1: All tests passed!
+Working directory apps/backoffice
+$ flutter pub get --enforce-lockfile
+Got dependencies!
+$ dart format --output=none --set-exit-if-changed lib test
+Formatted 2 files (0 changed) in 0.02 seconds.
+$ flutter analyze --no-pub
+No issues found! (ran in 17.1s)
+$ flutter test --no-pub --reporter expanded
+
+BACK OFFICE RELEASE BUILD (final rerun in apps/backoffice/)
+Commit 90b9344c2a45912ef22013c01d36e3df64a52dd3
+$ flutter test --no-pub --reporter expanded
+00:00 +0: loading /workspace/scratch/pos-fnd-clean/apps/backoffice/test/widget_test.dart
+00:00 +0: renders the backoffice bootstrap
+00:00 +1: All tests passed!
+$ flutter build web --release --no-pub
+Compiling lib/main.dart for the Web...
+Wasm dry run succeeded. Consider building and testing your application with the `--wasm` flag. See docs for more info: https://docs.flutter.dev/platform-integration/web/wasm
+Use --no-wasm-dry-run to disable these warnings.
+Font asset "MaterialIcons-Regular.otf" was tree-shaken, reducing it from 1645184 to 1004 bytes (99.9% reduction). Tree-shaking can be disabled by providing the --no-tree-shake-icons flag when building your app.
+Compiling lib/main.dart for the Web...                             62.4s
+✓ Built build/web
+-rw------- 1 agent agent 2.1K Dec 27 00:48 build/web/index.html
+-rw------- 1 agent agent 1.8M Dec 27 00:48 build/web/main.dart.js
+$ git diff --exit-code
+
+ANDROID RELEASE-MODE BUILD (final rerun in apps/mobile/)
+Commit 90b9344c2a45912ef22013c01d36e3df64a52dd3
+openjdk version "21.0.13.1" 2026-11-17 LTS
+OpenJDK Runtime Environment Temurin-21.0.13.1+2 (build 21.0.13.1+2-LTS)
+OpenJDK 64-Bit Server VM Temurin-21.0.13.1+2 (build 21.0.13.1+2-LTS, mixed mode, sharing)
+javac 21.0.13.1
+$ flutter build apk --release --no-pub
+Running Gradle task 'assembleRelease'...                           12.5s
+✓ Built build/app/outputs/flutter-apk/app-release.apk (32.7MB)
+$ apksigner verify build/app/outputs/flutter-apk/app-release.apk
+PASS APK signature verification
+-rw------- 1 agent agent 32M Dec 27 00:56 build/app/outputs/flutter-apk/app-release.apk
+cc9b0bcf57d8dfef1867849263e1281d1a1365000e8ddad06b4fb46175b3eea4  build/app/outputs/flutter-apk/app-release.apk
+$ git diff --exit-code
+
+CI SYNTAX, SECURITY AND BLUEPRINT TRACEABILITY
+Commit 90b9344c2a45912ef22013c01d36e3df64a52dd3
+$ actionlint
+$ gitleaks git --redact --no-banner --log-opts=--all .
+12:44AM INF 1 commits scanned.
+12:44AM INF scanned ~318469 bytes (318.47 KB) in 742ms
+12:44AM INF no leaks found
+$ osv-scanner scan source --lockfile server/Cargo.lock --lockfile apps/mobile/pubspec.lock --lockfile apps/backoffice/pubspec.lock --lockfile tests/integration/requirements.txt
+Starting filesystem walk for root: /
+Scanned /workspace/scratch/pos-fnd-clean/server/Cargo.lock file and found 185 packages
+Scanned /workspace/scratch/pos-fnd-clean/apps/mobile/pubspec.lock file and found 31 packages
+Scanned /workspace/scratch/pos-fnd-clean/apps/backoffice/pubspec.lock file and found 31 packages
+Scanned /workspace/scratch/pos-fnd-clean/tests/integration/requirements.txt file and found 20 packages
+End status: 0 dirs visited, 4 inodes visited, 4 Extract calls, 17.618412ms elapsed, 17.618462ms wall time
+
+No issues found
+PASS 32 blueprint tasks and an acyclic dependency graph; AGENTS.md and 14 ADR rows match the blueprint
+
+PENDING
+iOS simulator compile requires macOS/Xcode. Hosted GitHub Actions requires a GitHub remote and a run.
