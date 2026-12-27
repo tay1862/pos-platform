@@ -59,7 +59,7 @@ jobs:
           sqlx --version
           python tests/integration/core01_postgres.py
 
-      - name: CORE-02 owner enrollment on pinned PostgreSQL
+      - name: CORE-02 authentication on pinned PostgreSQL
         if: ${{ hashFiles('tests/integration/core02_enrollment_postgres.py') != '' }}
         run: |
           image="$(docker compose -f deploy/compose/development.yaml config --images)"
@@ -172,8 +172,14 @@ jobs:
         run: gitleaks git --redact --no-banner --log-opts=--all .
       - name: Scan locked dependencies
         run: |
+          graph="$(cargo tree --manifest-path server/Cargo.toml --workspace --locked \
+            --all-features --target all --edges normal,build,dev --prefix none)"
+          if grep -Eq '^chrono v' <<< "$graph"; then
+            echo 'Chrono became active in a Rust build or test. Review RUSTSEC-2026-0543.'
+            exit 1
+          fi
+          osv-scanner scan source --config server/osv-scanner.toml --lockfile server/Cargo.lock
           osv-scanner scan source \
-            --lockfile server/Cargo.lock \
             --lockfile apps/mobile/pubspec.lock \
             --lockfile packages/design_system/pubspec.lock \
             --lockfile packages/local_store/pubspec.lock \

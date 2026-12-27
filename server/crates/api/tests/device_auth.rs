@@ -7,7 +7,7 @@ use axum::{
     extract::connect_info::MockConnectInfo,
     http::{Method, Request, StatusCode, header},
 };
-use pos_application::device_auth::DeviceToken;
+use pos_application::authentication::OpaqueToken;
 use pos_infrastructure::device_auth::PgDeviceAuth;
 use serde_json::{Value, json};
 use sqlx::{PgPool, postgres::PgPoolOptions};
@@ -88,8 +88,8 @@ impl Fixture {
         fixture
     }
 
-    async fn invite(&self, db: &PgPool, valid: bool) -> DeviceToken {
-        let code = DeviceToken::generate().unwrap();
+    async fn invite(&self, db: &PgPool, valid: bool) -> OpaqueToken {
+        let code = OpaqueToken::generate().unwrap();
         sqlx::query(
             "INSERT INTO pos.activation_codes (tenant_id, store_id, id, membership_id, token_hash, expires_at)
              VALUES ($1, $2, $3, $4, $5, now() + CASE WHEN $6 THEN INTERVAL '15 minutes' ELSE INTERVAL '-1 second' END)",
@@ -129,7 +129,7 @@ async fn request(
     (status, json)
 }
 
-async fn activate(router: &Router, code: &DeviceToken, pin: &str) -> (StatusCode, Value) {
+async fn activate(router: &Router, code: &OpaqueToken, pin: &str) -> (StatusCode, Value) {
     let proof = code.expose_for_delivery();
     request(
         router, Method::POST, "/v1/auth/activate",

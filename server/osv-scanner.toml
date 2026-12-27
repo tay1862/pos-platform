@@ -1,0 +1,4 @@
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0543"
+effectiveUntil = 2027-01-31
+reason = "Informational maintenance advisory for Chrono. serde_with lists Chrono as optional in Cargo.lock. CI separately requires Chrono to be absent from every resolved workspace build, test and target graph."

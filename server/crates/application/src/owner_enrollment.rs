@@ -117,7 +117,7 @@ impl<Store: EnrollmentStore, Mail: VerificationMail> OwnerEnrollment<Store, Mail
     }
 }
 
-fn normalize_email(email: &str) -> Result<String> {
+pub(crate) fn normalize_email(email: &str) -> Result<String> {
     let normalized = email.trim().to_ascii_lowercase();
     if !normalized.is_ascii()
         || normalized.len() > 254

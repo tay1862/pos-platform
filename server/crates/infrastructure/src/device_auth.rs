@@ -2,8 +2,9 @@
 
 use std::{net::IpAddr, sync::Arc, time::Duration};
 
-use pos_application::device_auth::{
-    DeviceAuthError, DeviceToken, Result, validate_pin, verify_pin,
+use pos_application::{
+    authentication::{AuthError, OpaqueToken, Result},
+    device_auth::{validate_pin, verify_pin},
 };
 use sha2::{Digest, Sha256};
 use sqlx::{
@@ -40,8 +41,8 @@ pub struct DeviceIdentity {
 
 pub struct DeviceGrant {
     pub identity: DeviceIdentity,
-    pub access: DeviceToken,
-    pub refresh: DeviceToken,
+    pub access: OpaqueToken,
+    pub refresh: OpaqueToken,
     pub expires_in: i32,
 }
 
@@ -79,7 +80,7 @@ impl PgDeviceAuth {
         .await
         .map_err(unavailable)?;
         if !allowed {
-            return Err(DeviceAuthError::Unavailable);
+            return Err(AuthError::Unavailable);
         }
         Ok(Self {
             pool,
@@ -101,11 +102,11 @@ impl PgDeviceAuth {
             || name.chars().any(char::is_control)
             || !matches!(input.platform.as_str(), "android" | "ios")
         {
-            return Err(DeviceAuthError::InvalidRequest);
+            return Err(AuthError::InvalidRequest);
         }
         validate_pin(&pin)?;
         self.charge_peer(peer).await?;
-        let code_hash = DeviceToken::parse(&code)?.hash();
+        let code_hash = OpaqueToken::parse(&code)?.hash();
         let mut tx = self.pool.begin().await.map_err(unavailable)?;
         let row = sqlx::query(
             "SELECT c.id AS code_id, c.tenant_id, c.store_id, m.id AS membership_id,
@@ -126,13 +127,10 @@ impl PgDeviceAuth {
         .fetch_optional(tx.as_mut())
         .await
         .map_err(unavailable)?
-        .ok_or(DeviceAuthError::Rejected)?;
+        .ok_or(AuthError::Rejected)?;
         let identity = read_identity(&row, Uuid::new_v4())?;
         if let Err(error) = self.verify_member_pin(&mut tx, &identity, pin).await {
-            if matches!(
-                error,
-                DeviceAuthError::Rejected | DeviceAuthError::RateLimited { .. }
-            ) {
+            if matches!(error, AuthError::Rejected | AuthError::RateLimited { .. }) {
                 tx.commit().await.map_err(unavailable)?;
             }
             return Err(error);
@@ -151,7 +149,7 @@ impl PgDeviceAuth {
         .await
         .map_err(unavailable)?;
         if consumed.rows_affected() != 1 {
-            return Err(DeviceAuthError::Rejected);
+            return Err(AuthError::Rejected);
         }
 
         sqlx::query(
@@ -177,7 +175,7 @@ impl PgDeviceAuth {
         let pin = Zeroizing::new(pin);
         validate_pin(&pin)?;
         self.charge_peer(peer).await?;
-        let hash = DeviceToken::parse(access)?.hash();
+        let hash = OpaqueToken::parse(access)?.hash();
         let mut tx = self.pool.begin().await.map_err(unavailable)?;
         lock_device(&mut tx, hash, false).await?;
         let session = active_session(&mut tx, hash, false).await?;
@@ -185,7 +183,7 @@ impl PgDeviceAuth {
         let outcome = self
             .verify_member_pin(&mut tx, &session.identity, pin)
             .await;
-        if !matches!(outcome, Err(DeviceAuthError::Unavailable)) {
+        if !matches!(outcome, Err(AuthError::Unavailable)) {
             tx.commit().await.map_err(unavailable)?;
         }
         outcome
@@ -207,23 +205,23 @@ impl PgDeviceAuth {
         .fetch_optional(tx.as_mut())
         .await
         .map_err(unavailable)?
-        .ok_or(DeviceAuthError::Rejected)?;
+        .ok_or(AuthError::Rejected)?;
         let verifier = Zeroizing::new(verifier);
         if locked {
-            return Err(DeviceAuthError::RateLimited { retry_seconds: 300 });
+            return Err(AuthError::RateLimited { retry_seconds: 300 });
         }
         let slot = self
             .hash_slots
             .clone()
             .try_acquire_owned()
-            .map_err(|_| DeviceAuthError::Unavailable)?;
+            .map_err(|_| AuthError::Unavailable)?;
         let pepper = self.pin_pepper.clone();
         let verified = tokio::task::spawn_blocking(move || {
             let _slot = slot;
             verify_pin(&pin, &verifier, &pepper)
         })
         .await
-        .map_err(|_| DeviceAuthError::Unavailable)??;
+        .map_err(|_| AuthError::Unavailable)??;
 
         let locked: bool = sqlx::query_scalar(
             "UPDATE pos.employee_credentials SET
@@ -249,14 +247,14 @@ impl PgDeviceAuth {
         if verified {
             Ok(())
         } else if locked {
-            Err(DeviceAuthError::RateLimited { retry_seconds: 300 })
+            Err(AuthError::RateLimited { retry_seconds: 300 })
         } else {
-            Err(DeviceAuthError::Rejected)
+            Err(AuthError::Rejected)
         }
     }
 
     pub async fn identify(&self, access: &str) -> Result<DeviceIdentity> {
-        let access_hash = DeviceToken::parse(access)?.hash();
+        let access_hash = OpaqueToken::parse(access)?.hash();
         let mut tx = self.pool.begin().await.map_err(unavailable)?;
         let session = active_session(&mut tx, access_hash, false).await?;
         require_live_access(&session)?;
@@ -271,7 +269,7 @@ impl PgDeviceAuth {
         request_id: Uuid,
     ) -> Result<DeviceGrant> {
         self.charge_peer(peer).await?;
-        let hash = DeviceToken::parse(refresh)?.hash();
+        let hash = OpaqueToken::parse(refresh)?.hash();
         let mut tx = self.pool.begin().await.map_err(unavailable)?;
         lock_device(&mut tx, hash, true).await?;
         let prior = active_session(&mut tx, hash, true).await?;
@@ -285,7 +283,7 @@ impl PgDeviceAuth {
             )
             .await?;
             tx.commit().await.map_err(unavailable)?;
-            return Err(DeviceAuthError::Rejected);
+            return Err(AuthError::Rejected);
         }
         sqlx::query(
             "UPDATE pos.device_sessions SET rotated_at = now()
@@ -303,7 +301,7 @@ impl PgDeviceAuth {
     }
 
     pub async fn logout(&self, access: &str, request_id: Uuid) -> Result<()> {
-        let hash = DeviceToken::parse(access)?.hash();
+        let hash = OpaqueToken::parse(access)?.hash();
         let mut tx = self.pool.begin().await.map_err(unavailable)?;
         lock_device(&mut tx, hash, false).await?;
         let session = active_session(&mut tx, hash, false).await?;
@@ -329,7 +327,7 @@ impl PgDeviceAuth {
         .await
         .map_err(unavailable)?;
         if charged.rows_affected() == 0 {
-            return Err(DeviceAuthError::RateLimited { retry_seconds: 900 });
+            return Err(AuthError::RateLimited { retry_seconds: 900 });
         }
         Ok(())
     }
@@ -363,7 +361,7 @@ async fn lock_device(
     .fetch_optional(tx.as_mut())
     .await
     .map_err(unavailable)?
-    .ok_or(DeviceAuthError::Rejected)?;
+    .ok_or(AuthError::Rejected)?;
     Ok(())
 }
 
@@ -395,7 +393,7 @@ async fn active_session(
         .fetch_optional(tx.as_mut())
         .await
         .map_err(unavailable)?
-        .ok_or(DeviceAuthError::Rejected)?;
+        .ok_or(AuthError::Rejected)?;
     Ok(Session {
         identity: read_identity(&row, row.try_get("device_id").map_err(unavailable)?)?,
         id: row.try_get("id").map_err(unavailable)?,
@@ -407,7 +405,7 @@ async fn active_session(
 
 fn require_live_access(session: &Session) -> Result<()> {
     if session.rotated || !session.access_live {
-        return Err(DeviceAuthError::Rejected);
+        return Err(AuthError::Rejected);
     }
     Ok(())
 }
@@ -418,8 +416,8 @@ async fn issue(
     family_id: Uuid,
     prior_id: Option<Uuid>,
 ) -> Result<DeviceGrant> {
-    let access = DeviceToken::generate()?;
-    let refresh = DeviceToken::generate()?;
+    let access = OpaqueToken::generate()?;
+    let refresh = OpaqueToken::generate()?;
     let expires_in: i32 = sqlx::query_scalar(
         "WITH deadline AS (
             SELECT CASE WHEN $10::uuid IS NULL THEN now() + INTERVAL '30 days' ELSE
@@ -495,6 +493,6 @@ async fn audit(
     Ok(())
 }
 
-fn unavailable(_: sqlx::Error) -> DeviceAuthError {
-    DeviceAuthError::Unavailable
+fn unavailable(_: sqlx::Error) -> AuthError {
+    AuthError::Unavailable
 }

@@ -26,3 +26,33 @@ test owner_email_proof_is_expiring_one_time_and_never_grants_a_session ... ok
 PASS CORE-02 enrollment on clean and retained FND-01 schema; real PostgreSQL auth-route tests
 test native_device_pin_activation_rotation_and_revocation ... ok
 PASS CORE-02 native activation, PIN limits, scope, rotation and revocation
+
+Owner passkey and unscoped web session checkpoint.
+Sun Dec 27 18:14:45 UTC 2026
+$ cargo fmt --manifest-path server/Cargo.toml --all -- --check
+$ cargo clippy --manifest-path server/Cargo.toml --workspace --all-targets --locked -- -D warnings
+    Finished `dev` profile [unoptimized] target(s) in 0.30s
+$ cargo test --manifest-path server/Cargo.toml --workspace --locked
+    Finished `test` profile [unoptimized] target(s) in 2.50s
+test tests::liveness_does_not_require_a_database_connection ... ok
+test device_auth::tests::rejects_common_pin_sequences_and_non_ascii_digits ... ok
+test owner_enrollment::tests::canonicalizes_a_single_address_and_rejects_header_injection ... ok
+test authentication::tests::opaque_token_roundtrip_keeps_only_a_stable_digest ... ok
+test owner_enrollment::tests::proof_accepts_only_canonical_256_bit_url_safe_tokens ... ok
+$ cargo build --manifest-path server/Cargo.toml --workspace --locked
+    Finished `dev` profile [unoptimized] target(s) in 29.82s
+pg_ctl (PostgreSQL) 17.12 (Debian 17.12-1.pgdg13+1)
+sqlx-cli 0.9.1
+$ python3 tests/integration/core02_enrollment_postgres.py
+test owner_email_proof_is_expiring_one_time_and_never_grants_a_session ... ok
+PASS CORE-02 enrollment on clean and retained FND-01 schema; real PostgreSQL auth-route tests
+test native_device_pin_activation_rotation_and_revocation ... ok
+PASS CORE-02 native activation, PIN limits, scope, rotation and revocation
+test passkey_requires_mail_then_user_verification_and_issues_only_a_web_cookie ... ok
+PASS CORE-02 password, passkey, web session authorization, CSRF, and logout
+
+$ python3 tests/integration/core01_postgres.py
+PASS exact 69-table clean and FND-01 upgrade; SQLx migrations and repeat no-op; health preserved
+PASS modified checksum rejection and failed migration rollback
+PASS direct-login roles, scope, pooled-connection reset, composite constraints and immutable history
+PASS synthetic dump/restore, scoped data and SQLx ledger

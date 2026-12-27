@@ -1,4 +1,4 @@
-"""Exercise owner enrollment against a fresh, disposable PostgreSQL 17.12 cluster."""
+"""Exercise CORE-02 authentication against a fresh, disposable PostgreSQL 17.12 cluster."""
 
 import os
 from urllib.parse import quote
@@ -22,9 +22,11 @@ def main():
     bootstrap = (core.ROOT / "server/db/bootstrap-owner-enrollment.sql").read_text()
 
     device_bootstrap = (core.ROOT / "server/db/bootstrap-device-auth.sql").read_text()
+    owner_bootstrap = (core.ROOT / "server/db/bootstrap-owner-auth.sql").read_text()
     for db in (core.CLEAN, core.UPGRADE):
         core.sql(db, bootstrap)
         core.sql(db, device_bootstrap)
+        core.sql(db, owner_bootstrap)
         core.migrate(db, core.ROOT / "server/migrations")
     core.value(core.UPGRADE, "SELECT id FROM public.fnd01_upgrade_marker;", 17)
 
@@ -63,6 +65,21 @@ def main():
     ))
     print("PASS CORE-02 native activation, PIN limits, scope, rotation and revocation")
 
+    owner_runtime = f"core02_owner_{core.SUFFIX}"
+    core.sql(
+        "postgres",
+        f"CREATE ROLE {owner_runtime} LOGIN PASSWORD '{core.PASSWORD}'; "
+        f"GRANT pos_owner_auth TO {owner_runtime} WITH INHERIT TRUE, SET FALSE;",
+    )
+    env["CORE02_OWNER_DSN"] = dsn(owner_runtime, core.PASSWORD, core.UPGRADE)
+    print(core.run(
+        [
+            "cargo", "test", "--manifest-path", str(core.ROOT / "server/Cargo.toml"),
+            "--locked", "-p", "pos-api", "--test", "owner_auth", "--", "--ignored",
+        ],
+        env=env,
+    ))
+    print("PASS CORE-02 password, passkey, web session authorization, CSRF, and logout")
 
 
 if __name__ == "__main__":

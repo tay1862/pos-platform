@@ -7,9 +7,9 @@ use axum::{
     extract::{ConnectInfo, DefaultBodyLimit, State, rejection::JsonRejection},
     http::{HeaderMap, HeaderValue, StatusCode, header},
     response::{IntoResponse, Response},
-    routing::{get, post},
+    routing::post,
 };
-use pos_application::device_auth::DeviceAuthError;
+use pos_application::authentication::AuthError;
 use pos_infrastructure::device_auth::{Activation, DeviceGrant, DeviceIdentity, PgDeviceAuth};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -17,12 +17,14 @@ use uuid::Uuid;
 use crate::{ErrorData, ErrorResponse};
 
 pub fn routes(auth: PgDeviceAuth) -> Router {
+    native_routes(auth.clone()).merge(crate::owner_auth::sessions(Some(auth), None))
+}
+
+pub fn native_routes(auth: PgDeviceAuth) -> Router {
     Router::new()
         .route("/v1/auth/activate", post(activate))
         .route("/v1/auth/pin/verify", post(verify_pin))
         .route("/v1/auth/refresh", post(refresh))
-        .route("/v1/auth/logout", post(logout))
-        .route("/v1/me", get(me))
         .layer(DefaultBodyLimit::max(4096))
         .with_state(auth)
 }
@@ -101,7 +103,7 @@ async fn activate(
     let request = RequestContext::new();
     let result = async {
         request.native(&headers)?;
-        let Json(input) = input.map_err(|_| DeviceAuthError::InvalidRequest)?;
+        let Json(input) = input.map_err(|_| AuthError::InvalidRequest)?;
         let grant = auth
             .activate(
                 Activation {
@@ -129,7 +131,7 @@ async fn refresh(
     let request = RequestContext::new();
     let result = async {
         request.native(&headers)?;
-        let Json(input) = input.map_err(|_| DeviceAuthError::InvalidRequest)?;
+        let Json(input) = input.map_err(|_| AuthError::InvalidRequest)?;
         let token = zeroize::Zeroizing::new(input.refresh_token);
         let grant = auth.refresh(&token, peer.ip(), request.id).await?;
         Ok(request.grant(StatusCode::OK, grant))
@@ -147,7 +149,7 @@ async fn verify_pin(
     let request = RequestContext::new();
     let result = async {
         request.native(&headers)?;
-        let Json(command) = input.map_err(|_| DeviceAuthError::InvalidRequest)?;
+        let Json(command) = input.map_err(|_| AuthError::InvalidRequest)?;
         auth.verify_device_pin(bearer(&headers)?, command.pin, peer.ip())
             .await?;
         Ok(request.success(
@@ -161,7 +163,7 @@ async fn verify_pin(
     request.finish(result)
 }
 
-async fn logout(State(auth): State<PgDeviceAuth>, headers: HeaderMap) -> Response {
+pub(crate) async fn logout(State(auth): State<PgDeviceAuth>, headers: HeaderMap) -> Response {
     let request = RequestContext::new();
     let result = async {
         request.native(&headers)?;
@@ -172,7 +174,7 @@ async fn logout(State(auth): State<PgDeviceAuth>, headers: HeaderMap) -> Respons
     request.finish(result)
 }
 
-async fn me(State(auth): State<PgDeviceAuth>, headers: HeaderMap) -> Response {
+pub(crate) async fn me(State(auth): State<PgDeviceAuth>, headers: HeaderMap) -> Response {
     let request = RequestContext::new();
     let result = async {
         request.native(&headers)?;
@@ -183,14 +185,14 @@ async fn me(State(auth): State<PgDeviceAuth>, headers: HeaderMap) -> Response {
     request.finish(result)
 }
 
-fn bearer(headers: &HeaderMap) -> Result<&str, DeviceAuthError> {
+fn bearer(headers: &HeaderMap) -> Result<&str, AuthError> {
     let value = headers
         .get(header::AUTHORIZATION)
         .and_then(|value| value.to_str().ok())
-        .ok_or(DeviceAuthError::Rejected)?;
-    let (scheme, token) = value.split_once(' ').ok_or(DeviceAuthError::Rejected)?;
+        .ok_or(AuthError::Rejected)?;
+    let (scheme, token) = value.split_once(' ').ok_or(AuthError::Rejected)?;
     if !scheme.eq_ignore_ascii_case("bearer") {
-        return Err(DeviceAuthError::Rejected);
+        return Err(AuthError::Rejected);
     }
     Ok(token)
 }
@@ -204,9 +206,9 @@ impl RequestContext {
         Self { id: Uuid::new_v4() }
     }
 
-    fn native(&self, headers: &HeaderMap) -> Result<(), DeviceAuthError> {
+    fn native(&self, headers: &HeaderMap) -> Result<(), AuthError> {
         if headers.contains_key(header::ORIGIN) {
-            return Err(DeviceAuthError::InvalidRequest);
+            return Err(AuthError::InvalidRequest);
         }
         Ok(())
     }
@@ -237,28 +239,28 @@ impl RequestContext {
             .into_response()
     }
 
-    fn finish(&self, result: Result<Response, DeviceAuthError>) -> Response {
+    fn finish(&self, result: Result<Response, AuthError>) -> Response {
         let error = match result {
             Ok(response) => return response,
             Err(error) => error,
         };
         let (status, code, message_key) = match error {
-            DeviceAuthError::InvalidRequest => (
+            AuthError::InvalidRequest => (
                 StatusCode::BAD_REQUEST,
                 "INVALID_REQUEST",
                 "auth.invalid_device_input",
             ),
-            DeviceAuthError::Rejected => (
+            AuthError::Rejected => (
                 StatusCode::UNAUTHORIZED,
                 "INVALID_CREDENTIAL",
                 "auth.device_proof_rejected",
             ),
-            DeviceAuthError::RateLimited { .. } => (
+            AuthError::RateLimited { .. } => (
                 StatusCode::TOO_MANY_REQUESTS,
                 "RATE_LIMITED",
                 "auth.device_rate_limited",
             ),
-            DeviceAuthError::Unavailable => (
+            AuthError::Unavailable => (
                 StatusCode::SERVICE_UNAVAILABLE,
                 "TEMPORARY_UNAVAILABLE",
                 "auth.device_unavailable",
@@ -277,7 +279,7 @@ impl RequestContext {
             }),
         )
             .into_response();
-        if let DeviceAuthError::RateLimited { retry_seconds } = error {
+        if let AuthError::RateLimited { retry_seconds } = error {
             response.headers_mut().insert(
                 header::RETRY_AFTER,
                 HeaderValue::from_str(&retry_seconds.to_string()).expect("integer retry delay"),

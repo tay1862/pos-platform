@@ -1,4 +1,6 @@
 //! Application boundary for use cases, authorization and transaction orchestration.
 
+pub mod authentication;
 pub mod device_auth;
 pub mod owner_enrollment;
+pub mod owner_factors;

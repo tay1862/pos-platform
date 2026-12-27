@@ -7,7 +7,8 @@ The [Master Blueprint v1.0](blueprint/POS_Master_Blueprint_v1.0.md) is the appro
 | Scope | Observed state |
 |---|---|
 | GitHub `main` at audit | `950fd0b528f6699bacf250fd42e870c3f83dc883`. Two of 32 tasks VERIFIED: FND-01 and FND-02. The gallery and its interactions use synthetic data. [GitHub main](https://github.com/tay1862/pos-platform/tree/950fd0b528f6699bacf250fd42e870c3f83dc883) |
-| Combined development source reviewed | `b0b9ec0c64e5b91ee79cefe0f3d6fe9c2eb07749`, on the CORE-01 draft branch. It includes both Foundation software candidates and the migration layer. The original local FND-01 checkout was 10 commits behind GitHub main and is preserved. [Development PR](https://github.com/tay1862/pos-platform/pull/8) |
+| Combined development source reviewed | `b0b9ec0c64e5b91ee79cefe0f3d6fe9c2eb07749`, on the CORE-01 draft branch. It includes both Foundation software candidates and the migration layer. The original local FND-01 checkout was 10 commits behind GitHub main and is preserved. [CORE-01 PR](https://github.com/tay1862/pos-platform/pull/8) |
+| Active development | `core/core-02`, stacked on the verified CORE-01 branch. [CORE-02 PR](https://github.com/tay1862/pos-platform/pull/9) |
 | Development task counts at this checkpoint | 3 VERIFIED, 2 REVIEW, 1 IN_PROGRESS, and 26 TODO. Pending physical evidence keeps Gate A open. |
 
 | Task | Development status | What has been demonstrated |
@@ -17,7 +18,7 @@ The [Master Blueprint v1.0](blueprint/POS_Master_Blueprint_v1.0.md) is the appro
 | FND-03 | REVIEW | Native Drift cache, 157/5,000 fixtures, search, drafts, and software regression checks. Required physical device p95 and force-stop/reopen remain pending. [Evidence](qa/FND-03.md) · [Device procedure](qa/FND-03-device-check.md) |
 | FND-04 | REVIEW | Multilingual offline raster and diagnostic test build. Actual M804 protocol, Android/iPhone transport, and physical slip tests or an approved validated fallback remain pending. [Evidence](qa/FND-04.md) |
 | CORE-01 | VERIFIED | Seven SQLx migrations, 69 tables, and PostgreSQL evidence for clean install, upgrade, composite scope, RLS, history, rollback and restore. [Evidence](qa/CORE-01.md) |
-| CORE-02 | IN_PROGRESS | Owner email proof and native activation/PIN, scoped access, refresh replay revocation and logout passed real PostgreSQL tests. Owner sign-in, MFA/recovery, employee administration and browser sessions remain pending. [Evidence](qa/CORE-02.md) |
+| CORE-02 | IN_PROGRESS | Owner email proof and native activation/PIN, scoped access, refresh replay revocation and logout passed real PostgreSQL tests. The initial Owner sign-in requires the password and WebAuthn passkey and opens an unscoped browser session. Recovery, browser refresh, store selection and authenticated employee administration remain pending. [Evidence](qa/CORE-02.md) |
 | CORE-03 onward | TODO | Permissions, catalog, operations, finance, management and release follow the dependency graph in the backlog. |
 
 The combined app currently demonstrates the Lao-first gallery and synthetic local drafts, and the backend serves operational health probes over the verified database foundation. Operational tickets, payments, reports, and printer dispatch still require their designated implementation and acceptance tasks.

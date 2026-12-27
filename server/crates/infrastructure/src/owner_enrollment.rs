@@ -211,15 +211,49 @@ impl SmtpVerificationMail {
 
 impl VerificationMail for SmtpVerificationMail {
     async fn send_email_proof(&self, delivery_email: &str, proof: &str) -> Result<()> {
-        let to = delivery_email
-            .parse()
-            .map_err(|_| EnrollmentError::InvalidInput)?;
+        self.send_code(
+            delivery_email,
+            "Kanghan Valley POS email verification",
+            "ລະຫັດຢືນຢັນອີເມວ / Email verification code",
+            proof,
+        )
+        .await
+    }
+}
+
+impl pos_application::owner_factors::PasskeySetupMail for SmtpVerificationMail {
+    async fn send_setup_code(
+        &self,
+        delivery_email: &str,
+        proof: &str,
+    ) -> pos_application::authentication::Result<()> {
+        self.send_code(
+            delivery_email,
+            "Kanghan Valley POS passkey setup",
+            "ລະຫັດຕັ້ງ passkey / Passkey setup code",
+            proof,
+        )
+        .await
+        .map_err(|_| pos_application::authentication::AuthError::Unavailable)
+    }
+}
+
+impl SmtpVerificationMail {
+    async fn send_code(
+        &self,
+        address: &str,
+        subject: &str,
+        label: &str,
+        proof: &str,
+    ) -> Result<()> {
+        let to = address.parse().map_err(|_| EnrollmentError::InvalidInput)?;
         let email = Message::builder()
             .from(self.sender.clone())
             .to(to)
-            .subject("Kanghan Valley POS email verification")
+            .subject(subject)
             .body(format!(
-                "ລະຫັດຢືນຢັນອີເມວ / Email verification code:\n{proof}\n\n                 This code expires after 15 minutes and can be used once.                  If you did not request it, you can ignore this message."
+                "{label}:\n{proof}\n\nThis code expires after 15 minutes and can be used once. \
+                 If you did not request it, you can ignore this message."
             ))
             .map_err(|_| EnrollmentError::Unavailable)?;
         self.transport

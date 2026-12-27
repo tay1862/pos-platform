@@ -2,7 +2,7 @@ openapi: 3.1.0
 info:
   title: POS Platform API
   version: 1.0.0
-  description: Operational probes, owner email enrollment and native device authentication under Blueprint §12.
+  description: Operational probes, Owner authentication and native device authentication under Blueprint §12.
 servers:
   - url: /
 paths:
@@ -115,6 +115,185 @@ paths:
           $ref: '#/components/responses/EnrollmentRateLimited'
         '503':
           $ref: '#/components/responses/EnrollmentUnavailable'
+  /v1/auth/login:
+    post:
+      operationId: startOwnerLogin
+      summary: Verify the Owner password and begin passkey setup or sign-in
+      parameters:
+        - $ref: '#/components/parameters/OwnerOrigin'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [email, password]
+              properties:
+                email:
+                  type: string
+                  format: email
+                  maxLength: 254
+                password:
+                  type: string
+                  minLength: 1
+                  maxLength: 256
+      responses:
+        '200':
+          description: Continue with the emailed setup proof or the provided WebAuthn request options.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, request_id]
+                properties:
+                  data:
+                    type: object
+                    required: [status, login]
+                    properties:
+                      status:
+                        enum: [passkey_setup_required, mfa_required]
+                      login:
+                        $ref: '#/components/schemas/DeviceOpaqueToken'
+                      options:
+                        $ref: '#/components/schemas/WebAuthnOptions'
+                    if:
+                      properties:
+                        status:
+                          const: mfa_required
+                    then:
+                      required: [options]
+                  request_id:
+                    type: string
+                    format: uuid
+        '400':
+          $ref: '#/components/responses/OwnerAuthError'
+        '401':
+          $ref: '#/components/responses/OwnerAuthError'
+        '429':
+          $ref: '#/components/responses/OwnerRateLimited'
+        '503':
+          $ref: '#/components/responses/OwnerAuthError'
+  /v1/auth/mfa/enroll/start:
+    post:
+      operationId: startOwnerPasskeyEnrollment
+      summary: Consume the emailed proof and create a first-passkey registration challenge
+      parameters:
+        - $ref: '#/components/parameters/OwnerOrigin'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [login, code]
+              properties:
+                login:
+                  $ref: '#/components/schemas/DeviceOpaqueToken'
+                code:
+                  $ref: '#/components/schemas/DeviceOpaqueToken'
+      responses:
+        '200':
+          description: Server-bound registration handle and WebAuthn creation options.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, request_id]
+                properties:
+                  data:
+                    type: object
+                    required: [registration, options]
+                    properties:
+                      registration:
+                        $ref: '#/components/schemas/DeviceOpaqueToken'
+                      options:
+                        $ref: '#/components/schemas/WebAuthnOptions'
+                  request_id:
+                    type: string
+                    format: uuid
+        '400':
+          $ref: '#/components/responses/OwnerAuthError'
+        '401':
+          $ref: '#/components/responses/OwnerAuthError'
+        '429':
+          $ref: '#/components/responses/OwnerRateLimited'
+        '503':
+          $ref: '#/components/responses/OwnerAuthError'
+  /v1/auth/mfa/enroll/complete:
+    post:
+      operationId: completeOwnerPasskeyEnrollment
+      summary: Verify the registration ceremony and store the first Owner passkey
+      parameters:
+        - $ref: '#/components/parameters/OwnerOrigin'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [registration, credential]
+              properties:
+                registration:
+                  $ref: '#/components/schemas/DeviceOpaqueToken'
+                credential:
+                  $ref: '#/components/schemas/WebAuthnCredential'
+      responses:
+        '200':
+          description: The Owner's first passkey is enrolled. Continue with a new sign-in.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OwnerAuthStatus'
+        '400':
+          $ref: '#/components/responses/OwnerAuthError'
+        '401':
+          $ref: '#/components/responses/OwnerAuthError'
+        '429':
+          $ref: '#/components/responses/OwnerRateLimited'
+        '503':
+          $ref: '#/components/responses/OwnerAuthError'
+  /v1/auth/mfa/verify:
+    post:
+      operationId: verifyOwnerPasskey
+      summary: Verify the Owner assertion and open an unscoped web session
+      parameters:
+        - $ref: '#/components/parameters/OwnerOrigin'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [login, credential]
+              properties:
+                login:
+                  $ref: '#/components/schemas/DeviceOpaqueToken'
+                credential:
+                  $ref: '#/components/schemas/WebAuthnCredential'
+      responses:
+        '200':
+          description: Both factors verified. The session has no store authority.
+          headers:
+            Set-Cookie:
+              description: Host-only __Host-pos-owner cookie with Secure, HttpOnly, SameSite Strict and a 900-second expiry.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OwnerAuthStatus'
+        '400':
+          $ref: '#/components/responses/OwnerAuthError'
+        '401':
+          $ref: '#/components/responses/OwnerAuthError'
+        '429':
+          $ref: '#/components/responses/OwnerRateLimited'
+        '503':
+          $ref: '#/components/responses/OwnerAuthError'
   /v1/auth/activate:
     post:
       operationId: activateDevice
@@ -205,13 +384,35 @@ paths:
           $ref: '#/components/responses/DeviceAuthError'
   /v1/auth/logout:
     post:
-      operationId: revokeDeviceSessionFamily
-      summary: Revoke the current native session family
+      operationId: revokeCurrentSession
+      summary: Revoke the native session family or the current Owner web session
+      description: Cookie-backed logout requires the configured exact Origin and expires the cookie.
       security:
         - nativeDevice: []
+        - ownerWeb: []
       responses:
         '200':
-          $ref: '#/components/responses/DeviceAuthStatus'
+          description: The native family or current web session was revoked.
+          headers:
+            Set-Cookie:
+              description: Browser logout clears the Owner cookie.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, request_id]
+                properties:
+                  data:
+                    type: object
+                    required: [status]
+                    properties:
+                      status:
+                        enum: [revoked, logged_out]
+                  request_id:
+                    type: string
+                    format: uuid
         '400':
           $ref: '#/components/responses/DeviceAuthError'
         '401':
@@ -220,13 +421,14 @@ paths:
           $ref: '#/components/responses/DeviceAuthError'
   /v1/me:
     get:
-      operationId: getNativeDeviceIdentity
-      summary: Read the verified identity and scope of the current native session
+      operationId: getCurrentIdentity
+      summary: Read the verified Owner identity or the current native identity and scope
       security:
         - nativeDevice: []
+        - ownerWeb: []
       responses:
         '200':
-          description: Current staff or kitchen membership and authorized device scope.
+          description: Current native membership and scope, or an unscoped Owner identity.
           content:
             application/json:
               schema:
@@ -234,7 +436,9 @@ paths:
                 required: [data, request_id]
                 properties:
                   data:
-                    $ref: '#/components/schemas/DeviceIdentity'
+                    oneOf:
+                      - $ref: '#/components/schemas/DeviceIdentity'
+                      - $ref: '#/components/schemas/OwnerIdentity'
                   request_id:
                     type: string
                     format: uuid
@@ -249,7 +453,62 @@ components:
     nativeDevice:
       type: http
       scheme: bearer
+    ownerWeb:
+      type: apiKey
+      in: cookie
+      name: __Host-pos-owner
+  parameters:
+    OwnerOrigin:
+      name: Origin
+      in: header
+      description: The browser must supply the configured exact HTTPS origin.
+      required: true
+      schema:
+        type: string
+        format: uri
   schemas:
+    WebAuthnOptions:
+      type: object
+      required: [publicKey]
+      properties:
+        publicKey:
+          type: object
+    WebAuthnCredential:
+      type: object
+      description: JSON representation of the browser WebAuthn credential.
+      required: [id, rawId, response, type]
+      properties:
+        id:
+          type: string
+        rawId:
+          type: string
+        response:
+          type: object
+        type:
+          const: public-key
+    OwnerIdentity:
+      type: object
+      additionalProperties: false
+      required: [user_id, status]
+      properties:
+        user_id:
+          type: string
+          format: uuid
+        status:
+          const: store_selection_required
+    OwnerAuthStatus:
+      type: object
+      required: [data, request_id]
+      properties:
+        data:
+          type: object
+          required: [status]
+          properties:
+            status:
+              enum: [passkey_enrolled, signed_in]
+        request_id:
+          type: string
+          format: uuid
     HealthResponse:
       type: object
       additionalProperties: false
@@ -389,6 +648,23 @@ components:
           type: string
           format: uuid
   responses:
+    OwnerAuthError:
+      description: Invalid request, rejected proof or unavailable authentication dependency.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/DeviceAuthErrorEnvelope'
+    OwnerRateLimited:
+      description: Too many attempts for the address or peer.
+      headers:
+        Retry-After:
+          schema:
+            type: integer
+            const: 900
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/DeviceAuthErrorEnvelope'
     DeviceCredentials:
       description: Opaque credentials for the authorized native installation.
       content:

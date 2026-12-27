@@ -1,10 +1,11 @@
 use std::{env, io, net::SocketAddr};
 
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
-use pos_application::owner_enrollment::OwnerEnrollment;
+use pos_application::{owner_enrollment::OwnerEnrollment, owner_factors::OwnerFactors};
 use pos_infrastructure::{
     Postgres,
     device_auth::PgDeviceAuth,
+    owner_auth::PgOwnerAuth,
     owner_enrollment::{PgEnrollment, SmtpVerificationMail},
 };
 use tokio::net::TcpListener;
@@ -24,26 +25,20 @@ async fn main() -> io::Result<()> {
         .parse()
         .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "POS_BIND_ADDR is invalid"))?;
 
+    let enrollment_url = env::var_os("POS_OWNER_ENROLLMENT_DATABASE_URL");
+    let owner_url = env::var_os("POS_OWNER_AUTH_DATABASE_URL");
+    let mail = (enrollment_url.is_some() || owner_url.is_some())
+        .then(owner_mail)
+        .transpose()?;
     let mut app = pos_api::router(postgres);
-    if let Some(database_url) = env::var_os("POS_OWNER_ENROLLMENT_DATABASE_URL") {
+    if let Some(database_url) = enrollment_url {
         let database_url = database_url.into_string().map_err(|_| {
             io::Error::new(
                 io::ErrorKind::InvalidInput,
                 "Owner enrollment database URL is invalid",
             )
         })?;
-        let mail = SmtpVerificationMail::new(
-            &required_env("POS_ENROLLMENT_SMTP_RELAY")?,
-            &required_env("POS_ENROLLMENT_SMTP_FROM")?,
-            required_env("POS_ENROLLMENT_SMTP_USERNAME")?,
-            required_env("POS_ENROLLMENT_SMTP_PASSWORD")?,
-        )
-        .map_err(|_| {
-            io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "Owner enrollment SMTP configuration is invalid",
-            )
-        })?;
+        let mail = mail.clone().expect("configured owner enrollment mail");
         let store = PgEnrollment::connect(&database_url).await.map_err(|_| {
             io::Error::other("Owner enrollment database is unavailable or misconfigured")
         })?;
@@ -52,6 +47,29 @@ async fn main() -> io::Result<()> {
         )));
     }
 
+    let mut owner = None;
+    if let Some(database_url) = owner_url {
+        let database_url = database_url.into_string().map_err(|_| {
+            io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "Owner auth database URL is invalid",
+            )
+        })?;
+        let factors =
+            OwnerFactors::new(&required_env("POS_OWNER_HTTPS_ORIGIN")?).map_err(|_| {
+                io::Error::new(io::ErrorKind::InvalidInput, "Owner HTTPS origin is invalid")
+            })?;
+        let auth = PgOwnerAuth::connect(&database_url, factors)
+            .await
+            .map_err(|_| io::Error::other("Owner auth database is unavailable or misconfigured"))?;
+        app = app.merge(pos_api::owner_auth::routes(
+            auth.clone(),
+            mail.expect("configured Owner auth mail"),
+        ));
+        owner = Some(auth);
+    }
+
+    let mut device = None;
     if let Some(database_url) = env::var_os("POS_DEVICE_AUTH_DATABASE_URL") {
         let database_url = database_url.into_string().map_err(|_| {
             io::Error::new(
@@ -76,7 +94,11 @@ async fn main() -> io::Result<()> {
             .map_err(|_| {
                 io::Error::other("Device auth database is unavailable or misconfigured")
             })?;
-        app = app.merge(pos_api::device_auth::routes(auth));
+        app = app.merge(pos_api::device_auth::native_routes(auth.clone()));
+        device = Some(auth);
+    }
+    if device.is_some() || owner.is_some() {
+        app = app.merge(pos_api::owner_auth::sessions(device, owner));
     }
 
     let listener = TcpListener::bind(address).await?;
@@ -90,4 +112,19 @@ async fn main() -> io::Result<()> {
 
 fn required_env(name: &'static str) -> io::Result<String> {
     env::var(name).map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, name))
+}
+
+fn owner_mail() -> io::Result<SmtpVerificationMail> {
+    SmtpVerificationMail::new(
+        &required_env("POS_ENROLLMENT_SMTP_RELAY")?,
+        &required_env("POS_ENROLLMENT_SMTP_FROM")?,
+        required_env("POS_ENROLLMENT_SMTP_USERNAME")?,
+        required_env("POS_ENROLLMENT_SMTP_PASSWORD")?,
+    )
+    .map_err(|_| {
+        io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "Owner SMTP configuration is invalid",
+        )
+    })
 }
