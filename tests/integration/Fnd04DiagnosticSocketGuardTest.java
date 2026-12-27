@@ -43,8 +43,10 @@ public final class Fnd04DiagnosticSocketGuardTest {
         closesPublishedAttempt();
         deadlineClosesPublishedAttempt();
         failedImmediateCloseRetainsDeadline();
+        failedWorkerReleaseRecoversAfterDeadline();
+        lateReleaseCannotClearNewAttempt();
         concurrentCloseAndPublication();
-        System.out.println("5 FND04 diagnostic socket lifecycle regressions passed");
+        System.out.println("7 FND04 diagnostic socket lifecycle regressions passed");
     }
 
     private static void closesBeforeSocketPublication() throws Exception {
@@ -116,6 +118,63 @@ public final class Fnd04DiagnosticSocketGuardTest {
             check(socket.closeCalls.get() >= 2, "watchdog lost after a failed close");
         }
         System.out.println("PASS failed immediate close retains scheduled watchdog");
+    }
+
+    private static void failedWorkerReleaseRecoversAfterDeadline() throws Exception {
+        FakeSocket first = new FakeSocket(true);
+        FakeSocket next = new FakeSocket();
+        try (DiagnosticSocketGuard guard = new DiagnosticSocketGuard(1000, TimeUnit.MILLISECONDS)) {
+            check(guard.publish(first), "original attempt rejected");
+            // Simulate worker finally: its first socket close fails, then it returns.
+            // No worker release is called again for this socket.
+            guard.release(first);
+            check(first.closeCalls.get() == 1, "test did not exercise failed worker close");
+            first.awaitClose();
+            // The fake close latch can fire just before guard cleanup runs. Allow
+            // scheduling of that callback, not a production retry or print send.
+            boolean accepted = false;
+            long waitUntil = System.nanoTime() + TimeUnit.SECONDS.toNanos(2);
+            while (!accepted && System.nanoTime() < waitUntil) {
+                try {
+                    accepted = guard.publish(next);
+                } catch (IllegalStateException occupied) {
+                    Thread.sleep(5);
+                }
+            }
+            check(first.closeCalls.get() >= 2, "deadline did not close first socket");
+            check(accepted, "successful watchdog close left the guard permanently occupied");
+            guard.release(next);
+            next.awaitClose();
+        }
+        System.out.println("PASS failed worker close recovers after successful watchdog close");
+    }
+
+    private static void lateReleaseCannotClearNewAttempt() throws Exception {
+        FakeSocket first = new FakeSocket();
+        FakeSocket second = new FakeSocket();
+        FakeSocket third = new FakeSocket();
+        try (DiagnosticSocketGuard guard = new DiagnosticSocketGuard(1, TimeUnit.DAYS)) {
+            check(guard.publish(first), "original attempt rejected");
+            guard.release(first);
+            check(guard.publish(second), "new manual attempt rejected");
+            // Models a deadline callback already racing with release of first:
+            // it completes late, after second became active.
+            Thread late = new Thread(() -> guard.release(first));
+            late.start();
+            join(late);
+            boolean occupied = false;
+            try {
+                guard.publish(third);
+            } catch (IllegalStateException expected) {
+                occupied = true;
+            }
+            check(occupied, "stale release cleared a newer active socket");
+            check(second.closeCalls.get() == 0, "stale release closed the new socket");
+            guard.release(second);
+            check(guard.publish(third), "completed second attempt did not release guard");
+            guard.release(third);
+        }
+        System.out.println("PASS stale release cannot clear or close newer manual attempt");
     }
 
     private static void concurrentCloseAndPublication() throws Exception {

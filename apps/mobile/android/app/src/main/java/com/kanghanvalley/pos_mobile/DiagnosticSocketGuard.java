@@ -38,7 +38,9 @@ final class DiagnosticSocketGuard implements AutoCloseable {
             throw new IllegalStateException("Diagnostic socket already active");
         }
         // A concurrent close cannot shut down the scheduler between these steps.
-        activeTimeout = watchdog.schedule(() -> closeQuietly(socket), timeout, unit);
+        // A successful watchdog close also releases this exact socket. The channel
+        // separately keeps its worker busy until the attempt itself returns.
+        activeTimeout = watchdog.schedule(() -> release(socket), timeout, unit);
         active = socket;
         return true;
     }
@@ -50,6 +52,7 @@ final class DiagnosticSocketGuard implements AutoCloseable {
             return;
         }
         synchronized (this) {
+            // A late watchdog/worker completion must not clear a newer attempt.
             if (active == socket) {
                 activeTimeout.cancel(false);
                 activeTimeout = null;
