@@ -74,6 +74,8 @@ void main() {
         database,
         LocalScope(tenant, storeId, userA),
       );
+      await store.ensureCatalog(157);
+      await store.resumeOrCreateDraft(draft);
       final saved = (await store.draftLines(draft)).single;
       expect(saved.quantity, 3);
       expect(saved.totalLak, 48000);
