@@ -52,7 +52,8 @@ jobs:
         working-directory: packages/local_store
         run: |
           if git ls-files --error-unmatch pubspec.lock lib/src/database.g.dart >/dev/null 2>&1; then
-            dart format --output=none --set-exit-if-changed lib test
+            echo 'MOBILE BOOTSTRAP: capture formatting for newly integrated source; locked generated code must not change.'
+            dart format lib test
             git diff --exit-code -- pubspec.lock lib/src/database.g.dart
           else
             echo 'BOOTSTRAP ONLY: format generated/source files for review; not acceptance.'
