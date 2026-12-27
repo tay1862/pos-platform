@@ -175,7 +175,7 @@ async fn owner_email_proof_is_expiring_one_time_and_never_grants_a_session() {
     assert_eq!(status, StatusCode::ACCEPTED);
     assert_eq!(result["data"], response["data"]);
     let again = capture.take("owner@example.com");
-    assert_ne!(code, again);
+    assert!(code != again, "each email proof must be distinct");
     assert_eq!(
         post(
             &app,

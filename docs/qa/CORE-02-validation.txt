@@ -1,0 +1,28 @@
+CORE-02 local verification excerpt
+Native device authentication checkpoint. Synthetic PostgreSQL clusters and captured email only.
+
+$ cargo fmt --manifest-path server/Cargo.toml --all -- --check
+$ cargo clippy --manifest-path server/Cargo.toml --locked --workspace --all-targets -- -D warnings
+$ cargo test --manifest-path server/Cargo.toml --locked --workspace
+$ cargo build --manifest-path server/Cargo.toml --locked --workspace
+
+    Finished `dev` profile [unoptimized] target(s) in 0.23s
+    Finished `test` profile [unoptimized] target(s) in 3.76s
+test tests::liveness_does_not_require_a_database_connection ... ok
+test device_auth::tests::rejects_common_pin_sequences_and_non_ascii_digits ... ok
+test device_auth::tests::opaque_token_roundtrip_keeps_only_a_stable_digest ... ok
+test owner_enrollment::tests::canonicalizes_a_single_address_and_rejects_header_injection ... ok
+test owner_enrollment::tests::proof_accepts_only_canonical_256_bit_url_safe_tokens ... ok
+    Finished `dev` profile [unoptimized] target(s) in 0.10s
+postgres (PostgreSQL) 17.12 (Debian 17.12-1.pgdg13+1)
+sqlx-cli 0.9.1
+$ python3 tests/integration/core01_postgres.py
+PASS exact 69-table clean and FND-01 upgrade; SQLx migrations and repeat no-op; health preserved
+PASS modified checksum rejection and failed migration rollback
+PASS direct-login roles, scope, pooled-connection reset, composite constraints and immutable history
+PASS synthetic dump/restore, scoped data and SQLx ledger
+$ python3 tests/integration/core02_enrollment_postgres.py
+test owner_email_proof_is_expiring_one_time_and_never_grants_a_session ... ok
+PASS CORE-02 enrollment on clean and retained FND-01 schema; real PostgreSQL auth-route tests
+test native_device_pin_activation_rotation_and_revocation ... ok
+PASS CORE-02 native activation, PIN limits, scope, rotation and revocation

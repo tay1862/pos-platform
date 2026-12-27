@@ -1,8 +1,10 @@
 use std::{env, io, net::SocketAddr};
 
+use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use pos_application::owner_enrollment::OwnerEnrollment;
 use pos_infrastructure::{
     Postgres,
+    device_auth::PgDeviceAuth,
     owner_enrollment::{PgEnrollment, SmtpVerificationMail},
 };
 use tokio::net::TcpListener;
@@ -48,6 +50,33 @@ async fn main() -> io::Result<()> {
         app = app.merge(pos_api::owner_enrollment::routes(OwnerEnrollment::new(
             store, mail,
         )));
+    }
+
+    if let Some(database_url) = env::var_os("POS_DEVICE_AUTH_DATABASE_URL") {
+        let database_url = database_url.into_string().map_err(|_| {
+            io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "Device auth database URL is invalid",
+            )
+        })?;
+        let encoded = zeroize::Zeroizing::new(required_env("POS_DEVICE_PIN_PEPPER")?);
+        let mut pepper = [0u8; 32];
+        if URL_SAFE_NO_PAD
+            .decode_slice(encoded.as_bytes(), &mut pepper)
+            .ok()
+            != Some(32)
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "Device PIN pepper must encode 32 random bytes",
+            ));
+        }
+        let auth = PgDeviceAuth::connect(&database_url, pepper)
+            .await
+            .map_err(|_| {
+                io::Error::other("Device auth database is unavailable or misconfigured")
+            })?;
+        app = app.merge(pos_api::device_auth::routes(auth));
     }
 
     let listener = TcpListener::bind(address).await?;

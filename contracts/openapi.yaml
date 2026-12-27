@@ -2,7 +2,7 @@ openapi: 3.1.0
 info:
   title: POS Platform API
   version: 1.0.0
-  description: Operational probes and CORE-02 owner email enrollment under Blueprint §12.
+  description: Operational probes, owner email enrollment and native device authentication under Blueprint §12.
 servers:
   - url: /
 paths:
@@ -115,7 +115,140 @@ paths:
           $ref: '#/components/responses/EnrollmentRateLimited'
         '503':
           $ref: '#/components/responses/EnrollmentUnavailable'
+  /v1/auth/activate:
+    post:
+      operationId: activateDevice
+      summary: Consume an assigned activation code and verify the individual PIN
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [code, pin, name, platform]
+              properties:
+                code:
+                  $ref: '#/components/schemas/DeviceOpaqueToken'
+                pin:
+                  $ref: '#/components/schemas/DevicePin'
+                name:
+                  type: string
+                  minLength: 1
+                  maxLength: 80
+                platform:
+                  enum: [android, ios]
+      responses:
+        '201':
+          $ref: '#/components/responses/DeviceCredentials'
+        '400':
+          $ref: '#/components/responses/DeviceAuthError'
+        '401':
+          $ref: '#/components/responses/DeviceAuthError'
+        '429':
+          $ref: '#/components/responses/DeviceRateLimited'
+        '503':
+          $ref: '#/components/responses/DeviceAuthError'
+  /v1/auth/pin/verify:
+    post:
+      operationId: verifyDevicePin
+      summary: Verify the current native device user's PIN
+      security:
+        - nativeDevice: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [pin]
+              properties:
+                pin:
+                  $ref: '#/components/schemas/DevicePin'
+      responses:
+        '200':
+          $ref: '#/components/responses/DeviceAuthStatus'
+        '400':
+          $ref: '#/components/responses/DeviceAuthError'
+        '401':
+          $ref: '#/components/responses/DeviceAuthError'
+        '429':
+          $ref: '#/components/responses/DeviceRateLimited'
+        '503':
+          $ref: '#/components/responses/DeviceAuthError'
+  /v1/auth/refresh:
+    post:
+      operationId: rotateDeviceSession
+      summary: Rotate a native device session without extending its absolute expiry
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [refresh_token]
+              properties:
+                refresh_token:
+                  $ref: '#/components/schemas/DeviceOpaqueToken'
+      responses:
+        '200':
+          $ref: '#/components/responses/DeviceCredentials'
+        '400':
+          $ref: '#/components/responses/DeviceAuthError'
+        '401':
+          $ref: '#/components/responses/DeviceAuthError'
+        '429':
+          $ref: '#/components/responses/DeviceRateLimited'
+        '503':
+          $ref: '#/components/responses/DeviceAuthError'
+  /v1/auth/logout:
+    post:
+      operationId: revokeDeviceSessionFamily
+      summary: Revoke the current native session family
+      security:
+        - nativeDevice: []
+      responses:
+        '200':
+          $ref: '#/components/responses/DeviceAuthStatus'
+        '400':
+          $ref: '#/components/responses/DeviceAuthError'
+        '401':
+          $ref: '#/components/responses/DeviceAuthError'
+        '503':
+          $ref: '#/components/responses/DeviceAuthError'
+  /v1/me:
+    get:
+      operationId: getNativeDeviceIdentity
+      summary: Read the verified identity and scope of the current native session
+      security:
+        - nativeDevice: []
+      responses:
+        '200':
+          description: Current staff or kitchen membership and authorized device scope.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, request_id]
+                properties:
+                  data:
+                    $ref: '#/components/schemas/DeviceIdentity'
+                  request_id:
+                    type: string
+                    format: uuid
+        '400':
+          $ref: '#/components/responses/DeviceAuthError'
+        '401':
+          $ref: '#/components/responses/DeviceAuthError'
+        '503':
+          $ref: '#/components/responses/DeviceAuthError'
 components:
+  securitySchemes:
+    nativeDevice:
+      type: http
+      scheme: bearer
   schemas:
     HealthResponse:
       type: object
@@ -202,7 +335,119 @@ components:
         request_id:
           type: string
           format: uuid
+    DeviceOpaqueToken:
+      type: string
+      minLength: 43
+      maxLength: 43
+      pattern: '^[A-Za-z0-9_-]+$'
+    DevicePin:
+      type: string
+      pattern: '^[0-9]{6}$'
+    DeviceIdentity:
+      type: object
+      additionalProperties: false
+      required: [tenant_id, store_id, device_id, membership_id, user_id, role, permission_epoch]
+      properties:
+        tenant_id:
+          type: string
+          format: uuid
+        store_id:
+          type: string
+          format: uuid
+        device_id:
+          type: string
+          format: uuid
+        membership_id:
+          type: string
+          format: uuid
+        user_id:
+          type: string
+          format: uuid
+        role:
+          enum: [STAFF, KITCHEN]
+        permission_epoch:
+          type: integer
+          minimum: 1
+    DeviceAuthErrorEnvelope:
+      type: object
+      additionalProperties: false
+      required: [error, request_id]
+      properties:
+        error:
+          type: object
+          additionalProperties: false
+          required: [code, message_key, details]
+          properties:
+            code:
+              enum: [INVALID_REQUEST, INVALID_CREDENTIAL, RATE_LIMITED, TEMPORARY_UNAVAILABLE]
+            message_key:
+              type: string
+            details:
+              type: array
+              maxItems: 0
+        request_id:
+          type: string
+          format: uuid
   responses:
+    DeviceCredentials:
+      description: Opaque credentials for the authorized native installation.
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [data, request_id]
+            properties:
+              data:
+                type: object
+                required: [identity, access_token, refresh_token, expires_in]
+                properties:
+                  identity:
+                    $ref: '#/components/schemas/DeviceIdentity'
+                  access_token:
+                    $ref: '#/components/schemas/DeviceOpaqueToken'
+                  refresh_token:
+                    $ref: '#/components/schemas/DeviceOpaqueToken'
+                  expires_in:
+                    type: integer
+                    minimum: 0
+                    maximum: 900
+              request_id:
+                type: string
+                format: uuid
+    DeviceAuthStatus:
+      description: The requested native session operation succeeded.
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [data, request_id]
+            properties:
+              data:
+                type: object
+                required: [status]
+                properties:
+                  status:
+                    enum: [pin_verified, revoked]
+              request_id:
+                type: string
+                format: uuid
+    DeviceAuthError:
+      description: Invalid input, rejected credentials or a temporarily unavailable dependency.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/DeviceAuthErrorEnvelope'
+    DeviceRateLimited:
+      description: The peer limit or the individual PIN limit has been reached.
+      headers:
+        Retry-After:
+          schema:
+            type: integer
+            enum: [300, 900]
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/DeviceAuthErrorEnvelope'
     EnrollmentInvalid:
       description: Invalid input or an invalid, expired or previously consumed proof.
       content:

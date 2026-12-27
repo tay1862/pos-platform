@@ -5,6 +5,7 @@ use pos_infrastructure::Postgres;
 use serde::Serialize;
 use uuid::Uuid;
 
+pub mod device_auth;
 pub mod owner_enrollment;
 
 pub fn router(postgres: Postgres) -> Router {

@@ -27,4 +27,5 @@ impl Postgres {
     }
 }
 
+pub mod device_auth;
 pub mod owner_enrollment;

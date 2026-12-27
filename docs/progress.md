@@ -17,7 +17,7 @@ The [Master Blueprint v1.0](blueprint/POS_Master_Blueprint_v1.0.md) is the appro
 | FND-03 | REVIEW | Native Drift cache, 157/5,000 fixtures, search, drafts, and software regression checks. Required physical device p95 and force-stop/reopen remain pending. [Evidence](qa/FND-03.md) · [Device procedure](qa/FND-03-device-check.md) |
 | FND-04 | REVIEW | Multilingual offline raster and diagnostic test build. Actual M804 protocol, Android/iPhone transport, and physical slip tests or an approved validated fallback remain pending. [Evidence](qa/FND-04.md) |
 | CORE-01 | VERIFIED | Seven SQLx migrations, 69 tables, and PostgreSQL evidence for clean install, upgrade, composite scope, RLS, history, rollback and restore. [Evidence](qa/CORE-01.md) |
-| CORE-02 | IN_PROGRESS | Owner email enrollment and protected password creation passed local PostgreSQL route tests. Owner sign-in and recovery, device activation, PIN and session lifecycle need additional work. [Evidence](qa/CORE-02.md) |
+| CORE-02 | IN_PROGRESS | Owner email proof and native activation/PIN, scoped access, refresh replay revocation and logout passed real PostgreSQL tests. Owner sign-in, MFA/recovery, employee administration and browser sessions remain pending. [Evidence](qa/CORE-02.md) |
 | CORE-03 onward | TODO | Permissions, catalog, operations, finance, management and release follow the dependency graph in the backlog. |
 
 The combined app currently demonstrates the Lao-first gallery and synthetic local drafts, and the backend serves operational health probes over the verified database foundation. Operational tickets, payments, reports, and printer dispatch still require their designated implementation and acceptance tasks.
