@@ -10,4 +10,6 @@ export 'src/sales.dart'
         MenuSample,
         PosPaymentSelector,
         PosProductCard,
-        PosTicketPicker;
+        PosTicketPicker,
+        MenuCreditsButton,
+        TicketDraftRequest;
