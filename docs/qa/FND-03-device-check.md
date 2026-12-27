@@ -4,7 +4,7 @@ Only synthetic data and test/debug-signing. Do not replace Loyverse, receive mon
 
 ## Reproducible APK/test build
 
-In the accepted candidate checkout with pinned Flutter, generate signed test APKs (the existing Android test signing is not production signing). Use a valid approved release test signer consistently for repeated installation; do not remove existing real applications or datasets if signatures mismatch. Example from `apps/mobile`:
+In the accepted candidate checkout with pinned Flutter, generate one signed test APK (the existing Android test signing is not production signing). Use a valid approved release test signer consistently for repeated installation; do not remove existing real applications or datasets if signatures mismatch. Example from `apps/mobile`:
 
 ```sh
 flutter --suppress-analytics pub get --enforce-lockfile
@@ -15,7 +15,7 @@ flutter --suppress-analytics build apk --release --no-pub \
   --dart-define=POS_BUILD_SHA="$SHA"
 ```
 
-Build a distinct 5000-item variant with `POS_FIXTURE_COUNT=5000`. Retain both SHA-256 digests and device compatibility details. For iOS a real compatible signed device installation requires the owner's authorized signing/provisioning; simulator builds are not physical proof.
+This unified diagnostic APK starts with 157 synthetic products. In its timing sheet, select 5,000 products (or return to 157); fixture replacement resets timing samples and search, preserves the acknowledged draft, and retains the choice across restart. Wait for the fixture change acknowledgment before measuring. Retain this APK's SHA-256 digest and signing certificate, together with the device compatibility details. Do not install a differently signed variant. The exact unified candidate's full CI and signature need to pass before device distribution. For iOS a real compatible signed device installation requires the owner's authorized signing/provisioning; simulator builds are not physical proof.
 
 ## On the actual phone
 
