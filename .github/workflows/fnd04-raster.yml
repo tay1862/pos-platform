@@ -16,7 +16,6 @@ env:
 
 jobs:
   fixture:
-    if: github.head_ref == 'foundation/fnd-04' || github.head_ref == 'foundation/integration-review'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:

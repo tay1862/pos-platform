@@ -41,6 +41,24 @@ jobs:
           python tests/integration/foundation.py contracts
           python tests/integration/foundation.py postgres
 
+      - name: CORE-01 migrations and isolation on pinned PostgreSQL
+        run: |
+          cargo install sqlx-cli --version 0.9.1 --locked --no-default-features --features postgres,rustls
+          image="$(docker compose -f deploy/compose/development.yaml config --images)"
+          export PGPASSWORD="$(openssl rand -hex 24)" PGUSER=postgres PGHOST=127.0.0.1
+          export POS_CORE01_PG_CONTAINER="core01-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          trap 'docker rm -f "$POS_CORE01_PG_CONTAINER" >/dev/null 2>&1 || true' EXIT
+          docker run --rm -d --name "$POS_CORE01_PG_CONTAINER" \
+            -e "POSTGRES_PASSWORD=$PGPASSWORD" -p 127.0.0.1::5432 "$image"
+          for attempt in $(seq 1 45); do
+            docker exec "$POS_CORE01_PG_CONTAINER" pg_isready -h 127.0.0.1 -U postgres && break
+            sleep 1
+          done
+          docker exec "$POS_CORE01_PG_CONTAINER" pg_isready -h 127.0.0.1 -U postgres
+          export PGPORT="$(docker port "$POS_CORE01_PG_CONTAINER" 5432/tcp | cut -d: -f2)"
+          sqlx --version
+          python tests/integration/core01_postgres.py
+
   flutter-linux:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
