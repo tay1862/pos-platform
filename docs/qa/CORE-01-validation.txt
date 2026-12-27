@@ -1,0 +1,23 @@
+CORE-01 local verification excerpts
+Tested source b0b9ec0c64e5b91ee79cefe0f3d6fe9c2eb07749
+
+$ cargo fmt --all -- --check
+$ cargo clippy --locked --workspace --all-targets -- -D warnings
+$ cargo test --locked --workspace
+$ cargo build --locked --workspace
+    Finished `dev` profile [unoptimized] target(s) in 27.74s
+    Finished `test` profile [unoptimized] target(s) in 27.27s
+test tests::liveness_does_not_require_a_database_connection ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+    Finished `dev` profile [unoptimized] target(s) in 0.57s
+
+Source commit b0b9ec0c64e5b91ee79cefe0f3d6fe9c2eb07749
+postgres (PostgreSQL) 17.12 (Debian 17.12-1.pgdg13+1)
+sqlx-cli 0.9.1
+$ python3 tests/integration/core01_postgres.py
+PASS exact 69-table clean and FND-01 upgrade; SQLx migrations and repeat no-op; health preserved
+PASS modified checksum rejection and failed migration rollback
+PASS direct-login roles, scope, pooled-connection reset, composite constraints and immutable history
+PASS synthetic dump/restore, scoped data and SQLx ledger
+PASS /v1/health/live HTTP 200 against migrated database
+PASS /v1/health/ready HTTP 200 against migrated database
