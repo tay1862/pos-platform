@@ -1,0 +1,74 @@
+name: FND-03 Local Store
+
+on:
+  pull_request:
+    paths:
+      - 'packages/local_store/**'
+      - 'tests/integration/fnd03_sqlite_*.py'
+      - '.github/workflows/fnd03-local-store.yml'
+
+permissions:
+  contents: read
+
+env:
+  CI: 'true'
+  FLUTTER_SUPPRESS_ANALYTICS: 'true'
+  DART_SUPPRESS_ANALYTICS: 'true'
+
+jobs:
+  local-store:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.12.14'
+      - name: Verify underlying SQLite schema contract
+        run: python tests/integration/fnd03_sqlite_schema.py
+      - name: Resolve pinned Flutter version
+        id: sdk
+        run: printf 'version=%s\n' "$(cat .flutter-version)" >> "$GITHUB_OUTPUT"
+      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc
+        with:
+          flutter-version: ${{ steps.sdk.outputs.version }}
+      - name: Resolve dependencies and generate Drift code
+        working-directory: packages/local_store
+        run: |
+          flutter --suppress-analytics config --no-analytics
+          dart --disable-analytics
+          if test -f pubspec.lock; then
+            flutter --suppress-analytics pub get --enforce-lockfile
+          else
+            echo 'BOOTSTRAP ONLY: no lockfile exists yet; capture and review generated lock.'
+            flutter --suppress-analytics pub get
+          fi
+          dart run build_runner build
+      - name: Format for bootstrap or check committed output
+        working-directory: packages/local_store
+        run: |
+          if git ls-files --error-unmatch pubspec.lock lib/src/database.g.dart >/dev/null 2>&1; then
+            dart format --output=none --set-exit-if-changed lib test
+            git diff --exit-code -- pubspec.lock lib/src/database.g.dart
+          else
+            echo 'BOOTSTRAP ONLY: format generated/source files for review; not acceptance.'
+            dart format lib test
+          fi
+      - name: Analyze and run real Drift repository tests
+        working-directory: packages/local_store
+        run: |
+          flutter --suppress-analytics analyze --no-pub
+          flutter --suppress-analytics test --no-pub --reporter expanded
+      - name: Upload bootstrap files for review (no automatic commit)
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: fnd03-local-store-review
+          path: |
+            packages/local_store/pubspec.lock
+            packages/local_store/lib/
+            packages/local_store/test/
+          if-no-files-found: warn
+          retention-days: 7
