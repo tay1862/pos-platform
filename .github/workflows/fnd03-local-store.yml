@@ -5,8 +5,6 @@ on:
     paths:
       - 'packages/local_store/**'
       - 'tests/integration/fnd03_sqlite_*.py'
-      - 'apps/mobile/**'
-      - 'packages/design_system/**'
       - '.github/workflows/fnd03-local-store.yml'
 
 permissions:
@@ -48,32 +46,13 @@ jobs:
       - name: Check formatting and exact committed generated output
         working-directory: packages/local_store
         run: |
-          echo 'TARGETED DRAFT: format new probe source and capture for review; not final acceptance.'
-          dart format lib test
+          dart format --output=none --set-exit-if-changed lib test
           git diff --exit-code -- pubspec.lock lib/src/database.g.dart
       - name: Analyze and run real Drift repository tests
         working-directory: packages/local_store
         run: |
           flutter --suppress-analytics analyze --no-pub
           flutter --suppress-analytics test --no-pub --reporter expanded
-      - name: Check native mobile integration without waiting on unrelated builds
-        working-directory: apps/mobile
-        run: |
-          flutter --suppress-analytics pub get --enforce-lockfile
-          dart format lib test
-          flutter --suppress-analytics analyze --no-pub
-          timeout 300 flutter --suppress-analytics test --no-pub --reporter expanded
-      - name: Capture formatted mobile source for review
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with:
-          name: fnd03-mobile-targeted-review
-          path: |
-            apps/mobile/pubspec.lock
-            apps/mobile/lib/
-            apps/mobile/test/
-          if-no-files-found: warn
-          retention-days: 7
       - name: Upload locked local-store validation files
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
