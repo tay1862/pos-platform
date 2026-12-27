@@ -1,4 +1,4 @@
-name: FND-03 Android Device Artifacts
+name: FND-03 Automated Device Runner
 
 on:
   pull_request:
@@ -18,7 +18,7 @@ env:
 jobs:
   android-fixtures:
     # Isolated synthetic FND-03 draft candidate only. No distribution/deploy.
-    if: github.head_ref == 'foundation/fnd-03'
+    if: github.head_ref == 'foundation/fnd03-device-runner'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -36,7 +36,27 @@ jobs:
         with:
           distribution: temurin
           java-version: '21.0.13.1+2'
-      - name: Android test-signed unified release fixture (157 or 5000 in app)
+      - name: Test deterministic real native store and QA entrypoint
+        working-directory: apps/mobile
+        run: |
+          flutter --suppress-analytics config --no-analytics
+          dart --disable-analytics
+          flutter --suppress-analytics pub get --enforce-lockfile
+          dart format lib test
+          flutter --suppress-analytics analyze --no-pub
+          timeout 300 flutter --suppress-analytics test --no-pub --reporter expanded --dart-define=POS_FND03_BENCHMARK=true
+      - name: Capture formatter output for source review
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: fnd03-runner-source-review
+          path: |
+            apps/mobile/lib/
+            apps/mobile/test/
+            apps/mobile/pubspec.lock
+          if-no-files-found: warn
+          retention-days: 7
+      - name: Android test-signed side-by-side QA runner (157 or 5000 in app)
         working-directory: apps/mobile
         run: |
           flutter --suppress-analytics config --no-analytics
@@ -48,15 +68,15 @@ jobs:
             --dart-define=POS_FND03_BENCHMARK=true \
             --dart-define=POS_FIXTURE_COUNT=157 \
             --dart-define="POS_BUILD_SHA=$SHA"
-          cp build/app/outputs/flutter-apk/app-release.apk "$RUNNER_TEMP/fnd03-device/FND03-TEST-UNIFIED.apk"
+          cp build/app/outputs/flutter-apk/app-release.apk "$RUNNER_TEMP/fnd03-device/FND03-QA-RUNNER.apk"
           cd "$RUNNER_TEMP/fnd03-device"
           printf '%s\n' "$SHA" > tested-source.txt
-          sha256sum FND03-TEST-UNIFIED.apk > SHA256SUMS
+          sha256sum FND03-QA-RUNNER.apk > SHA256SUMS
           cat SHA256SUMS
-          "$ANDROID_HOME/build-tools/36.1.0/apksigner" verify --print-certs FND03-TEST-UNIFIED.apk
+          "$ANDROID_HOME/build-tools/36.1.0/apksigner" verify --print-certs FND03-QA-RUNNER.apk
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: FND03-TEST-DEVICE-ARTIFACTS
+          name: FND03-QA-RUNNER-ARTIFACTS
           path: ${{ runner.temp }}/fnd03-device/
           if-no-files-found: error
           retention-days: 7
