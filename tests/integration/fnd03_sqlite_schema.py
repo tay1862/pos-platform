@@ -7,7 +7,7 @@ import tempfile
 import unittest
 import uuid
 
-SCHEMA = pathlib.Path(__file__).resolve().parents[2] / 'packages/local_store/schema/v1.sql'
+SCHEMA = pathlib.Path(__file__).resolve().parents[2] / 'packages/local_store/lib/src/schema.drift'
 MAX_LAK = 9_007_199_254_740_991
 
 
