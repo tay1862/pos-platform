@@ -46,7 +46,9 @@ class LocalSalesSession {
   }) async {
     try {
       final existing = preserveExistingFixture ? await store.catalogCount() : 0;
-      final count = existing == 157 || existing == 5000 ? existing : fixtureCount;
+      final count = existing == 157 || existing == 5000
+          ? existing
+          : fixtureCount;
       final reusedCache = await store.ensureCatalog(count);
       await store.resumeOrCreateDraft(draftId);
       return LocalSalesSession._(
@@ -247,11 +249,14 @@ class _LocalSalesWorkspaceState extends State<LocalSalesWorkspace> {
     });
   }
 
-  Future<void> _changeFixture(int count) async {
+  Future<void> _changeFixture(int count) {
     final session = _session;
-    if (!_probe.enabled || session == null || _pending != 0 ||
+    if (!_probe.enabled ||
+        session == null ||
+        _pending != 0 ||
+        _loading ||
         count == _fixtureSize) {
-      return;
+      return Future.value();
     }
     ++_queryVersion;
     setState(() {
@@ -259,26 +264,30 @@ class _LocalSalesWorkspaceState extends State<LocalSalesWorkspace> {
       _writeFailed = false;
       _searchFailed = false;
     });
-    try {
-      await session.store.ensureCatalog(count);
-      final products = await session.store.search('');
-      final lines = await session.store.draftLines(session.draftId);
-      final target = await session.store.draftTarget(session.draftId);
-      if (!mounted) return;
-      _search.clear();
-      _probe.reset();
-      setState(() {
-        _products = products;
-        _lines = lines;
-        _target = target;
-        _fixtureSize = products.length;
-        _group = null;
-      });
-    } catch (_) {
-      if (mounted) setState(() => _writeFailed = true);
-    } finally {
-      if (mounted) setState(() => _loading = false);
-    }
+    final job = _tail.then((_) async {
+      try {
+        await session.store.ensureCatalog(count);
+        final products = await session.store.search('');
+        final lines = await session.store.draftLines(session.draftId);
+        final target = await session.store.draftTarget(session.draftId);
+        if (!mounted) return;
+        _search.clear();
+        _probe.reset();
+        setState(() {
+          _products = products;
+          _lines = lines;
+          _target = target;
+          _fixtureSize = products.length;
+          _group = null;
+        });
+      } catch (_) {
+        if (mounted) setState(() => _writeFailed = true);
+      } finally {
+        if (mounted) setState(() => _loading = false);
+      }
+    });
+    _tail = job;
+    return job;
   }
 
   Future<void> _showMetrics() => posBottomSheet<void>(
