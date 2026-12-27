@@ -102,7 +102,8 @@ class DraftLineSnapshot {
 /// printing, or actual restaurant records. Writes finish before success is
 /// returned to the caller; app-level durable feedback is integrated later.
 class SyntheticLocalStore {
-  SyntheticLocalStore.open(File file, this.scope) : _db = LocalDatabase.open(file);
+  SyntheticLocalStore.open(File file, this.scope)
+    : _db = LocalDatabase.open(file);
   final LocalDatabase _db;
   final LocalScope scope;
   static const _where = 'tenant_id=? AND store_id=? AND user_id=?';
@@ -123,7 +124,11 @@ class SyntheticLocalStore {
       await _db.customUpdate(
         'DELETE FROM local_products WHERE $_where',
         variables: scope._variables,
-        updates: {_db.localProducts, _db.localModifierGroups, _db.localModifierOptions},
+        updates: {
+          _db.localProducts,
+          _db.localModifierGroups,
+          _db.localModifierOptions,
+        },
         updateKind: UpdateKind.delete,
       );
       await _db.customUpdate(
@@ -145,21 +150,53 @@ class SyntheticLocalStore {
           final th = '${i % 3 == 0 ? 'กาแฟ' : 'อาหาร'} $i';
           batch.customStatement(
             'INSERT INTO local_products VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
-            [...scope._values, _productId(i), _category, sku,
-              sku.toLowerCase(), lo, en, th, '$sku $lo $en $th'.toLowerCase(),
-              10000 + 100 * i, 1, _station, null, i % 7 == 0 ? 0 : 1, 0],
+            [
+              ...scope._values,
+              _productId(i),
+              _category,
+              sku,
+              sku.toLowerCase(),
+              lo,
+              en,
+              th,
+              '$sku $lo $en $th'.toLowerCase(),
+              10000 + 100 * i,
+              1,
+              _station,
+              null,
+              i % 7 == 0 ? 0 : 1,
+              0,
+            ],
             [TableUpdate.onTable(_db.localProducts, kind: UpdateKind.insert)],
           );
           if (i % 10 == 0) {
             batch.customStatement(
               'INSERT INTO local_modifier_groups VALUES (?,?,?,?,?,?,?,?,?)',
               [...scope._values, _productId(i), _group, 'Extra', 0, 1, 1],
-              [TableUpdate.onTable(_db.localModifierGroups, kind: UpdateKind.insert)],
+              [
+                TableUpdate.onTable(
+                  _db.localModifierGroups,
+                  kind: UpdateKind.insert,
+                ),
+              ],
             );
             batch.customStatement(
               'INSERT INTO local_modifier_options VALUES (?,?,?,?,?,?,?,?,?)',
-              [...scope._values, _productId(i), _group, _option, 'Milk', 5000, 1],
-              [TableUpdate.onTable(_db.localModifierOptions, kind: UpdateKind.insert)],
+              [
+                ...scope._values,
+                _productId(i),
+                _group,
+                _option,
+                'Milk',
+                5000,
+                1,
+              ],
+              [
+                TableUpdate.onTable(
+                  _db.localModifierOptions,
+                  kind: UpdateKind.insert,
+                ),
+              ],
             );
           }
         }
@@ -167,84 +204,145 @@ class SyntheticLocalStore {
     });
   }
 
-  Selectable<CachedProduct> _products(String query) => _db.customSelect(
-    'SELECT * FROM local_products WHERE $_where AND archived=0 '
-    'AND instr(search_key, ?) > 0 ORDER BY name_lo, product_id',
-    variables: [...scope._variables, Variable<String>(query.trim().toLowerCase())],
-    readsFrom: {_db.localProducts},
-  ).map(CachedProduct._from);
+  Selectable<CachedProduct> _products(String query) => _db
+      .customSelect(
+        'SELECT * FROM local_products WHERE $_where AND archived=0 '
+        'AND instr(search_key, ?) > 0 ORDER BY name_lo, product_id',
+        variables: [
+          ...scope._variables,
+          Variable<String>(query.trim().toLowerCase()),
+        ],
+        readsFrom: {_db.localProducts},
+      )
+      .map(CachedProduct._from);
 
   Future<List<CachedProduct>> search(String query) => _products(query).get();
-  Stream<List<CachedProduct>> watchProducts(String query) => _products(query).watch();
+  Stream<List<CachedProduct>> watchProducts(String query) =>
+      _products(query).watch();
 
   Future<void> createDraft(String draftId) async {
     final now = DateTime.now().toUtc().millisecondsSinceEpoch;
     await _db.customInsert(
       "INSERT INTO local_drafts VALUES (?,?,?,?,NULL,NULL,'DRAFT',?,?)",
-      variables: [...scope._variables, Variable<String>(_checkedId(draftId)),
-        Variable<int>(now), Variable<int>(now)],
+      variables: [
+        ...scope._variables,
+        Variable<String>(_checkedId(draftId)),
+        Variable<int>(now),
+        Variable<int>(now),
+      ],
       updates: {_db.localDrafts},
     );
   }
 
   Future<void> _requireActive(String draftId) async {
-    final row = await _db.customSelect(
-      "SELECT draft_id FROM local_drafts WHERE $_where AND draft_id=? AND state='DRAFT'",
-      variables: [...scope._variables, Variable<String>(_checkedId(draftId))],
-    ).getSingleOrNull();
+    final row = await _db
+        .customSelect(
+          "SELECT draft_id FROM local_drafts WHERE $_where AND draft_id=? AND state='DRAFT'",
+          variables: [
+            ...scope._variables,
+            Variable<String>(_checkedId(draftId)),
+          ],
+        )
+        .getSingleOrNull();
     if (row == null) throw StateError('No active draft in this scope');
   }
 
-  Future<void> setDraftTarget(String draftId, {String? ticketId, String? newName}) async {
-    if (ticketId != null && newName != null) throw ArgumentError('Choose one target');
+  Future<void> setDraftTarget(
+    String draftId, {
+    String? ticketId,
+    String? newName,
+  }) async {
+    if (ticketId != null && newName != null) {
+      throw ArgumentError('Choose one target');
+    }
     if (ticketId != null) _checkedId(ticketId);
     final name = newName?.trim();
-    if (name != null && (name.isEmpty || name.length > 120)) throw ArgumentError('Invalid ticket name');
+    if (name != null && (name.isEmpty || name.length > 120)) {
+      throw ArgumentError('Invalid ticket name');
+    }
     final n = await _db.customUpdate(
       "UPDATE local_drafts SET target_ticket_id=?,new_ticket_name=?,"
       "updated_at_ms=max(updated_at_ms,?) WHERE $_where AND draft_id=? AND state='DRAFT'",
-      variables: [Variable<String>(ticketId), Variable<String>(name),
+      variables: [
+        Variable<String>(ticketId),
+        Variable<String>(name),
         Variable<int>(DateTime.now().toUtc().millisecondsSinceEpoch),
-        ...scope._variables, Variable<String>(_checkedId(draftId))],
+        ...scope._variables,
+        Variable<String>(_checkedId(draftId)),
+      ],
       updates: {_db.localDrafts},
     );
     if (n != 1) throw StateError('No active draft in this scope');
   }
 
-  Future<void> addLine({required String draftId, required String lineId,
-    required String productId, required int quantity, String note = '',
-    String? optionId}) async {
-    if (quantity < 1 || quantity > 99 || note.length > 500) throw ArgumentError('Invalid line');
+  Future<void> addLine({
+    required String draftId,
+    required String lineId,
+    required String productId,
+    required int quantity,
+    String note = '',
+    String? optionId,
+  }) async {
+    if (quantity < 1 || quantity > 99 || note.length > 500) {
+      throw ArgumentError('Invalid line');
+    }
     await _db.transaction(() async {
       await _requireActive(draftId);
-      final row = await _db.customSelect(
-        'SELECT * FROM local_products WHERE $_where AND product_id=? AND available=1 AND archived=0',
-        variables: [...scope._variables, Variable<String>(_checkedId(productId))],
-      ).getSingleOrNull();
-      if (row == null) throw StateError('Product is not available in this scope');
+      final row = await _db
+          .customSelect(
+            'SELECT * FROM local_products WHERE $_where AND product_id=? AND available=1 AND archived=0',
+            variables: [
+              ...scope._variables,
+              Variable<String>(_checkedId(productId)),
+            ],
+          )
+          .getSingleOrNull();
+      if (row == null) {
+        throw StateError('Product is not available in this scope');
+      }
       final item = CachedProduct._from(row);
       var modifierLak = 0;
       final options = <Map<String, Object>>[];
       if (optionId != null) {
-        final option = await _db.customSelect(
-          'SELECT option_id, name, add_price_lak FROM local_modifier_options '
-          'WHERE $_where AND product_id=? AND option_id=?',
-          variables: [...scope._variables, Variable<String>(productId), Variable<String>(_checkedId(optionId))],
-        ).getSingleOrNull();
-        if (option == null) throw StateError('Modifier is not available for this product');
+        final option = await _db
+            .customSelect(
+              'SELECT option_id, name, add_price_lak FROM local_modifier_options '
+              'WHERE $_where AND product_id=? AND option_id=?',
+              variables: [
+                ...scope._variables,
+                Variable<String>(productId),
+                Variable<String>(_checkedId(optionId)),
+              ],
+            )
+            .getSingleOrNull();
+        if (option == null) {
+          throw StateError('Modifier is not available for this product');
+        }
         modifierLak = option.read<int>('add_price_lak');
-        options.add({'id': optionId, 'name': option.read<String>('name'), 'price_lak': modifierLak});
+        options.add({
+          'id': optionId,
+          'name': option.read<String>('name'),
+          'price_lak': modifierLak,
+        });
       }
       final proposed = _lineTotal(item.priceLak, modifierLak, quantity);
       _checkedAdd(await totalLak(draftId), proposed);
       await _db.customInsert(
         'INSERT INTO draft_lines VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
-        variables: [...scope._variables, Variable<String>(draftId),
-          Variable<String>(_checkedId(lineId)), Variable<String>(productId),
-          Variable<String>(item.nameLo), Variable<int>(item.version),
-          Variable<String>(item.stationId), Variable<int>(item.priceLak),
-          Variable<int>(modifierLak), Variable<String>(jsonEncode(options)),
-          Variable<String>(note), Variable<int>(quantity)],
+        variables: [
+          ...scope._variables,
+          Variable<String>(draftId),
+          Variable<String>(_checkedId(lineId)),
+          Variable<String>(productId),
+          Variable<String>(item.nameLo),
+          Variable<int>(item.version),
+          Variable<String>(item.stationId),
+          Variable<int>(item.priceLak),
+          Variable<int>(modifierLak),
+          Variable<String>(jsonEncode(options)),
+          Variable<String>(note),
+          Variable<int>(quantity),
+        ],
         updates: {_db.draftLines},
       );
       await _touch(draftId);
@@ -254,23 +352,30 @@ class SyntheticLocalStore {
   Future<void> _touch(String draftId) async {
     await _db.customUpdate(
       "UPDATE local_drafts SET updated_at_ms=max(updated_at_ms,?) WHERE $_where AND draft_id=? AND state='DRAFT'",
-      variables: [Variable<int>(DateTime.now().toUtc().millisecondsSinceEpoch),
-        ...scope._variables, Variable<String>(draftId)],
+      variables: [
+        Variable<int>(DateTime.now().toUtc().millisecondsSinceEpoch),
+        ...scope._variables,
+        Variable<String>(draftId),
+      ],
       updates: {_db.localDrafts},
     );
   }
 
-  Selectable<DraftLineSnapshot> _lines(String draftId) => _db.customSelect(
-    'SELECT l.* FROM draft_lines l JOIN local_drafts d ON l.tenant_id=d.tenant_id '
-    'AND l.store_id=d.store_id AND l.user_id=d.user_id AND l.draft_id=d.draft_id '
-    "WHERE l.tenant_id=? AND l.store_id=? AND l.user_id=? AND l.draft_id=? AND d.state='DRAFT' "
-    'ORDER BY l.line_id',
-    variables: [...scope._variables, Variable<String>(_checkedId(draftId))],
-    readsFrom: {_db.draftLines, _db.localDrafts},
-  ).map(DraftLineSnapshot._from);
+  Selectable<DraftLineSnapshot> _lines(String draftId) => _db
+      .customSelect(
+        'SELECT l.* FROM draft_lines l JOIN local_drafts d ON l.tenant_id=d.tenant_id '
+        'AND l.store_id=d.store_id AND l.user_id=d.user_id AND l.draft_id=d.draft_id '
+        "WHERE l.tenant_id=? AND l.store_id=? AND l.user_id=? AND l.draft_id=? AND d.state='DRAFT' "
+        'ORDER BY l.line_id',
+        variables: [...scope._variables, Variable<String>(_checkedId(draftId))],
+        readsFrom: {_db.draftLines, _db.localDrafts},
+      )
+      .map(DraftLineSnapshot._from);
 
-  Future<List<DraftLineSnapshot>> draftLines(String draftId) => _lines(draftId).get();
-  Stream<List<DraftLineSnapshot>> watchDraft(String draftId) => _lines(draftId).watch();
+  Future<List<DraftLineSnapshot>> draftLines(String draftId) =>
+      _lines(draftId).get();
+  Stream<List<DraftLineSnapshot>> watchDraft(String draftId) =>
+      _lines(draftId).watch();
 
   Future<int> totalLak(String draftId) async {
     var total = 0;
@@ -285,17 +390,27 @@ class SyntheticLocalStore {
     await _db.transaction(() async {
       await _requireActive(draftId);
       final lines = await draftLines(draftId);
-      final selected = lines.where((line) => line.id == _checkedId(lineId)).singleOrNull;
+      final selected = lines
+          .where((line) => line.id == _checkedId(lineId))
+          .singleOrNull;
       if (selected == null) throw StateError('No such line in this draft');
       final remaining = await totalLak(draftId) - selected.totalLak;
       if (quantity != 0) {
-        _checkedAdd(remaining, _lineTotal(selected.unitBaseLak, selected.unitModifierLak, quantity));
+        _checkedAdd(
+          remaining,
+          _lineTotal(selected.unitBaseLak, selected.unitModifierLak, quantity),
+        );
       }
       await _db.customUpdate(
-        quantity == 0 ? 'DELETE FROM draft_lines WHERE $_where AND draft_id=? AND line_id=?'
-          : 'UPDATE draft_lines SET quantity=? WHERE $_where AND draft_id=? AND line_id=?',
-        variables: [if (quantity != 0) Variable<int>(quantity), ...scope._variables,
-          Variable<String>(draftId), Variable<String>(lineId)],
+        quantity == 0
+            ? 'DELETE FROM draft_lines WHERE $_where AND draft_id=? AND line_id=?'
+            : 'UPDATE draft_lines SET quantity=? WHERE $_where AND draft_id=? AND line_id=?',
+        variables: [
+          if (quantity != 0) Variable<int>(quantity),
+          ...scope._variables,
+          Variable<String>(draftId),
+          Variable<String>(lineId),
+        ],
         updates: {_db.draftLines},
         updateKind: quantity == 0 ? UpdateKind.delete : UpdateKind.update,
       );
