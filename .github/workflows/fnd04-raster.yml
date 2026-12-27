@@ -1,0 +1,58 @@
+name: FND-04 Offline Raster Fixture
+
+on:
+  pull_request:
+    paths:
+      - 'packages/printing/**'
+      - '.github/workflows/fnd04-raster.yml'
+
+permissions:
+  contents: read
+
+env:
+  CI: 'true'
+  FLUTTER_SUPPRESS_ANALYTICS: 'true'
+  DART_SUPPRESS_ANALYTICS: 'true'
+
+jobs:
+  fixture:
+    if: github.head_ref == 'foundation/fnd-04'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Read pinned Flutter version
+        id: sdk
+        run: printf 'version=%s\n' "$(cat .flutter-version)" >> "$GITHUB_OUTPUT"
+      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc
+        with:
+          flutter-version: ${{ steps.sdk.outputs.version }}
+      - name: Resolve offline fixture package and run actual raster tests
+        working-directory: packages/printing
+        run: |
+          flutter --suppress-analytics config --no-analytics
+          dart --disable-analytics
+          if test -f pubspec.lock; then
+            flutter --suppress-analytics pub get --enforce-lockfile
+            dart format --output=none --set-exit-if-changed lib test
+          else
+            echo 'FND-04 draft bootstrap: resolve lock and format for review, not hardware acceptance.'
+            flutter --suppress-analytics pub get
+            dart format lib test
+          fi
+          flutter --suppress-analytics analyze --no-pub
+          POS_PRINTER_FIXTURE_OUTPUT="$RUNNER_TEMP/printer-fixtures" flutter --suppress-analytics test --no-pub --reporter expanded
+      - name: Capture actual rendered test slips and package source
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: fnd04-offline-raster-review
+          path: |
+            packages/printing/pubspec.lock
+            packages/printing/lib/
+            packages/printing/test/
+            ${{ runner.temp }}/printer-fixtures/
+          if-no-files-found: warn
+          retention-days: 7
