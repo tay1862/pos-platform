@@ -72,9 +72,19 @@ enum GalleryPage {
 
 enum GalleryState { content, loading, empty, error, stale, denied }
 
+typedef SalesWorkspaceBuilder = Widget Function(
+  GalleryRole identity,
+  TicketDraftRequest? request,
+);
+
 class PosGallery extends StatefulWidget {
-  const PosGallery({super.key, this.backOffice = false});
+  const PosGallery({
+    super.key,
+    this.backOffice = false,
+    this.salesWorkspaceBuilder,
+  });
   final bool backOffice;
+  final SalesWorkspaceBuilder? salesWorkspaceBuilder;
 
   @override
   State<PosGallery> createState() => _PosGalleryState();
@@ -110,6 +120,7 @@ class _PosGalleryState extends State<PosGallery> {
     ),
     home: _GalleryShell(
       backOffice: widget.backOffice,
+      salesWorkspaceBuilder: widget.salesWorkspaceBuilder,
       locale: _locale,
       brand: _brand,
       dark: _dark,
@@ -125,6 +136,7 @@ class _PosGalleryState extends State<PosGallery> {
 class _GalleryShell extends StatefulWidget {
   const _GalleryShell({
     required this.backOffice,
+    this.salesWorkspaceBuilder,
     required this.locale,
     required this.brand,
     required this.dark,
@@ -135,6 +147,7 @@ class _GalleryShell extends StatefulWidget {
     required this.motion,
   });
   final bool backOffice, dark, reduceMotion;
+  final SalesWorkspaceBuilder? salesWorkspaceBuilder;
   final Locale locale;
   final PosBrand brand;
   final ValueChanged<Locale> language;
@@ -392,9 +405,9 @@ class _GalleryShellState extends State<_GalleryShell> {
     GalleryRole role,
     GalleryPage page,
   ) => switch (page) {
-    GalleryPage.sell => SellExample(
-      requestedTicket: _requestedTickets[identity],
-    ),
+    GalleryPage.sell =>
+      widget.salesWorkspaceBuilder?.call(identity, _requestedTickets[identity]) ??
+          SellExample(requestedTicket: _requestedTickets[identity]),
     GalleryPage.tickets => TicketExamples(
       owner: identity == GalleryRole.owner,
       onAddOrder: (ticket) => setState(() {
