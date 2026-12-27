@@ -29,7 +29,9 @@ class LocalDatabase extends _$LocalDatabase {
   MigrationStrategy get migration => MigrationStrategy(
     onCreate: (m) => transaction(() => m.createAll()),
     onUpgrade: (m, from, to) async {
-      throw StateError('Local schema migration $from to $to is not implemented');
+      throw StateError(
+        'Local schema migration $from to $to is not implemented',
+      );
     },
     beforeOpen: (details) async {
       await customStatement('PRAGMA foreign_keys=ON');
