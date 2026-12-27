@@ -279,7 +279,7 @@ paths:
           description: Both factors verified. The session has no store authority.
           headers:
             Set-Cookie:
-              description: Host-only __Host-pos-owner cookie with Secure, HttpOnly, SameSite Strict and a 900-second expiry.
+              description: Host-only access and refresh cookies with Secure, HttpOnly and SameSite Strict. Maximum access lifetime is 900 seconds and maximum refresh lifetime is 30 days.
               schema:
                 type: string
           content:
@@ -358,10 +358,13 @@ paths:
           $ref: '#/components/responses/DeviceAuthError'
   /v1/auth/refresh:
     post:
-      operationId: rotateDeviceSession
-      summary: Rotate a native device session without extending its absolute expiry
+      operationId: rotateCurrentSession
+      summary: Rotate native or Owner web credentials within the original absolute expiry
+      description: A browser presents its refresh cookie with the exact HTTPS Origin. A native client sends its refresh token in the JSON body.
+      security:
+        - ownerRefresh: []
+        - {}
       requestBody:
-        required: true
         content:
           application/json:
             schema:
@@ -373,15 +376,71 @@ paths:
                   $ref: '#/components/schemas/DeviceOpaqueToken'
       responses:
         '200':
-          $ref: '#/components/responses/DeviceCredentials'
+          description: The browser receives new cookies or the native device receives new credentials in JSON.
+          headers:
+            Set-Cookie:
+              description: Browser refresh issues access and refresh cookies with Secure, HttpOnly and SameSite Strict.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/DeviceCredentials'
+                  - $ref: '#/components/schemas/OwnerAuthStatus'
         '400':
-          $ref: '#/components/responses/DeviceAuthError'
+          $ref: '#/components/responses/OwnerAuthError'
         '401':
-          $ref: '#/components/responses/DeviceAuthError'
+          $ref: '#/components/responses/OwnerAuthError'
         '429':
           $ref: '#/components/responses/DeviceRateLimited'
         '503':
-          $ref: '#/components/responses/DeviceAuthError'
+          $ref: '#/components/responses/OwnerAuthError'
+  /v1/auth/select-store:
+    post:
+      operationId: selectOwnerStore
+      summary: Select an active store assigned to the authenticated Owner
+      security:
+        - ownerWeb: []
+      parameters:
+        - $ref: '#/components/parameters/OwnerOrigin'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [tenant_id, store_id]
+              properties:
+                tenant_id:
+                  type: string
+                  format: uuid
+                store_id:
+                  type: string
+                  format: uuid
+      responses:
+        '200':
+          description: The selected store and current verified Owner membership.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, request_id]
+                properties:
+                  data:
+                    $ref: '#/components/schemas/OwnerIdentity'
+                  request_id:
+                    type: string
+                    format: uuid
+        '400':
+          $ref: '#/components/responses/OwnerAuthError'
+        '401':
+          $ref: '#/components/responses/OwnerAuthError'
+        '403':
+          $ref: '#/components/responses/OwnerAuthError'
+        '503':
+          $ref: '#/components/responses/OwnerAuthError'
   /v1/auth/logout:
     post:
       operationId: revokeCurrentSession
@@ -390,12 +449,13 @@ paths:
       security:
         - nativeDevice: []
         - ownerWeb: []
+        - ownerRefresh: []
       responses:
         '200':
           description: The native family or current web session was revoked.
           headers:
             Set-Cookie:
-              description: Browser logout clears the Owner cookie.
+              description: Browser logout clears both Owner cookies.
               schema:
                 type: string
           content:
@@ -428,7 +488,7 @@ paths:
         - ownerWeb: []
       responses:
         '200':
-          description: Current native membership and scope, or an unscoped Owner identity.
+          description: Native membership and scope, or the current Owner identity with its selected scope when valid.
           content:
             application/json:
               schema:
@@ -457,6 +517,10 @@ components:
       type: apiKey
       in: cookie
       name: __Host-pos-owner
+    ownerRefresh:
+      type: apiKey
+      in: cookie
+      name: __Host-pos-owner-refresh
   parameters:
     OwnerOrigin:
       name: Origin
@@ -495,7 +559,27 @@ components:
           type: string
           format: uuid
         status:
-          const: store_selection_required
+          enum: [store_selection_required, store_selected]
+        tenant_id:
+          type: string
+          format: uuid
+        store_id:
+          type: string
+          format: uuid
+        membership_id:
+          type: string
+          format: uuid
+        permission_epoch:
+          type: integer
+          minimum: 1
+        role:
+          const: OWNER
+      if:
+        properties:
+          status:
+            const: store_selected
+      then:
+        required: [tenant_id, store_id, membership_id, permission_epoch, role]
     OwnerAuthStatus:
       type: object
       required: [data, request_id]
@@ -505,7 +589,7 @@ components:
           required: [status]
           properties:
             status:
-              enum: [passkey_enrolled, signed_in]
+              enum: [passkey_enrolled, signed_in, refreshed]
         request_id:
           type: string
           format: uuid
@@ -638,12 +722,33 @@ components:
           required: [code, message_key, details]
           properties:
             code:
-              enum: [INVALID_REQUEST, INVALID_CREDENTIAL, RATE_LIMITED, TEMPORARY_UNAVAILABLE]
+              enum: [INVALID_REQUEST, INVALID_CREDENTIAL, SCOPE_DENIED, RATE_LIMITED, TEMPORARY_UNAVAILABLE]
             message_key:
               type: string
             details:
               type: array
               maxItems: 0
+        request_id:
+          type: string
+          format: uuid
+    DeviceCredentials:
+      type: object
+      required: [data, request_id]
+      properties:
+        data:
+          type: object
+          required: [identity, access_token, refresh_token, expires_in]
+          properties:
+            identity:
+              $ref: '#/components/schemas/DeviceIdentity'
+            access_token:
+              $ref: '#/components/schemas/DeviceOpaqueToken'
+            refresh_token:
+              $ref: '#/components/schemas/DeviceOpaqueToken'
+            expires_in:
+              type: integer
+              minimum: 0
+              maximum: 900
         request_id:
           type: string
           format: uuid
@@ -670,26 +775,7 @@ components:
       content:
         application/json:
           schema:
-            type: object
-            required: [data, request_id]
-            properties:
-              data:
-                type: object
-                required: [identity, access_token, refresh_token, expires_in]
-                properties:
-                  identity:
-                    $ref: '#/components/schemas/DeviceIdentity'
-                  access_token:
-                    $ref: '#/components/schemas/DeviceOpaqueToken'
-                  refresh_token:
-                    $ref: '#/components/schemas/DeviceOpaqueToken'
-                  expires_in:
-                    type: integer
-                    minimum: 0
-                    maximum: 900
-              request_id:
-                type: string
-                format: uuid
+            $ref: '#/components/schemas/DeviceCredentials'
     DeviceAuthStatus:
       description: The requested native session operation succeeded.
       content:

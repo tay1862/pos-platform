@@ -24,7 +24,6 @@ pub fn native_routes(auth: PgDeviceAuth) -> Router {
     Router::new()
         .route("/v1/auth/activate", post(activate))
         .route("/v1/auth/pin/verify", post(verify_pin))
-        .route("/v1/auth/refresh", post(refresh))
         .layer(DefaultBodyLimit::max(4096))
         .with_state(auth)
 }
@@ -40,7 +39,7 @@ struct Activate {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Refresh {
+pub(crate) struct Refresh {
     refresh_token: String,
 }
 
@@ -122,7 +121,7 @@ async fn activate(
     request.finish(result)
 }
 
-async fn refresh(
+pub(crate) async fn refresh(
     State(auth): State<PgDeviceAuth>,
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
     headers: HeaderMap,
@@ -254,6 +253,11 @@ impl RequestContext {
                 StatusCode::UNAUTHORIZED,
                 "INVALID_CREDENTIAL",
                 "auth.device_proof_rejected",
+            ),
+            AuthError::Forbidden => (
+                StatusCode::FORBIDDEN,
+                "SCOPE_DENIED",
+                "auth.device_scope_denied",
             ),
             AuthError::RateLimited { .. } => (
                 StatusCode::TOO_MANY_REQUESTS,

@@ -15,7 +15,7 @@ use pos_application::{
 };
 use pos_infrastructure::{
     device_auth::PgDeviceAuth,
-    owner_auth::{ACCESS_SECONDS, LoginStep, PgOwnerAuth},
+    owner_auth::{BrowserCredential, BrowserGrant, LoginStep, OwnerIdentity, PgOwnerAuth},
 };
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -27,6 +27,7 @@ use webauthn_rs::prelude::{
 use crate::{ErrorData, ErrorResponse};
 
 const SESSION_COOKIE: &str = "__Host-pos-owner";
+const REFRESH_COOKIE: &str = "__Host-pos-owner-refresh";
 
 #[derive(Clone)]
 struct OwnerRoutes<Mail> {
@@ -56,7 +57,10 @@ struct Sessions {
 pub fn sessions(device: Option<PgDeviceAuth>, owner: Option<PgOwnerAuth>) -> Router {
     Router::new()
         .route("/v1/auth/logout", post(logout))
+        .route("/v1/auth/refresh", post(refresh))
+        .route("/v1/auth/select-store", post(select_store))
         .route("/v1/me", get(me))
+        .layer(DefaultBodyLimit::max(4096))
         .with_state(Sessions { device, owner })
 }
 
@@ -111,10 +115,51 @@ struct Status {
     status: &'static str,
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SelectStore {
+    tenant_id: Uuid,
+    store_id: Uuid,
+}
+
 #[derive(Serialize)]
-struct OwnerIdentity {
+struct OwnerIdentityData {
     user_id: Uuid,
-    status: &'static str,
+    #[serde(flatten)]
+    scope: OwnerScopeData,
+}
+
+#[derive(Serialize)]
+#[serde(tag = "status", rename_all = "snake_case")]
+enum OwnerScopeData {
+    StoreSelectionRequired,
+    StoreSelected {
+        tenant_id: Uuid,
+        store_id: Uuid,
+        membership_id: Uuid,
+        permission_epoch: i64,
+        role: &'static str,
+    },
+}
+
+impl From<OwnerIdentity> for OwnerIdentityData {
+    fn from(identity: OwnerIdentity) -> Self {
+        let scope = identity
+            .scope
+            .map_or(OwnerScopeData::StoreSelectionRequired, |scope| {
+                OwnerScopeData::StoreSelected {
+                    tenant_id: scope.tenant_id,
+                    store_id: scope.store_id,
+                    membership_id: scope.membership_id,
+                    permission_epoch: scope.permission_epoch,
+                    role: "OWNER",
+                }
+            });
+        Self {
+            user_id: identity.user_id,
+            scope,
+        }
+    }
 }
 
 async fn login<Mail: PasskeySetupMail>(
@@ -209,61 +254,103 @@ async fn verify<Mail: PasskeySetupMail>(
     check_origin(&headers, &state.auth, true)?;
     let Json(input) = input.map_err(|_| AuthError::InvalidRequest)?;
     let request = Uuid::new_v4();
-    let token = state
+    let grant = state
         .auth
         .verify(&input.login, &input.credential, peer.ip(), request)
         .await?;
-    let token = token.expose_for_delivery();
-    let mut response = success(
-        request,
-        Status {
-            status: "signed_in",
-        },
-    );
-    set_cookie(&mut response, &token, ACCESS_SECONDS)?;
-    Ok(response)
+    Ok(browser_grant(request, "signed_in", grant)?)
 }
 
 async fn me(
     State(sessions): State<Sessions>,
     headers: HeaderMap,
 ) -> std::result::Result<Response, Failure> {
-    if let Some(token) = cookie(&headers)? {
+    if let Some(token) = cookie(&headers, SESSION_COOKIE)? {
         let owner = sessions.owner.ok_or(AuthError::Rejected)?;
         check_origin(&headers, &owner, false)?;
-        let user_id = owner.identify(token).await?;
-        return Ok(success(
-            Uuid::new_v4(),
-            OwnerIdentity {
-                user_id,
-                status: "store_selection_required",
-            },
-        ));
+        let identity = owner.identify(token).await?;
+        return Ok(success(Uuid::new_v4(), OwnerIdentityData::from(identity)));
     }
     let device = sessions.device.ok_or(AuthError::Rejected)?;
     Ok(crate::device_auth::me(State(device), headers).await)
+}
+
+async fn select_store(
+    State(sessions): State<Sessions>,
+    headers: HeaderMap,
+    input: std::result::Result<Json<SelectStore>, JsonRejection>,
+) -> std::result::Result<Response, Failure> {
+    let owner = sessions.owner.ok_or(AuthError::Rejected)?;
+    check_origin(&headers, &owner, true)?;
+    let token = cookie(&headers, SESSION_COOKIE)?.ok_or(AuthError::Rejected)?;
+    let Json(input) = input.map_err(|_| AuthError::InvalidRequest)?;
+    let request = Uuid::new_v4();
+    let identity = owner
+        .select_store(token, input.tenant_id, input.store_id, request)
+        .await?;
+    Ok(success(request, OwnerIdentityData::from(identity)))
+}
+
+async fn refresh(
+    State(sessions): State<Sessions>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    input: std::result::Result<Json<crate::device_auth::Refresh>, JsonRejection>,
+) -> std::result::Result<Response, Failure> {
+    if let Some(token) = cookie(&headers, REFRESH_COOKIE)? {
+        let owner = sessions.owner.ok_or(AuthError::Rejected)?;
+        check_origin(&headers, &owner, true)?;
+        let request = Uuid::new_v4();
+        let grant = owner.refresh(token, peer.ip(), request).await?;
+        return Ok(browser_grant(request, "refreshed", grant)?);
+    }
+    let device = sessions.device.ok_or(AuthError::Rejected)?;
+    Ok(crate::device_auth::refresh(State(device), ConnectInfo(peer), headers, input).await)
 }
 
 async fn logout(
     State(sessions): State<Sessions>,
     headers: HeaderMap,
 ) -> std::result::Result<Response, Failure> {
-    if let Some(token) = cookie(&headers)? {
+    let access = cookie(&headers, SESSION_COOKIE)?;
+    let refresh = cookie(&headers, REFRESH_COOKIE)?;
+    let credential = refresh
+        .map(BrowserCredential::Refresh)
+        .or_else(|| access.map(BrowserCredential::Access));
+    if let Some(credential) = credential {
         let owner = sessions.owner.ok_or(AuthError::Rejected)?;
         check_origin(&headers, &owner, true)?;
         let request = Uuid::new_v4();
-        owner.logout(token, request).await?;
+        owner.logout(credential, request).await?;
         let mut response = success(
             request,
             Status {
                 status: "logged_out",
             },
         );
-        set_cookie(&mut response, "", 0)?;
+        set_cookie(&mut response, SESSION_COOKIE, "", 0)?;
+        set_cookie(&mut response, REFRESH_COOKIE, "", 0)?;
         return Ok(response);
     }
     let device = sessions.device.ok_or(AuthError::Rejected)?;
     Ok(crate::device_auth::logout(State(device), headers).await)
+}
+
+fn browser_grant(request: Uuid, status: &'static str, grant: BrowserGrant) -> Result<Response> {
+    let mut response = success(request, Status { status });
+    set_cookie(
+        &mut response,
+        SESSION_COOKIE,
+        &grant.access.expose_for_delivery(),
+        grant.access_seconds,
+    )?;
+    set_cookie(
+        &mut response,
+        REFRESH_COOKIE,
+        &grant.refresh.expose_for_delivery(),
+        grant.refresh_seconds,
+    )?;
+    Ok(response)
 }
 
 fn check_origin(headers: &HeaderMap, auth: &PgOwnerAuth, required: bool) -> Result<()> {
@@ -278,13 +365,13 @@ fn check_origin(headers: &HeaderMap, auth: &PgOwnerAuth, required: bool) -> Resu
     Ok(())
 }
 
-fn cookie(headers: &HeaderMap) -> Result<Option<&str>> {
+fn cookie<'a>(headers: &'a HeaderMap, expected: &str) -> Result<Option<&'a str>> {
     let mut found = None;
     for line in headers.get_all(header::COOKIE) {
         let value = line.to_str().map_err(|_| AuthError::InvalidRequest)?;
         for entry in value.split(';') {
             if let Some((name, token)) = entry.trim().split_once('=')
-                && name == SESSION_COOKIE
+                && name == expected
                 && found.replace(token).is_some()
             {
                 return Err(AuthError::Rejected);
@@ -294,12 +381,12 @@ fn cookie(headers: &HeaderMap) -> Result<Option<&str>> {
     Ok(found)
 }
 
-fn set_cookie(response: &mut Response, token: &str, age: i32) -> Result<()> {
+fn set_cookie(response: &mut Response, name: &str, token: &str, age: i32) -> Result<()> {
     let value = HeaderValue::from_str(&format!(
-        "{SESSION_COOKIE}={token}; Path=/; Max-Age={age}; Secure; HttpOnly; SameSite=Strict"
+        "{name}={token}; Path=/; Max-Age={age}; Secure; HttpOnly; SameSite=Strict"
     ))
     .map_err(|_| AuthError::Unavailable)?;
-    response.headers_mut().insert(header::SET_COOKIE, value);
+    response.headers_mut().append(header::SET_COOKIE, value);
     Ok(())
 }
 
@@ -337,6 +424,11 @@ impl IntoResponse for Failure {
                 StatusCode::UNAUTHORIZED,
                 "INVALID_CREDENTIAL",
                 "auth.owner_proof_rejected",
+            ),
+            AuthError::Forbidden => (
+                StatusCode::FORBIDDEN,
+                "SCOPE_DENIED",
+                "auth.owner_scope_denied",
             ),
             AuthError::RateLimited { .. } => (
                 StatusCode::TOO_MANY_REQUESTS,

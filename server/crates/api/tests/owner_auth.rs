@@ -32,6 +32,8 @@ const ENROLL_FINISH: &str = "/v1/auth/mfa/enroll/complete";
 const VERIFY: &str = "/v1/auth/mfa/verify";
 const LOGOUT: &str = "/v1/auth/logout";
 const ME: &str = "/v1/me";
+const SELECT_STORE: &str = "/v1/auth/select-store";
+const REFRESH: &str = "/v1/auth/refresh";
 
 #[derive(Clone, Default)]
 struct Mail(Arc<Mutex<Option<String>>>);
@@ -124,9 +126,245 @@ async fn seed_owner(admin: &PgPool) -> Uuid {
     user_id
 }
 
+async fn seed_store(admin: &PgPool, account: Uuid, role: &str) -> (Uuid, Uuid, Uuid) {
+    let (tenant, store, member) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+    sqlx::query(
+        "INSERT INTO pos.tenants (id, name, status) VALUES ($1, 'Synthetic tenant', 'ACTIVE')",
+    )
+    .bind(tenant)
+    .execute(admin)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO pos.stores (tenant_id, id, name, timezone, day_cutoff, status)
+                 VALUES ($1, $2, 'Synthetic store', 'Asia/Vientiane', '00:00', 'ACTIVE')",
+    )
+    .bind(tenant)
+    .bind(store)
+    .execute(admin)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO pos.memberships (tenant_id, id, user_id, role, display_name, status)
+                 VALUES ($1, $2, $3, $4, 'Synthetic user', 'ACTIVE')",
+    )
+    .bind(tenant)
+    .bind(member)
+    .bind(account)
+    .bind(role)
+    .execute(admin)
+    .await
+    .unwrap();
+    sqlx::query("INSERT INTO pos.store_memberships (tenant_id, store_id, membership_id) VALUES ($1, $2, $3)")
+        .bind(tenant).bind(store).bind(member).execute(admin).await.unwrap();
+    (tenant, store, member)
+}
+
+fn read_cookie<'a>(reply: &'a Reply, name: &str, age: Option<i32>) -> &'a str {
+    let header = reply
+        .headers
+        .get_all(header::SET_COOKIE)
+        .iter()
+        .map(|header| header.to_str().unwrap())
+        .find(|header| header.starts_with(name) && header.as_bytes().get(name.len()) == Some(&b'='))
+        .expect("expected cookie in response");
+    for flag in ["Path=/", "Secure", "HttpOnly", "SameSite=Strict"] {
+        assert!(header.split("; ").any(|part| part == flag));
+    }
+    let max_age = header
+        .split("; ")
+        .find_map(|part| part.strip_prefix("Max-Age="))
+        .unwrap()
+        .parse::<i32>()
+        .unwrap();
+    if let Some(expected) = age {
+        assert_eq!(max_age, expected);
+    } else {
+        assert!((1..=2_592_000).contains(&max_age));
+    }
+    header.split(';').next().unwrap()
+}
+
+async fn exercise_scope_and_rotation(app: &Router, admin: &PgPool, user: Uuid, signed_in: &Reply) {
+    let access = read_cookie(signed_in, "__Host-pos-owner", Some(900));
+    let refresh = read_cookie(signed_in, "__Host-pos-owner-refresh", Some(2_592_000));
+    let initial = send(app, Method::GET, ME, None, Some(access), Value::Null).await;
+    assert_eq!(
+        initial.body["data"],
+        json!({"user_id": user, "status": "store_selection_required"})
+    );
+    let (tenant, store, member) = seed_store(admin, user, "OWNER").await;
+    let (other_tenant, other_store, _) = seed_store(admin, user, "STAFF").await;
+    for (candidate_tenant, candidate_store) in [(other_tenant, other_store), (tenant, other_store)]
+    {
+        let denied = send(
+            app,
+            Method::POST,
+            SELECT_STORE,
+            Some(ORIGIN),
+            Some(access),
+            json!({"tenant_id":candidate_tenant,"store_id":candidate_store}),
+        )
+        .await;
+        assert_eq!(denied.status, StatusCode::FORBIDDEN, "{}", denied.body);
+    }
+    let selection = json!({"tenant_id":tenant,"store_id":store});
+    let csrf = send(
+        app,
+        Method::POST,
+        SELECT_STORE,
+        Some(OTHER_ORIGIN),
+        Some(access),
+        selection.clone(),
+    )
+    .await;
+    assert_eq!(csrf.status, StatusCode::UNAUTHORIZED);
+    let selected = send(
+        app,
+        Method::POST,
+        SELECT_STORE,
+        Some(ORIGIN),
+        Some(access),
+        selection,
+    )
+    .await;
+    assert_eq!(selected.status, StatusCode::OK, "{}", selected.body);
+    let scope = json!({"status":"store_selected","user_id":user,"tenant_id":tenant,"store_id":store,
+                      "membership_id":member,"permission_epoch":1,"role":"OWNER"});
+    assert_eq!(selected.body["data"], scope);
+    sqlx::query("UPDATE pos.memberships SET auth_version = 2 WHERE tenant_id = $1 AND id = $2")
+        .bind(tenant)
+        .bind(member)
+        .execute(admin)
+        .await
+        .unwrap();
+    let mut current_scope = scope;
+    current_scope["permission_epoch"] = json!(2);
+    assert_eq!(
+        send(app, Method::GET, ME, None, Some(access), Value::Null)
+            .await
+            .body["data"],
+        current_scope
+    );
+    sqlx::query("UPDATE pos.stores SET status = 'INACTIVE' WHERE tenant_id = $1 AND id = $2")
+        .bind(tenant)
+        .bind(store)
+        .execute(admin)
+        .await
+        .unwrap();
+    assert_eq!(
+        send(app, Method::GET, ME, None, Some(access), Value::Null)
+            .await
+            .body["data"],
+        initial.body["data"]
+    );
+    sqlx::query("UPDATE pos.stores SET status = 'ACTIVE' WHERE tenant_id = $1 AND id = $2")
+        .bind(tenant)
+        .bind(store)
+        .execute(admin)
+        .await
+        .unwrap();
+
+    let absolute_expiry: String = sqlx::query_scalar(
+        "SELECT expires_at::text FROM pos_private.owner_web_families WHERE user_id = $1",
+    )
+    .bind(user)
+    .fetch_one(admin)
+    .await
+    .unwrap();
+    sqlx::query(
+        "UPDATE pos_private.owner_web_sessions SET created_at = now() - INTERVAL '16 minutes',
+        expires_at = now() - INTERVAL '1 minute' WHERE user_id = $1",
+    )
+    .bind(user)
+    .execute(admin)
+    .await
+    .unwrap();
+    assert_eq!(
+        send(app, Method::GET, ME, None, Some(access), Value::Null)
+            .await
+            .status,
+        StatusCode::UNAUTHORIZED
+    );
+    for origin in [None, Some(OTHER_ORIGIN)] {
+        assert_eq!(
+            send(
+                app,
+                Method::POST,
+                REFRESH,
+                origin,
+                Some(refresh),
+                Value::Null
+            )
+            .await
+            .status,
+            StatusCode::UNAUTHORIZED
+        );
+    }
+    let rotated = send(
+        app,
+        Method::POST,
+        REFRESH,
+        Some(ORIGIN),
+        Some(refresh),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(rotated.status, StatusCode::OK, "{}", rotated.body);
+    assert_eq!(rotated.body["data"], json!({"status":"refreshed"}));
+    let current_access = read_cookie(&rotated, "__Host-pos-owner", Some(900));
+    let current_refresh = read_cookie(&rotated, "__Host-pos-owner-refresh", None);
+    assert_ne!(access, current_access);
+    assert_ne!(refresh, current_refresh);
+    let expiry_after_rotation: String = sqlx::query_scalar(
+        "SELECT expires_at::text FROM pos_private.owner_web_families WHERE user_id = $1",
+    )
+    .bind(user)
+    .fetch_one(admin)
+    .await
+    .unwrap();
+    assert_eq!(expiry_after_rotation, absolute_expiry);
+    let reidentified = send(
+        app,
+        Method::GET,
+        ME,
+        None,
+        Some(current_access),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(reidentified.body["data"], current_scope);
+
+    let same_refresh = || {
+        send(
+            app,
+            Method::POST,
+            REFRESH,
+            Some(ORIGIN),
+            Some(current_refresh),
+            Value::Null,
+        )
+    };
+    let (first, second) = tokio::join!(same_refresh(), same_refresh());
+    let (won, reused) = if first.status == StatusCode::OK {
+        (first, second)
+    } else {
+        (second, first)
+    };
+    assert_eq!(won.status, StatusCode::OK, "{}", won.body);
+    assert_eq!(reused.status, StatusCode::UNAUTHORIZED);
+    let after_race = read_cookie(&won, "__Host-pos-owner", Some(900));
+    assert_eq!(
+        send(app, Method::GET, ME, None, Some(after_race), Value::Null)
+            .await
+            .status,
+        StatusCode::UNAUTHORIZED
+    );
+}
+
 #[tokio::test]
 #[ignore = "requires disposable real PostgreSQL roles from core02_enrollment_postgres.py"]
-async fn passkey_requires_mail_then_user_verification_and_issues_only_a_web_cookie() {
+async fn owner_passkey_cookie_scope_rotation_and_csrf() {
     let admin_url = env::var("CORE02_ADMIN_DSN").unwrap();
     let owner_url = env::var("CORE02_OWNER_DSN").unwrap();
     let admin = PgPool::connect(&admin_url).await.unwrap();
@@ -281,7 +519,29 @@ async fn passkey_requires_mail_then_user_verification_and_issues_only_a_web_cook
     assert_eq!(accepted.status, StatusCode::OK, "{}", accepted.body);
     assert_eq!(replay.status, StatusCode::UNAUTHORIZED);
     assert_eq!(accepted.body["data"], json!({"status":"signed_in"}));
-    let header = accepted.headers[header::SET_COOKIE].to_str().unwrap();
+    exercise_scope_and_rotation(&app, &admin, account, &accepted).await;
+
+    let challenge = password(&app).await;
+    let credential = key
+        .do_authentication(
+            Url::parse(ORIGIN).unwrap(),
+            serde_json::from_value(challenge.body["data"]["options"].clone()).unwrap(),
+        )
+        .unwrap();
+    let second_session = post(
+        &app,
+        VERIFY,
+        json!({"login":challenge.body["data"]["login"],"credential":credential}),
+    )
+    .await;
+    assert_eq!(
+        second_session.status,
+        StatusCode::OK,
+        "{}",
+        second_session.body
+    );
+    let owner_refresh = read_cookie(&second_session, "__Host-pos-owner-refresh", Some(2_592_000));
+    let header = second_session.headers[header::SET_COOKIE].to_str().unwrap();
     assert!(header.starts_with("__Host-pos-owner="));
     for flag in [
         "Path=/",
@@ -316,7 +576,7 @@ async fn passkey_requires_mail_then_user_verification_and_issues_only_a_web_cook
         Method::POST,
         LOGOUT,
         Some(ORIGIN),
-        Some(cookie),
+        Some(owner_refresh),
         Value::Null,
     )
     .await;
@@ -340,7 +600,19 @@ async fn passkey_requires_mail_then_user_verification_and_issues_only_a_web_cook
     .fetch_all(&admin)
     .await
     .unwrap();
-    assert_eq!(events, ["PASSKEY_ENROLLED", "SIGNED_IN", "SIGNED_OUT"]);
+    assert_eq!(
+        events,
+        [
+            "PASSKEY_ENROLLED",
+            "SIGNED_IN",
+            "STORE_SELECTED",
+            "SESSION_ROTATED",
+            "SESSION_ROTATED",
+            "REFRESH_REUSED",
+            "SIGNED_IN",
+            "SIGNED_OUT",
+        ]
+    );
     assert!(
         sqlx::query("DELETE FROM pos_private.owner_auth_events")
             .execute(&restricted)
@@ -348,7 +620,7 @@ async fn passkey_requires_mail_then_user_verification_and_issues_only_a_web_cook
             .is_err()
     );
 
-    for _ in 0..5 {
+    for _ in 0..4 {
         let wrong = post(
             &app,
             LOGIN,

@@ -14,6 +14,32 @@ use webauthn_rs::prelude::*;
 use zeroize::Zeroizing;
 
 pub const ACCESS_SECONDS: i32 = 900;
+const FAMILY_SECONDS: i32 = 30 * 24 * 60 * 60;
+
+pub struct BrowserGrant {
+    pub access: OpaqueToken,
+    pub refresh: OpaqueToken,
+    pub access_seconds: i32,
+    pub refresh_seconds: i32,
+}
+
+pub struct OwnerIdentity {
+    pub user_id: Uuid,
+    pub scope: Option<OwnerScope>,
+}
+
+pub struct OwnerScope {
+    pub tenant_id: Uuid,
+    pub store_id: Uuid,
+    pub membership_id: Uuid,
+    pub permission_epoch: i64,
+}
+
+#[derive(Clone, Copy)]
+pub enum BrowserCredential<'a> {
+    Access(&'a str),
+    Refresh(&'a str),
+}
 
 #[derive(Clone)]
 pub struct PgOwnerAuth {
@@ -32,6 +58,8 @@ pub enum LoginStep {
         options: RequestChallengeResponse,
     },
 }
+
+type OwnerSessionScopeRow = (Uuid, Option<Uuid>, Option<Uuid>, Option<Uuid>, Option<i64>);
 
 struct Attempt {
     user_id: Uuid,
@@ -226,7 +254,7 @@ impl PgOwnerAuth {
         response: &PublicKeyCredential,
         peer: IpAddr,
         request: Uuid,
-    ) -> Result<OpaqueToken> {
+    ) -> Result<BrowserGrant> {
         self.limit(peer, None).await?;
         let attempt = self.take_attempt(login, "SIGN_IN", None).await?;
         let state: PasskeyAuthentication = ceremony(attempt.ceremony)?;
@@ -254,50 +282,189 @@ impl PgOwnerAuth {
         .execute(tx.as_mut())
         .await
         .map_err(unavailable)?;
-        let token = OpaqueToken::generate()?;
+        let family = Uuid::new_v4();
         sqlx::query(
-            "INSERT INTO pos_private.owner_web_sessions (token_hash, user_id, credential_version, expires_at)
-             VALUES ($1, $2, $3, now() + make_interval(secs => $4::int))",
+            "INSERT INTO pos_private.owner_web_families (id, user_id, expires_at)
+             VALUES ($1, $2, now() + make_interval(secs => $3::int))",
         )
-        .bind(token.hash().as_slice())
+        .bind(family)
         .bind(attempt.user_id)
-        .bind(attempt.credential_version)
-        .bind(ACCESS_SECONDS)
+        .bind(FAMILY_SECONDS)
         .execute(tx.as_mut())
         .await
         .map_err(unavailable)?;
+        let grant = issue_browser_grant(
+            &mut tx,
+            family,
+            attempt.user_id,
+            attempt.credential_version,
+            FAMILY_SECONDS,
+        )
+        .await?;
         audit(&mut tx, request, attempt.user_id, "SIGNED_IN").await?;
         tx.commit().await.map_err(unavailable)?;
-        Ok(token)
+        Ok(grant)
     }
 
-    pub async fn identify(&self, token: &str) -> Result<Uuid> {
+    pub async fn identify(&self, token: &str) -> Result<OwnerIdentity> {
         let hash = OpaqueToken::parse(token)?.hash();
-        sqlx::query_scalar(
-            "SELECT s.user_id FROM pos_private.owner_web_sessions s
+        let row: Option<OwnerSessionScopeRow> = sqlx::query_as(
+            "SELECT s.user_id, f.tenant_id, f.store_id, scope.membership_id, scope.permission_epoch
+             FROM pos_private.owner_web_sessions s
              JOIN pos.owner_credentials c ON c.user_id = s.user_id AND c.credential_version = s.credential_version
              JOIN pos.users u ON u.id = c.user_id AND u.status = 'ACTIVE'
-             WHERE s.token_hash = $1 AND s.revoked_at IS NULL AND s.expires_at > now()",
+             LEFT JOIN pos_private.owner_web_families f ON f.id = s.family_id
+             LEFT JOIN LATERAL pos_private.owner_store_scope(s.user_id, f.tenant_id, f.store_id) scope ON true
+             WHERE s.token_hash = $1 AND s.revoked_at IS NULL AND s.rotated_at IS NULL AND s.expires_at > now()
+                AND (s.family_id IS NULL OR (f.revoked_at IS NULL AND f.expires_at > now()))",
         )
         .bind(hash.as_slice())
         .fetch_optional(&self.pool)
         .await
-        .map_err(unavailable)?
-        .ok_or(AuthError::Rejected)
+        .map_err(unavailable)?;
+        let (user_id, tenant, store, membership, epoch) = row.ok_or(AuthError::Rejected)?;
+        let scope = match (tenant, store, membership, epoch) {
+            (Some(tenant_id), Some(store_id), Some(membership_id), Some(permission_epoch)) => {
+                Some(OwnerScope {
+                    tenant_id,
+                    store_id,
+                    membership_id,
+                    permission_epoch,
+                })
+            }
+            _ => None,
+        };
+        Ok(OwnerIdentity { user_id, scope })
     }
 
-    pub async fn logout(&self, token: &str, request: Uuid) -> Result<()> {
+    pub async fn select_store(
+        &self,
+        token: &str,
+        tenant: Uuid,
+        store: Uuid,
+        request: Uuid,
+    ) -> Result<OwnerIdentity> {
         let hash = OpaqueToken::parse(token)?.hash();
         let mut tx = self.pool.begin().await.map_err(unavailable)?;
-        let user_id = sqlx::query_scalar::<_, Uuid>(
-            "UPDATE pos_private.owner_web_sessions SET revoked_at = now()
-             WHERE token_hash = $1 AND revoked_at IS NULL AND expires_at > now()
-             RETURNING user_id",
+        let family = lock_family(&mut tx, &hash, false)
+            .await?
+            .ok_or(AuthError::Rejected)?;
+        let user_id: Uuid = sqlx::query_scalar(
+            "SELECT s.user_id FROM pos_private.owner_web_sessions s
+             JOIN pos.owner_credentials c ON c.user_id = s.user_id AND c.credential_version = s.credential_version
+             JOIN pos_private.owner_web_families f ON f.id = s.family_id
+             WHERE s.token_hash = $1 AND s.expires_at > now() AND s.rotated_at IS NULL AND s.revoked_at IS NULL
+             AND f.revoked_at IS NULL AND f.expires_at > now()",
         )
         .bind(hash.as_slice())
         .fetch_optional(tx.as_mut())
         .await
+        .map_err(unavailable)?
+        .ok_or(AuthError::Rejected)?;
+        let (membership_id, permission_epoch): (Uuid, i64) = sqlx::query_as(
+            "SELECT membership_id, permission_epoch FROM pos_private.owner_store_scope($1, $2, $3)",
+        )
+        .bind(user_id)
+        .bind(tenant)
+        .bind(store)
+        .fetch_optional(tx.as_mut())
+        .await
+        .map_err(unavailable)?
+        .ok_or(AuthError::Forbidden)?;
+        sqlx::query(
+            "UPDATE pos_private.owner_web_families SET tenant_id = $2, store_id = $3 WHERE id = $1",
+        )
+        .bind(family)
+        .bind(tenant)
+        .bind(store)
+        .execute(tx.as_mut())
+        .await
         .map_err(unavailable)?;
+        audit(&mut tx, request, user_id, "STORE_SELECTED").await?;
+        tx.commit().await.map_err(unavailable)?;
+        Ok(OwnerIdentity {
+            user_id,
+            scope: Some(OwnerScope {
+                tenant_id: tenant,
+                store_id: store,
+                membership_id,
+                permission_epoch,
+            }),
+        })
+    }
+
+    pub async fn refresh(&self, token: &str, peer: IpAddr, request: Uuid) -> Result<BrowserGrant> {
+        self.limit(peer, None).await?;
+        let hash = OpaqueToken::parse(token)?.hash();
+        let mut tx = self.pool.begin().await.map_err(unavailable)?;
+        let family = lock_family(&mut tx, &hash, true)
+            .await?
+            .ok_or(AuthError::Rejected)?;
+        let (user_id, version, rotated, remaining): (Uuid, i64, bool, i32) = sqlx::query_as(
+            "SELECT s.user_id, s.credential_version, s.rotated_at IS NOT NULL,
+                floor(extract(epoch FROM f.expires_at - clock_timestamp()))::int
+             FROM pos_private.owner_web_sessions s JOIN pos_private.owner_web_families f ON f.id = s.family_id
+             JOIN pos.owner_credentials c ON c.user_id = s.user_id AND c.credential_version = s.credential_version
+             JOIN pos.users u ON u.id = c.user_id AND u.status = 'ACTIVE'
+             WHERE s.refresh_hash = $1 AND s.revoked_at IS NULL AND f.revoked_at IS NULL AND f.expires_at > now()",
+        )
+        .bind(hash.as_slice())
+        .fetch_optional(tx.as_mut())
+        .await
+        .map_err(unavailable)?
+        .ok_or(AuthError::Rejected)?;
+        if remaining <= 0 {
+            return Err(AuthError::Rejected);
+        }
+        if rotated {
+            revoke_family(&mut tx, family).await?;
+            audit(&mut tx, request, user_id, "REFRESH_REUSED").await?;
+            tx.commit().await.map_err(unavailable)?;
+            return Err(AuthError::Rejected);
+        }
+        sqlx::query(
+            "UPDATE pos_private.owner_web_sessions SET rotated_at = now() WHERE refresh_hash = $1",
+        )
+        .bind(hash.as_slice())
+        .execute(tx.as_mut())
+        .await
+        .map_err(unavailable)?;
+        let grant = issue_browser_grant(&mut tx, family, user_id, version, remaining).await?;
+        audit(&mut tx, request, user_id, "SESSION_ROTATED").await?;
+        tx.commit().await.map_err(unavailable)?;
+        Ok(grant)
+    }
+
+    pub async fn logout(&self, credential: BrowserCredential<'_>, request: Uuid) -> Result<()> {
+        let (token, refresh) = match credential {
+            BrowserCredential::Access(token) => (token, false),
+            BrowserCredential::Refresh(token) => (token, true),
+        };
+        let hash = OpaqueToken::parse(token)?.hash();
+        let mut tx = self.pool.begin().await.map_err(unavailable)?;
+        let user_id = if let Some(family) = lock_family(&mut tx, &hash, refresh).await? {
+            if !refresh {
+                let current: bool = sqlx::query_scalar(
+                    "SELECT EXISTS (SELECT 1 FROM pos_private.owner_web_sessions
+                     WHERE token_hash = $1 AND rotated_at IS NULL AND revoked_at IS NULL AND expires_at > now())",
+                )
+                .bind(hash.as_slice()).fetch_one(tx.as_mut()).await.map_err(unavailable)?;
+                if !current {
+                    return Err(AuthError::Rejected);
+                }
+            }
+            revoke_family(&mut tx, family).await?
+        } else {
+            sqlx::query_scalar::<_, Uuid>(
+                "UPDATE pos_private.owner_web_sessions SET revoked_at = now()
+                 WHERE token_hash = $1 AND family_id IS NULL AND revoked_at IS NULL AND expires_at > now()
+                 RETURNING user_id",
+            )
+            .bind(hash.as_slice())
+            .fetch_optional(tx.as_mut())
+            .await
+            .map_err(unavailable)?
+        };
         if let Some(user_id) = user_id {
             audit(&mut tx, request, user_id, "SIGNED_OUT").await?;
         }
@@ -349,6 +516,70 @@ impl PgOwnerAuth {
         }
         Ok(())
     }
+}
+
+async fn lock_family(
+    tx: &mut Transaction<'_, Postgres>,
+    hash: &[u8; 32],
+    refresh: bool,
+) -> Result<Option<Uuid>> {
+    let family: Option<Uuid> = sqlx::query_scalar(
+        "SELECT family_id FROM pos_private.owner_web_sessions
+         WHERE family_id IS NOT NULL AND ((NOT $2 AND token_hash = $1) OR ($2 AND refresh_hash = $1))",
+    )
+    .bind(hash.as_slice()).bind(refresh).fetch_optional(tx.as_mut()).await.map_err(unavailable)?;
+    if let Some(family) = family {
+        sqlx::query("SELECT id FROM pos_private.owner_web_families WHERE id = $1 FOR UPDATE")
+            .bind(family)
+            .execute(tx.as_mut())
+            .await
+            .map_err(unavailable)?;
+    }
+    Ok(family)
+}
+
+async fn revoke_family(tx: &mut Transaction<'_, Postgres>, family: Uuid) -> Result<Option<Uuid>> {
+    sqlx::query_scalar(
+        "UPDATE pos_private.owner_web_families SET revoked_at = now()
+         WHERE id = $1 AND revoked_at IS NULL AND expires_at > now() RETURNING user_id",
+    )
+    .bind(family)
+    .fetch_optional(tx.as_mut())
+    .await
+    .map_err(unavailable)
+}
+
+async fn issue_browser_grant(
+    tx: &mut Transaction<'_, Postgres>,
+    family: Uuid,
+    user: Uuid,
+    version: i64,
+    remaining: i32,
+) -> Result<BrowserGrant> {
+    let access = OpaqueToken::generate()?;
+    let refresh = OpaqueToken::generate()?;
+    let access_seconds = remaining.min(ACCESS_SECONDS);
+    sqlx::query(
+        "INSERT INTO pos_private.owner_web_sessions
+            (token_hash, refresh_hash, family_id, user_id, credential_version, expires_at)
+         SELECT $1, $2, id, user_id, $5, LEAST(expires_at, now() + make_interval(secs => $6::int))
+         FROM pos_private.owner_web_families WHERE id = $3 AND user_id = $4",
+    )
+    .bind(access.hash().as_slice())
+    .bind(refresh.hash().as_slice())
+    .bind(family)
+    .bind(user)
+    .bind(version)
+    .bind(access_seconds)
+    .execute(tx.as_mut())
+    .await
+    .map_err(unavailable)?;
+    Ok(BrowserGrant {
+        access,
+        refresh,
+        access_seconds,
+        refresh_seconds: remaining,
+    })
 }
 
 async fn lock_owner(tx: &mut Transaction<'_, Postgres>, user_id: Uuid, version: i64) -> Result<()> {

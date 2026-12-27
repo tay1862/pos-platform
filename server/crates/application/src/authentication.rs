@@ -8,6 +8,7 @@ use zeroize::Zeroizing;
 pub enum AuthError {
     InvalidRequest,
     Rejected,
+    Forbidden,
     RateLimited { retry_seconds: u16 },
     Unavailable,
 }
