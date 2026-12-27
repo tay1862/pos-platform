@@ -1,6 +1,10 @@
 These reference photos illustrate synthetic menu items and do not depict an
 official Kanghan Valley menu. Photos are bundled locally so the gallery
 does not need a network connection to display the catalog.
+Images are resized or cropped to fit each card in the gallery. The fish crop
+is aligned toward the lower edge. The six added variants reuse these illustrative
+images in order (FD04 → FD01, CF02 → CF01, BR03 → BR01, FD05 → FD02,
+FD06 → FD03, BR04 → BR02). No change of license is asserted for derivatives.
 
 FD01 — Lemon and Honey Grilled Chicken Wings, Peachyeung316, CC BY-SA 4.0
 https://commons.wikimedia.org/wiki/File:Lemon_and_Honey_Grilled_Chicken_Wings.jpg

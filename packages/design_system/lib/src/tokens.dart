@@ -28,6 +28,25 @@ abstract final class PosLayout {
       MediaQuery.disableAnimationsOf(context) ? Duration.zero : duration;
 }
 
+abstract final class PosCompact {
+  static const panel = 12.0;
+  static const chrome = 10.0;
+  static const gap = 6.0;
+  static const controlPadding = 10.0;
+  static const icon = 18.0;
+  static const hairline = .75;
+  static const cardHeight = 96.0;
+  static const cardTextInset = 5.0;
+  static const cardNameHeight = 30.0;
+  static const tableRow = PosLayout.target;
+  static const tableRowMax = 52.0;
+  static const tablePaging = 8;
+  static double typeSize(double size) =>
+      (size * .75).clamp(11, double.infinity);
+  static bool largeText(BuildContext context) =>
+      MediaQuery.textScalerOf(context).scale(16) > 20;
+}
+
 enum PosBrand {
   forest(0xFF173E35, 0xFF9DCCB4),
   carbon(0xFF242629, 0xFFD6D8DD),
@@ -83,9 +102,9 @@ abstract final class PosTheme {
         TextStyle(
           fontFamily: 'packages/pos_design_system/$family',
           fontFamilyFallback: fallbacks,
-          fontSize: size,
+          fontSize: PosCompact.typeSize(size),
           fontWeight: weight,
-          height: 1.45,
+          height: 1.36,
           fontFeatures: const [FontFeature.tabularFigures()],
         );
     final colors =
@@ -136,7 +155,8 @@ abstract final class PosTheme {
       inputDecorationTheme: InputDecorationTheme(
         filled: true,
         fillColor: surface,
-        contentPadding: const EdgeInsets.all(PosSpace.lg),
+        contentPadding: const EdgeInsets.all(PosCompact.controlPadding),
+        constraints: const BoxConstraints(minHeight: PosLayout.target),
         border: const OutlineInputBorder(
           borderRadius: BorderRadius.all(PosLayout.r8),
         ),

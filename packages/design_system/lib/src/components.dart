@@ -48,7 +48,10 @@ class PosButton extends StatelessWidget {
     final style = ButtonStyle(
       minimumSize: WidgetStatePropertyAll(Size(PosLayout.target, height)),
       padding: const WidgetStatePropertyAll(
-        EdgeInsets.symmetric(horizontal: PosSpace.lg, vertical: PosSpace.sm),
+        EdgeInsets.symmetric(
+          horizontal: PosCompact.controlPadding,
+          vertical: PosSpace.sm,
+        ),
       ),
       shape: const WidgetStatePropertyAll(
         RoundedRectangleBorder(borderRadius: BorderRadius.all(PosLayout.r8)),
@@ -94,31 +97,81 @@ class PosButton extends StatelessWidget {
 }
 
 class PosIconButton extends StatelessWidget {
-  const PosIconButton(this.icon, this.label, {super.key, this.onPressed});
+  const PosIconButton(
+    this.icon,
+    this.label, {
+    super.key,
+    this.onPressed,
+    this.kind = PosButtonKind.tertiary,
+    this.busy = false,
+  });
   final IconData icon;
   final String label;
   final VoidCallback? onPressed;
+  final PosButtonKind kind;
+  final bool busy;
 
   @override
-  Widget build(BuildContext context) => Semantics(
-    label: label,
-    child: IconButton(
-      tooltip: label,
-      onPressed: onPressed,
-      icon: Icon(icon, size: 22),
-      constraints: const BoxConstraints(
-        minWidth: PosLayout.target,
-        minHeight: PosLayout.target,
-      ),
-    ),
-  );
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    final progress = busy
+        ? context.tr('ກຳລັງເຮັດວຽກ', 'In progress', 'กำลังดำเนินการ')
+        : null;
+    final action = busy ? null : onPressed;
+    final glyph = busy
+        ? const SizedBox.square(
+            dimension: 20,
+            child: CircularProgressIndicator(strokeWidth: 2),
+          )
+        : Icon(icon, size: PosCompact.icon);
+    const target = BoxConstraints(
+      minWidth: PosLayout.target,
+      minHeight: PosLayout.target,
+    );
+    return Semantics(
+      liveRegion: busy,
+      label: progress,
+      child: switch (kind) {
+        PosButtonKind.primary => IconButton.filled(
+          tooltip: label,
+          onPressed: action,
+          icon: glyph,
+          constraints: target,
+        ),
+        PosButtonKind.secondary => IconButton.outlined(
+          tooltip: label,
+          onPressed: action,
+          icon: glyph,
+          constraints: target,
+        ),
+        PosButtonKind.tertiary => IconButton(
+          tooltip: label,
+          onPressed: action,
+          icon: glyph,
+          constraints: target,
+        ),
+        PosButtonKind.destructive => IconButton.filled(
+          tooltip: label,
+          onPressed: action,
+          icon: glyph,
+          constraints: target,
+          style: IconButton.styleFrom(
+            backgroundColor: colors.error,
+            foregroundColor: colors.brightness == Brightness.dark
+                ? const Color(0xFF111513)
+                : Colors.white,
+          ),
+        ),
+      },
+    );
+  }
 }
 
 class PosPanel extends StatelessWidget {
   const PosPanel({
     super.key,
     required this.child,
-    this.padding = const EdgeInsets.all(PosSpace.lg),
+    this.padding = const EdgeInsets.all(PosCompact.panel),
   });
   final Widget child;
   final EdgeInsetsGeometry padding;
@@ -132,7 +185,10 @@ class PosPanel extends StatelessWidget {
       color: colors.surface,
       shape: RoundedRectangleBorder(
         borderRadius: const BorderRadius.all(PosLayout.r12),
-        side: BorderSide(color: colors.outlineVariant),
+        side: BorderSide(
+          color: colors.outlineVariant,
+          width: PosCompact.hairline,
+        ),
       ),
       child: Padding(padding: padding, child: child),
     );
@@ -230,8 +286,13 @@ class PosTextField extends StatelessWidget {
     this.keyboardType,
     this.inputFormatters,
     this.focusNode,
+    this.obscureText = false,
+    this.initialValue,
+    this.readOnly = false,
   });
   final String label;
+  final String? initialValue;
+  final bool obscureText, readOnly;
   final TextEditingController? controller;
   final ValueChanged<String>? onChanged;
   final FormFieldValidator<String>? validator;
@@ -242,6 +303,11 @@ class PosTextField extends StatelessWidget {
   @override
   Widget build(BuildContext context) => TextFormField(
     controller: controller,
+    initialValue: initialValue,
+    obscureText: obscureText,
+    readOnly: readOnly,
+    autocorrect: !obscureText,
+    enableSuggestions: !obscureText,
     onChanged: onChanged,
     validator: validator,
     keyboardType: keyboardType,
@@ -337,16 +403,26 @@ class PosCartBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => PosPanel(
+    padding: const EdgeInsets.symmetric(
+      horizontal: PosCompact.panel,
+      vertical: PosCompact.gap,
+    ),
     child: Wrap(
       alignment: WrapAlignment.spaceBetween,
-      spacing: PosSpace.lg,
-      runSpacing: PosSpace.sm,
+      spacing: PosCompact.gap,
+      runSpacing: PosCompact.gap,
       crossAxisAlignment: WrapCrossAlignment.center,
       children: [
         Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(context.tr('$count ລາຍການ', '$count items', '$count รายการ')),
+            Text(
+              context.tr(
+                '$count ລາຍການ',
+                count == 1 ? '1 item' : '$count items',
+                '$count รายการ',
+              ),
+            ),
             Text(
               context.lak(total),
               style: Theme.of(context).textTheme.titleLarge,
@@ -428,96 +504,138 @@ class PosErrorState extends StatelessWidget {
   );
 }
 
+class GalleryConnection extends InheritedWidget {
+  const GalleryConnection({
+    super.key,
+    required this.offline,
+    required super.child,
+  });
+  final bool offline;
+
+  static bool offlineOf(BuildContext context) =>
+      context
+          .dependOnInheritedWidgetOfExactType<GalleryConnection>()
+          ?.offline ??
+      false;
+
+  @override
+  bool updateShouldNotify(GalleryConnection oldWidget) =>
+      offline != oldWidget.offline;
+}
+
+String offlineExplanation(BuildContext context) => context.tr(
+  'ອອບລາຍ · ເບິ່ງໄດ້ຢ່າງດຽວ',
+  'Offline · Read only',
+  'ออฟไลน์ · ดูได้อย่างเดียว',
+);
+
 Future<T?> posBottomSheet<T>(
   BuildContext context,
   String title,
   WidgetBuilder builder,
-) => showModalBottomSheet<T>(
-  context: context,
-  useSafeArea: true,
-  isScrollControlled: true,
-  showDragHandle: true,
-  sheetAnimationStyle: MediaQuery.disableAnimationsOf(context)
-      ? AnimationStyle.noAnimation
-      : const AnimationStyle(
-          duration: PosLayout.sheet,
-          reverseDuration: PosLayout.sheet,
-        ),
-  builder: (context) => SafeArea(
-    top: false,
-    child: SingleChildScrollView(
-      padding: EdgeInsets.fromLTRB(
-        PosSpace.xl,
-        0,
-        PosSpace.xl,
-        PosSpace.xl + MediaQuery.viewInsetsOf(context).bottom,
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Semantics(
-            header: true,
-            child: Text(
-              title,
-              style: Theme.of(context).textTheme.headlineSmall,
-            ),
+) {
+  final offline = GalleryConnection.offlineOf(context);
+  return showModalBottomSheet<T>(
+    context: context,
+    useSafeArea: true,
+    isScrollControlled: true,
+    showDragHandle: true,
+    sheetAnimationStyle: MediaQuery.disableAnimationsOf(context)
+        ? AnimationStyle.noAnimation
+        : const AnimationStyle(
+            duration: PosLayout.sheet,
+            reverseDuration: PosLayout.sheet,
           ),
-          const SizedBox(height: PosSpace.lg),
-          builder(context),
-        ],
+    builder: (context) => SafeArea(
+      top: false,
+      child: SingleChildScrollView(
+        padding: EdgeInsets.fromLTRB(
+          PosSpace.xl,
+          0,
+          PosSpace.xl,
+          PosSpace.xl + MediaQuery.viewInsetsOf(context).bottom,
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Semantics(
+              header: true,
+              child: Text(
+                title,
+                style: Theme.of(context).textTheme.headlineSmall,
+              ),
+            ),
+            const SizedBox(height: PosSpace.lg),
+            GalleryConnection(
+              offline: offline,
+              child: Builder(builder: builder),
+            ),
+          ],
+        ),
       ),
     ),
-  ),
-);
+  );
+}
 
 Future<String?> posConfirmDialog(
   BuildContext context,
   String title, {
   bool destructive = false,
-}) => showDialog<String>(
-  context: context,
-  builder: (context) {
-    final form = GlobalKey<FormState>();
-    var reason = '';
-    return AlertDialog(
-      title: Text(title),
-      content: destructive
-          ? Form(
-              key: form,
-              child: PosTextField(
-                label: context.tr('ເຫດຜົນ', 'Reason', 'เหตุผล'),
-                onChanged: (value) => reason = value.trim(),
-                validator: (value) => (value ?? '').trim().isEmpty
-                    ? context.tr('ປ້ອນເຫດຜົນ', 'Enter a reason', 'ระบุเหตุผล')
-                    : null,
+  bool mutating = false,
+}) {
+  final blocked =
+      (destructive || mutating) && GalleryConnection.offlineOf(context);
+  return showDialog<String>(
+    context: context,
+    builder: (context) {
+      final form = GlobalKey<FormState>();
+      var reason = '';
+      return AlertDialog(
+        title: Text(title),
+        content: blocked
+            ? Text(offlineExplanation(context))
+            : destructive
+            ? Form(
+                key: form,
+                child: PosTextField(
+                  label: context.tr('ເຫດຜົນ', 'Reason', 'เหตุผล'),
+                  onChanged: (value) => reason = value.trim(),
+                  validator: (value) => (value ?? '').trim().isEmpty
+                      ? context.tr('ປ້ອນເຫດຜົນ', 'Enter a reason', 'ระบุเหตุผล')
+                      : null,
+                ),
+              )
+            : Text(
+                context.tr(
+                  'ຕົວຢ່າງເທົ່ານັ້ນ',
+                  'Preview only',
+                  'ตัวอย่างเท่านั้น',
+                ),
               ),
-            )
-          : Text(
-              context.tr(
-                'ຕົວຢ່າງເທົ່ານັ້ນ',
-                'Preview only',
-                'ตัวอย่างเท่านั้น',
-              ),
-            ),
-      actions: [
-        PosButton(
-          context.tr('ຍົກເລີກ', 'Cancel', 'ยกเลิก'),
-          kind: PosButtonKind.tertiary,
-          onPressed: () => Navigator.pop(context),
-        ),
-        PosButton(
-          context.tr('ຢືນຢັນ', 'Confirm', 'ยืนยัน'),
-          kind: destructive ? PosButtonKind.destructive : PosButtonKind.primary,
-          onPressed: () {
-            if (!destructive || form.currentState!.validate()) {
-              Navigator.pop(context, reason);
-            }
-          },
-        ),
-      ],
-    );
-  },
-);
+        actions: [
+          PosButton(
+            context.tr('ຍົກເລີກ', 'Cancel', 'ยกเลิก'),
+            kind: PosButtonKind.tertiary,
+            onPressed: () => Navigator.pop(context),
+          ),
+          PosButton(
+            context.tr('ຢືນຢັນ', 'Confirm', 'ยืนยัน'),
+            kind: destructive
+                ? PosButtonKind.destructive
+                : PosButtonKind.primary,
+            onPressed: blocked
+                ? null
+                : () {
+                    if (!destructive || form.currentState!.validate()) {
+                      Navigator.pop(context, reason);
+                    }
+                  },
+          ),
+        ],
+      );
+    },
+  );
+}
 
 class PosTicketCard extends StatelessWidget {
   const PosTicketCard({

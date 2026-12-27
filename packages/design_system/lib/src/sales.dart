@@ -14,6 +14,15 @@ enum MenuGroup {
   final PosCopy label;
 }
 
+enum MenuStation {
+  kitchen((lo: 'ຄົວ', en: 'Kitchen', th: 'ครัว')),
+  bar((lo: 'ບານ້ຳ', en: 'Bar', th: 'บาร์เครื่องดื่ม')),
+  cafe((lo: 'ຄາເຟ່', en: 'Cafe', th: 'คาเฟ่'));
+
+  const MenuStation(this.label);
+  final PosCopy label;
+}
+
 class MenuSample {
   const MenuSample(
     this.id,
@@ -22,8 +31,16 @@ class MenuSample {
     this.group, {
     this.soldOut = false,
     this.modifiers = false,
+    this.photoId,
   });
   final String id;
+  final String? photoId;
+  String get photo => photoId ?? id;
+  MenuStation get station => switch (id.substring(0, 2)) {
+    'CF' => MenuStation.cafe,
+    'BR' => MenuStation.bar,
+    _ => MenuStation.kitchen,
+  };
   final PosCopy name;
   final int price;
   final MenuGroup group;
@@ -70,7 +87,105 @@ const menu = [
     20000,
     MenuGroup.drinks,
   ),
+  MenuSample(
+    'FD04',
+    (lo: 'ປີກໄກ່ເຜັດ', en: 'Chili wings', th: 'ปีกไก่พริก'),
+    48000,
+    MenuGroup.food,
+    photoId: 'FD01',
+  ),
+  MenuSample(
+    'CF02',
+    (lo: 'ກາເຟນົມ', en: 'Milk coffee', th: 'กาแฟนม'),
+    27000,
+    MenuGroup.drinks,
+    photoId: 'CF01',
+  ),
+  MenuSample(
+    'BR03',
+    (lo: 'ໂຊດານາວ', en: 'Lime soda', th: 'โซดามะนาว'),
+    24000,
+    MenuGroup.drinks,
+    photoId: 'BR01',
+  ),
+  MenuSample(
+    'FD05',
+    (lo: 'ປາປີ້ງນ້ອຍ', en: 'Small grilled fish', th: 'ปลาย่างตัวเล็ก'),
+    65000,
+    MenuGroup.food,
+    photoId: 'FD02',
+  ),
+  MenuSample(
+    'FD06',
+    (lo: 'ຕຳເຜັດ', en: 'Spicy papaya salad', th: 'ส้มตำเผ็ด'),
+    38000,
+    MenuGroup.food,
+    photoId: 'FD03',
+  ),
+  MenuSample(
+    'BR04',
+    (lo: 'ນ້ຳໝາກກ້ຽງນ້ອຍ', en: 'Small orange juice', th: 'น้ำส้มแก้วเล็ก'),
+    15000,
+    MenuGroup.drinks,
+    photoId: 'BR02',
+  ),
 ];
+
+class MenuCreditsButton extends StatelessWidget {
+  const MenuCreditsButton({super.key});
+  @override
+  Widget build(BuildContext context) {
+    final title = context.tr('ທີ່ມາຂອງຮູບ', 'Photo credits', 'เครดิตภาพ');
+    return PosIconButton(
+      LucideIcons.image,
+      title,
+      onPressed: () =>
+          posBottomSheet<void>(context, title, (_) => const _MenuCredits()),
+    );
+  }
+}
+
+class _MenuCredits extends StatefulWidget {
+  const _MenuCredits();
+  @override
+  State<_MenuCredits> createState() => _MenuCreditsState();
+}
+
+class _MenuCreditsState extends State<_MenuCredits> {
+  late final _credits = rootBundle.loadString(
+    'packages/pos_design_system/assets/menu/README.txt',
+  );
+  @override
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      Text(
+        context.tr(
+          'ຮູບຕົວຢ່າງຖືກຕັດຂອບໃຫ້ພໍດີກັບບັດ.',
+          'Reference photos are cropped to fit the cards.',
+          'ภาพอ้างอิงถูกครอบให้พอดีกับการ์ด',
+        ),
+      ),
+      const SizedBox(height: PosSpace.md),
+      FutureBuilder<String>(
+        future: _credits,
+        builder: (context, snapshot) {
+          if (snapshot.hasError) {
+            return Text(
+              context.tr(
+                'ໂຫຼດທີ່ມາຮູບບໍ່ສຳເລັດ',
+                'Photo credits could not load',
+                'โหลดเครดิตภาพไม่สำเร็จ',
+              ),
+            );
+          }
+          if (!snapshot.hasData) return const LinearProgressIndicator();
+          return SelectableText(snapshot.data!);
+        },
+      ),
+    ],
+  );
+}
 
 class PosProductCard extends StatelessWidget {
   const PosProductCard(
@@ -78,19 +193,22 @@ class PosProductCard extends StatelessWidget {
     super.key,
     required this.onAdd,
     this.compact = false,
+    this.fixedGrid = false,
   });
   final MenuSample item;
   final VoidCallback onAdd;
-  final bool compact;
+  final bool compact, fixedGrid;
 
   @override
   Widget build(BuildContext context) {
     final name = context.label(item.name);
     final photo = Image.asset(
-      'assets/menu/${item.id}.jpg',
+      'assets/menu/${item.photo}.jpg',
       package: 'pos_design_system',
       fit: BoxFit.cover,
-      alignment: item.id == 'FD02' ? Alignment.bottomCenter : Alignment.center,
+      alignment: item.photo == 'FD02'
+          ? Alignment.bottomCenter
+          : Alignment.center,
       excludeFromSemantics: true,
       errorBuilder: (_, _, _) => ColoredBox(
         color: Theme.of(context).colorScheme.primaryContainer,
@@ -103,6 +221,9 @@ class PosProductCard extends StatelessWidget {
         ),
       ),
     );
+    final soldOut = context.tr('ໝົດ', 'Sold out', 'หมด');
+    final options = context.tr('ມີຕົວເລືອກ', 'Options available', 'มีตัวเลือก');
+    final nameStyle = Theme.of(context).textTheme.titleMedium;
     final details = Padding(
       padding: const EdgeInsets.all(PosSpace.md),
       child: Column(
@@ -128,10 +249,98 @@ class PosProductCard extends StatelessWidget {
       child: Semantics(
         button: true,
         enabled: !item.soldOut,
+        hint: item.soldOut
+            ? soldOut
+            : item.modifiers
+            ? options
+            : null,
         child: InkWell(
           onTap: item.soldOut ? null : onAdd,
           borderRadius: const BorderRadius.all(PosLayout.r12),
-          child: compact
+          child: fixedGrid
+              ? Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Expanded(
+                      child: ClipRRect(
+                        borderRadius: const BorderRadius.vertical(
+                          top: PosLayout.r8,
+                        ),
+                        child: Stack(
+                          fit: StackFit.expand,
+                          children: [
+                            Opacity(
+                              opacity: item.soldOut ? .60 : 1,
+                              child: photo,
+                            ),
+                            if (item.soldOut)
+                              Positioned(
+                                left: PosSpace.xs,
+                                top: PosSpace.xs,
+                                child: ExcludeSemantics(
+                                  child: PosStatusChip(
+                                    soldOut,
+                                    PosTone.warning,
+                                  ),
+                                ),
+                              ),
+                            if (item.modifiers && !item.soldOut)
+                              Positioned(
+                                right: PosSpace.xs,
+                                top: PosSpace.xs,
+                                child: ExcludeSemantics(
+                                  child: Material(
+                                    color: Theme.of(context)
+                                        .colorScheme
+                                        .surface,
+                                    shape: const CircleBorder(),
+                                    child: const Padding(
+                                      padding: EdgeInsets.all(PosSpace.xs),
+                                      child: Icon(
+                                        LucideIcons.slidersHorizontal,
+                                        size: 13,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
+                    ),
+                    Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: PosCompact.cardTextInset,
+                      ),
+                      child: SizedBox(
+                        height: PosCompact.cardNameHeight,
+                        child: Align(
+                          alignment: Alignment.topLeft,
+                          child: Text(
+                            name,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: nameStyle,
+                          ),
+                        ),
+                      ),
+                    ),
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(
+                        PosCompact.cardTextInset,
+                        0,
+                        PosCompact.cardTextInset,
+                        PosCompact.cardTextInset,
+                      ),
+                      child: Text(
+                        context.lak(item.price),
+                        maxLines: 1,
+                        style: Theme.of(context).textTheme.labelMedium,
+                      ),
+                    ),
+                  ],
+                )
+              : compact
               ? Row(
                   children: [
                     ClipRRect(
@@ -175,7 +384,8 @@ class PosProductCard extends StatelessWidget {
 typedef DraftKey = ({MenuSample item, int option, String note});
 
 class SellExample extends StatefulWidget {
-  const SellExample({super.key});
+  const SellExample({super.key, this.requestedTicket});
+  final String? requestedTicket;
 
   @override
   State<SellExample> createState() => _SellExampleState();
@@ -186,7 +396,16 @@ class _SellExampleState extends State<SellExample> {
   final _draft = <DraftKey, int>{};
   bool _list = false;
   MenuGroup? _group;
-  String? _ticket;
+  late String? _ticket = widget.requestedTicket;
+
+  @override
+  void didUpdateWidget(covariant SellExample oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.requestedTicket != null &&
+        widget.requestedTicket != oldWidget.requestedTicket) {
+      _ticket = widget.requestedTicket;
+    }
+  }
 
   int _price(DraftKey key) => key.item.price + (key.option == 1 ? 5000 : 0);
   int get _count => _draft.values.fold(0, (sum, value) => sum + value);
@@ -343,6 +562,15 @@ class _SellExampleState extends State<SellExample> {
       final catalog = Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          if (_ticket case final ticket?)
+            Text(
+              context.tr(
+                'ຮ່າງບິນ $ticket',
+                'Draft for $ticket',
+                'ฉบับร่างสำหรับ $ticket',
+              ),
+              style: Theme.of(context).textTheme.labelLarge,
+            ),
           Row(
             children: [
               Expanded(
@@ -360,6 +588,7 @@ class _SellExampleState extends State<SellExample> {
                     : context.tr('ມຸມມອງລາຍການ', 'List view', 'มุมมองรายการ'),
                 onPressed: () => setState(() => _list = !_list),
               ),
+              const MenuCreditsButton(),
             ],
           ),
           const SizedBox(height: PosSpace.md),
@@ -392,25 +621,33 @@ class _SellExampleState extends State<SellExample> {
           else
             LayoutBuilder(
               builder: (context, inner) {
+                final fixed =
+                    !_list &&
+                    inner.maxWidth >= 335 &&
+                    !PosCompact.largeText(context);
                 final columns = _list
                     ? 1
-                    : inner.maxWidth >= 650
+                    : fixed && inner.maxWidth >= 650
+                    ? 5
+                    : fixed
                     ? 3
                     : 2;
-                final width =
-                    (inner.maxWidth - (columns - 1) * PosSpace.md) / columns;
+                const gap = PosCompact.gap;
+                final width = (inner.maxWidth - (columns - 1) * gap) / columns;
                 return Wrap(
-                  spacing: PosSpace.md,
-                  runSpacing: PosSpace.md,
+                  spacing: gap,
+                  runSpacing: gap,
                   children: [
                     for (final item in visible)
                       SizedBox(
                         width: width,
+                        height: fixed ? PosCompact.cardHeight : null,
                         child: PosProductCard(
                           item,
                           key: ValueKey(item.id),
                           onAdd: () => _add(item),
                           compact: _list,
+                          fixedGrid: fixed,
                         ),
                       ),
                   ],
@@ -641,8 +878,9 @@ class _PosTicketPickerState extends State<PosTicketPicker> {
 enum PosTender { cash, transfer, mixed }
 
 class PosPaymentSelector extends StatefulWidget {
-  const PosPaymentSelector({super.key, required this.total});
+  const PosPaymentSelector({super.key, required this.total, this.onPreview});
   final int total;
+  final VoidCallback? onPreview;
   @override
   State<PosPaymentSelector> createState() => _PosPaymentSelectorState();
 }
@@ -674,7 +912,9 @@ class _PosPaymentSelectorState extends State<PosPaymentSelector> {
         _method == PosTender.mixed &&
         (transfer == 0 || transfer >= widget.total);
     final difference = cash + transfer - widget.total;
+    final offline = GalleryConnection.offlineOf(context);
     final valid =
+        !offline &&
         !invalidMix &&
         difference >= 0 &&
         (_method == PosTender.cash || _checked);
@@ -774,6 +1014,8 @@ class _PosPaymentSelectorState extends State<PosPaymentSelector> {
             ),
           ),
         const SizedBox(height: PosSpace.md),
+        if (offline)
+          PosStatusChip(offlineExplanation(context), PosTone.warning),
         PosButton(
           context.tr(
             'ເບິ່ງຕົວຢ່າງຊຳລະ',
@@ -782,10 +1024,15 @@ class _PosPaymentSelectorState extends State<PosPaymentSelector> {
           ),
           height: PosLayout.pay,
           onPressed: valid
-              ? () => posConfirmDialog(
-                  context,
-                  context.tr('ກວດການຊຳລະ', 'Review payment', 'ตรวจสอบการชำระ'),
-                )
+              ? widget.onPreview ??
+                    () => posConfirmDialog(
+                      context,
+                      context.tr(
+                        'ກວດການຊຳລະ',
+                        'Review payment',
+                        'ตรวจสอบการชำระ',
+                      ),
+                    )
               : null,
         ),
       ],

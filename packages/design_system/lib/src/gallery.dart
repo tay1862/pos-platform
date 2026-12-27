@@ -4,6 +4,9 @@ import 'package:pos_localization/pos_localization.dart';
 
 import 'components.dart';
 import 'examples.dart';
+import 'finance_preview.dart';
+import 'admin_preview.dart';
+import 'preview_widgets.dart';
 import 'sales.dart';
 import 'tokens.dart';
 
@@ -24,6 +27,11 @@ enum GalleryPage {
     en: 'Tickets',
     th: 'บิลออเดอร์',
   ), LucideIcons.ticket),
+  receipts((
+    lo: 'ໃບຮັບເງິນ',
+    en: 'Receipts',
+    th: 'ใบเสร็จ',
+  ), LucideIcons.receipt),
   orders((lo: 'ອໍເດີ', en: 'Orders', th: 'ออเดอร์'), LucideIcons.chefHat),
   preparing((
     lo: 'ກຳລັງກຽມ',
@@ -142,6 +150,7 @@ class _GalleryShellState extends State<_GalleryShell> {
     GalleryRole.staff: [
       GalleryPage.sell,
       GalleryPage.tickets,
+      GalleryPage.receipts,
       GalleryPage.more,
     ],
     GalleryRole.kitchen: [
@@ -165,13 +174,15 @@ class _GalleryShellState extends State<_GalleryShell> {
       GalleryPage.settings,
     ],
   };
-  final _selected = <GalleryRole, int>{};
-  final _pageKeys = <(GalleryRole, GalleryPage), GlobalKey>{};
+  final _selected = <(GalleryRole, GalleryRole), GalleryPage>{};
+  final _pageKeys = <(GalleryRole, GalleryRole, GalleryPage), GlobalKey>{};
   late GalleryRole _role = widget.backOffice
       ? GalleryRole.backOffice
       : GalleryRole.staff;
   GalleryState _state = GalleryState.content;
   GalleryRole? _ownerWorkspace;
+  bool _staffReceipts = false;
+  final _requestedTickets = <GalleryRole, String>{};
   int _station = 0;
   final _kitchenStages = [
     GalleryPage.orders,
@@ -180,6 +191,30 @@ class _GalleryShellState extends State<_GalleryShell> {
   ];
 
   GalleryRole get _workspace => _ownerWorkspace ?? _role;
+  List<GalleryPage> _visibleRoutes(GalleryRole role, GalleryRole workspace) => [
+    for (final page in _routes[workspace]!)
+      if (page != GalleryPage.receipts ||
+          role == GalleryRole.owner ||
+          _staffReceipts)
+        page,
+  ];
+  void _setReceiptGrant(bool value) {
+    setState(() {
+      _staffReceipts = value;
+      if (!value) {
+        _pageKeys.remove((
+          GalleryRole.staff,
+          GalleryRole.staff,
+          GalleryPage.receipts,
+        ));
+        if (_selected[(GalleryRole.staff, GalleryRole.staff)] ==
+            GalleryPage.receipts) {
+          _selected[(GalleryRole.staff, GalleryRole.staff)] = GalleryPage.more;
+        }
+      }
+    });
+  }
+
   String _label(GalleryPage page) => context.label(page.label);
 
   String _stateLabel(BuildContext context, GalleryState state) =>
@@ -315,27 +350,62 @@ class _GalleryShellState extends State<_GalleryShell> {
                     onSelected: (_) => setState(() {
                       _role = role;
                       _ownerWorkspace = null;
-                      _state = GalleryState.content;
+                      if (_state != GalleryState.stale) {
+                        _state = GalleryState.content;
+                      }
                       update(() {});
                     }),
                   ),
               ],
             ),
           ],
+          if (_role == GalleryRole.staff)
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: Text(
+                context.tr(
+                  'ອະນຸຍາດເບິ່ງໃບຮັບເງິນ',
+                  'Grant sample receipt access',
+                  'อนุญาตให้ดูใบเสร็จตัวอย่าง',
+                ),
+              ),
+              value: _staffReceipts,
+              onChanged: (value) {
+                _setReceiptGrant(value);
+                update(() {});
+              },
+            ),
         ],
       ),
     ),
   );
 
   void _select(int index) => setState(() {
-    _selected[_workspace] = index;
-    _state = GalleryState.content;
+    _selected[(_role, _workspace)] = _visibleRoutes(_role, _workspace)[index];
+    if (_state != GalleryState.stale) _state = GalleryState.content;
   });
   void _restore() => setState(() => _state = GalleryState.content);
 
-  Widget _sample(GalleryRole role, GalleryPage page) => switch (page) {
-    GalleryPage.sell => const SellExample(),
-    GalleryPage.tickets => TicketExamples(owner: _role == GalleryRole.owner),
+  Widget _sample(
+    GalleryRole identity,
+    GalleryRole role,
+    GalleryPage page,
+  ) => switch (page) {
+    GalleryPage.sell => SellExample(
+      requestedTicket: _requestedTickets[identity],
+    ),
+    GalleryPage.tickets => TicketExamples(
+      owner: identity == GalleryRole.owner,
+      onAddOrder: (ticket) => setState(() {
+        _requestedTickets[identity] = ticket;
+        if (identity == GalleryRole.owner) _ownerWorkspace = GalleryRole.staff;
+        _selected[(identity, GalleryRole.staff)] = GalleryPage.sell;
+      }),
+    ),
+    GalleryPage.receipts => ReceiptHistoryPreview(
+      granted: identity == GalleryRole.owner || _staffReceipts,
+      owner: identity == GalleryRole.owner,
+    ),
     GalleryPage.orders ||
     GalleryPage.preparing ||
     GalleryPage.ready => KitchenExample(
@@ -346,11 +416,11 @@ class _GalleryShellState extends State<_GalleryShell> {
       advance: (station, next) =>
           setState(() => _kitchenStages[station] = next),
     ),
-    GalleryPage.home ||
-    GalleryPage.overview ||
-    GalleryPage.reports => DashboardExample(page: page),
+    GalleryPage.home || GalleryPage.overview => const DashboardExample(),
+    GalleryPage.reports => const ReportsPreview(),
+    GalleryPage.alerts => const ApprovalsPreview(),
     GalleryPage.catalog => const CatalogExample(),
-    GalleryPage.alerts || GalleryPage.operations => OperationsExample(
+    GalleryPage.operations => OperationsExample(
       owner: role != GalleryRole.kitchen,
     ),
     GalleryPage.management => ScenarioList(items: managementExamples),
@@ -369,7 +439,7 @@ class _GalleryShellState extends State<_GalleryShell> {
               icon: LucideIcons.settings,
               onPressed: _settings,
             ),
-            if (_role == GalleryRole.owner)
+            if (identity == GalleryRole.owner)
               for (final (workspace, label) in [
                 (
                   GalleryRole.staff,
@@ -388,16 +458,49 @@ class _GalleryShellState extends State<_GalleryShell> {
           ],
         ),
         const SizedBox(height: PosSpace.lg),
+        if (identity == GalleryRole.staff)
+          PosPanel(
+            child: PreviewStack([
+              PreviewValue(
+                context.tr(
+                  'ສິດເບິ່ງໃບຮັບເງິນ',
+                  'Receipt access',
+                  'สิทธิ์ดูใบเสร็จ',
+                ),
+                _staffReceipts
+                    ? context.tr('ອະນຸຍາດ', 'Granted', 'อนุญาต')
+                    : context.tr('ບໍ່ອະນຸຍາດ', 'Denied', 'ปฏิเสธ'),
+              ),
+              if (!_staffReceipts)
+                PosButton(
+                  context.tr(
+                    'ກວດສິດໃບຮັບເງິນ',
+                    'Preview denied receipt access',
+                    'ดูตัวอย่างเมื่อไม่มีสิทธิ์ดูใบเสร็จ',
+                  ),
+                  kind: PosButtonKind.secondary,
+                  onPressed: () => posBottomSheet<void>(
+                    context,
+                    context.label(GalleryPage.receipts.label),
+                    (_) => const ReceiptHistoryPreview(
+                      granted: false,
+                      embedded: true,
+                    ),
+                  ),
+                ),
+            ]),
+          ),
         if (role == GalleryRole.kitchen)
           const ScenarioMenu(items: kitchenExamples)
         else ...[
           const ComponentExamples(),
           const SizedBox(height: PosSpace.lg),
           ScenarioMenu(
+            onLocale: widget.language,
             items: role == GalleryRole.backOffice
                 ? backOfficeExamples
                 : role == GalleryRole.owner
-                ? ownerExamples
+                ? [...ownerExamples, ...staffExamples]
                 : staffExamples,
           ),
         ],
@@ -407,9 +510,11 @@ class _GalleryShellState extends State<_GalleryShell> {
 
   @override
   Widget build(BuildContext context) {
-    final routes = _routes[_workspace]!;
-    final index = _selected[_workspace] ?? 0;
-    final page = routes[index];
+    final routes = _visibleRoutes(_role, _workspace);
+    final selected = _selected[(_role, _workspace)];
+    final page = routes.contains(selected) ? selected! : routes.first;
+    final index = routes.indexOf(page);
+    final active = (_role, _workspace, page);
     final colors = Theme.of(context).colorScheme;
     final text = Theme.of(context).textTheme;
     return LayoutBuilder(
@@ -418,7 +523,7 @@ class _GalleryShellState extends State<_GalleryShell> {
             bounds.maxWidth >= PosLayout.desktop && widget.backOffice;
         final rail = !sidebar && bounds.maxWidth >= PosLayout.expanded;
         // Keep visited role and destination subtrees mounted so a preview draft survives navigation.
-        _pageKeys.putIfAbsent((_workspace, page), GlobalKey.new);
+        _pageKeys.putIfAbsent(active, GlobalKey.new);
         final nav = PosNavigation(
           routes: routes,
           selected: index,
@@ -442,14 +547,14 @@ class _GalleryShellState extends State<_GalleryShell> {
                           padding: EdgeInsets.symmetric(
                             horizontal: bounds.maxWidth >= PosLayout.compact
                                 ? PosSpace.xl
-                                : PosSpace.lg,
-                            vertical: PosSpace.sm,
+                                : PosCompact.panel,
+                            vertical: PosSpace.xs,
                           ),
                           child: Row(
                             children: [
                               Container(
-                                width: 36,
-                                height: 36,
+                                width: 28,
+                                height: 28,
                                 decoration: BoxDecoration(
                                   color: colors.primary,
                                   borderRadius: const BorderRadius.all(
@@ -512,10 +617,10 @@ class _GalleryShellState extends State<_GalleryShell> {
                         padding: EdgeInsets.fromLTRB(
                           bounds.maxWidth >= PosLayout.compact
                               ? PosSpace.xl
-                              : PosSpace.lg,
-                          PosSpace.lg,
-                          PosSpace.lg,
-                          PosSpace.md,
+                              : PosCompact.panel,
+                          PosCompact.gap,
+                          PosCompact.panel,
+                          PosCompact.gap,
                         ),
                         child: Wrap(
                           alignment: WrapAlignment.spaceBetween,
@@ -579,11 +684,11 @@ class _GalleryShellState extends State<_GalleryShell> {
                           padding: EdgeInsets.fromLTRB(
                             bounds.maxWidth >= PosLayout.compact
                                 ? PosSpace.xl
-                                : PosSpace.lg,
+                                : PosCompact.panel,
                             0,
                             bounds.maxWidth >= PosLayout.compact
                                 ? PosSpace.xl
-                                : PosSpace.lg,
+                                : PosCompact.panel,
                             PosSpace.sm,
                           ),
                           child: Stack(
@@ -593,25 +698,29 @@ class _GalleryShellState extends State<_GalleryShell> {
                                 Offstage(
                                   key: ValueKey(entry.key),
                                   offstage:
-                                      entry.key != (_workspace, page) ||
+                                      entry.key != active ||
                                       (_state != GalleryState.content &&
                                           _state != GalleryState.stale),
                                   child: TickerMode(
-                                    enabled: entry.key == (_workspace, page),
+                                    enabled: entry.key == active,
                                     child: FocusScope(
                                       canRequestFocus:
-                                          entry.key == (_workspace, page) &&
+                                          entry.key == active &&
                                           (_state == GalleryState.content ||
                                               _state == GalleryState.stale),
                                       descendantsAreFocusable:
-                                          entry.key == (_workspace, page) &&
+                                          entry.key == active &&
                                           (_state == GalleryState.content ||
                                               _state == GalleryState.stale),
                                       child: KeyedSubtree(
                                         key: entry.value,
-                                        child: _sample(
-                                          entry.key.$1,
-                                          entry.key.$2,
+                                        child: GalleryConnection(
+                                          offline: _state == GalleryState.stale,
+                                          child: _sample(
+                                            entry.key.$1,
+                                            entry.key.$2,
+                                            entry.key.$3,
+                                          ),
                                         ),
                                       ),
                                     ),
@@ -754,7 +863,7 @@ class PosNavigation extends StatelessWidget {
       final foreground = active
           ? colors.onPrimaryContainer
           : colors.onSurfaceVariant;
-      final icon = Icon(page.icon, size: 22, color: foreground);
+      final icon = Icon(page.icon, size: PosCompact.icon, color: foreground);
       final text = Text(
         label,
         textAlign: wide ? TextAlign.start : TextAlign.center,

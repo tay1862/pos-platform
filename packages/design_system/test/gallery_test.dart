@@ -55,7 +55,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Grilled wings'));
     await tester.pumpAndSettle();
-    expect(find.text('1 items'), findsOneWidget);
+    expect(find.text('1 item'), findsOneWidget);
     await tester.tap(find.text('Tickets'));
     await tester.pumpAndSettle();
     expect(find.text('Sala 05'), findsOneWidget);
@@ -82,7 +82,7 @@ void main() {
     expect(find.text('Edit 1 selected'), findsOneWidget);
     await tester.tap(find.byTooltip('Next page'));
     await tester.pumpAndSettle();
-    expect(find.text('5–6 / 6'), findsOneWidget);
+    expect(find.text('9–12 / 12'), findsOneWidget);
   });
 
   testWidgets('Keyboard can focus gallery navigation and settings', (

@@ -3,7 +3,12 @@ import 'package:flutter/services.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:pos_localization/pos_localization.dart';
 
+import 'admin_preview.dart';
+import 'auth_preview.dart';
 import 'components.dart';
+import 'finance_preview.dart';
+import 'operations_preview.dart';
+import 'preview_widgets.dart';
 import 'gallery.dart';
 import 'sales.dart';
 import 'tokens.dart';
@@ -19,10 +24,11 @@ class _CatalogExampleState extends State<CatalogExample> {
   final _focus = FocusNode();
   final _selection = <String>{};
   MenuGroup? _group;
+  MenuStation? _station;
   bool _ascending = true;
   bool _sortPrice = false;
   int _page = 0;
-  static const _limit = 4;
+  static const _limit = PosCompact.tablePaging;
 
   @override
   void dispose() {
@@ -31,13 +37,67 @@ class _CatalogExampleState extends State<CatalogExample> {
     super.dispose();
   }
 
-  void _edit(MenuSample? product) => posBottomSheet<void>(
-    context,
-    product == null
+  void _edit(MenuSample? product) {
+    final title = product == null
         ? context.tr('ເພີ່ມສິນຄ້າ', 'Add product', 'เพิ่มสินค้า')
-        : context.label(product.name),
-    (_) => ProductEditor(product: product),
-  );
+        : context.label(product.name);
+    if (MediaQuery.sizeOf(context).width < PosLayout.desktop) {
+      posBottomSheet<void>(
+        context,
+        title,
+        (_) => ProductEditor(product: product),
+      );
+      return;
+    }
+    final offline = GalleryConnection.offlineOf(context);
+    showDialog<void>(
+      context: context,
+      builder: (context) => Dialog(
+        alignment: Alignment.centerRight,
+        insetPadding: EdgeInsets.zero,
+        constraints: const BoxConstraints.tightFor(width: 448),
+        child: GalleryConnection(
+          offline: offline,
+          child: SafeArea(
+            child: SizedBox(
+              height: MediaQuery.sizeOf(context).height,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: PosCompact.panel,
+                    ),
+                    child: Row(
+                      children: [
+                        Expanded(child: PreviewHeading(title)),
+                        PosIconButton(
+                          LucideIcons.x,
+                          context.tr(
+                            'ປິດຕົວແກ້ໄຂ',
+                            'Close product editor',
+                            'ปิดตัวแก้ไขสินค้า',
+                          ),
+                          onPressed: () => Navigator.pop(context),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const Divider(height: 1),
+                  Expanded(
+                    child: SingleChildScrollView(
+                      padding: const EdgeInsets.all(PosCompact.panel),
+                      child: ProductEditor(product: product),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -46,6 +106,7 @@ class _CatalogExampleState extends State<CatalogExample> {
         .where(
           (product) =>
               (_group == null || product.group == _group) &&
+              (_station == null || product.station == _station) &&
               [
                 product.id,
                 product.name.lo,
@@ -137,6 +198,24 @@ class _CatalogExampleState extends State<CatalogExample> {
                     ),
                   ),
               ],
+            ),
+            const SizedBox(height: PosCompact.gap),
+            PreviewChoices(
+              label: context.tr(
+                'ກອງຕາມຈຸດກຽມ',
+                'Filter by station',
+                'กรองตามสถานี',
+              ),
+              options: [
+                (null, context.tr('ທຸກຈຸດ', 'All stations', 'ทุกสถานี')),
+                for (final station in MenuStation.values)
+                  (station, context.label(station.label)),
+              ],
+              value: _station,
+              onChange: (station) => setState(() {
+                _station = station;
+                _page = 0;
+              }),
             ),
             const SizedBox(height: PosSpace.lg),
             if (shown.isEmpty)
@@ -278,6 +357,7 @@ class PosDataTable extends StatelessWidget {
                                 style: Theme.of(context).textTheme.titleMedium,
                               ),
                               Text('${row.id} · ${context.lak(row.price)}'),
+                              Text(context.label(row.station.label)),
                               status(row),
                             ],
                           ),
@@ -303,10 +383,11 @@ class PosDataTable extends StatelessWidget {
               child: DataTable(
                 sortColumnIndex: sortPrice ? 2 : 0,
                 sortAscending: ascending,
-                dataRowMinHeight: 56,
-                dataRowMaxHeight: 88,
+                dataRowMinHeight: PosCompact.tableRow,
+                dataRowMaxHeight: PosCompact.tableRowMax,
+                headingRowHeight: PosLayout.target,
                 horizontalMargin: PosSpace.lg,
-                columnSpacing: PosSpace.lg,
+                columnSpacing: PosCompact.controlPadding,
                 columns: [
                   DataColumn(
                     label: Text(name),
@@ -320,6 +401,9 @@ class PosDataTable extends StatelessWidget {
                   ),
                   DataColumn(
                     label: Text(context.tr('ໝວດ', 'Category', 'หมวดหมู่')),
+                  ),
+                  DataColumn(
+                    label: Text(context.tr('ຈຸດກຽມ', 'Station', 'สถานี')),
                   ),
                   DataColumn(
                     label: Text(context.tr('ສະຖານະ', 'Status', 'สถานะ')),
@@ -340,6 +424,7 @@ class PosDataTable extends StatelessWidget {
                         DataCell(Text(row.id)),
                         DataCell(Text(context.lak(row.price))),
                         DataCell(Text(context.label(row.group.label))),
+                        DataCell(Text(context.label(row.station.label))),
                         DataCell(status(row)),
                       ],
                     ),
@@ -369,6 +454,10 @@ class _ProductEditorState extends State<ProductEditor> {
   );
   late MenuGroup _group = widget.product?.group ?? MenuGroup.food;
   late bool _soldOut = widget.product?.soldOut ?? false;
+  late bool _withModifiers = widget.product?.modifiers ?? false;
+  late MenuStation _station = widget.product?.station ?? MenuStation.kitchen;
+  late MenuSample _image = widget.product ?? menu.first;
+  bool _archived = false;
   bool _initialized = false;
   @override
   void didChangeDependencies() {
@@ -394,6 +483,7 @@ class _ProductEditorState extends State<ProductEditor> {
       posConfirmDialog(
         context,
         context.tr('ກວດກາສິນຄ້າ', 'Review product', 'ตรวจสอบสินค้า'),
+        mutating: true,
       );
     }
   }
@@ -438,16 +528,79 @@ class _ProductEditorState extends State<ProductEditor> {
                 ],
               ),
               const SizedBox(height: PosSpace.md),
-              Wrap(
-                spacing: PosSpace.sm,
-                children: [
+              PreviewChoices(
+                label: context.tr('ໝວດສິນຄ້າ', 'Category', 'หมวดหมู่'),
+                options: [
                   for (final group in MenuGroup.values)
-                    ChoiceChip(
-                      label: Text(context.label(group.label)),
-                      selected: _group == group,
-                      onSelected: (_) => setState(() => _group = group),
-                    ),
+                    (group, context.label(group.label)),
                 ],
+                value: _group,
+                onChange: (group) => setState(() => _group = group),
+              ),
+              const SizedBox(height: PosSpace.md),
+              PreviewChoices(
+                label: context.tr(
+                  'ສົ່ງໄປຈຸດກຽມ',
+                  'Route to station',
+                  'ส่งไปยังสถานี',
+                ),
+                options: [
+                  for (final station in MenuStation.values)
+                    (station, context.label(station.label)),
+                ],
+                value: _station,
+                onChange: (station) => setState(() => _station = station),
+              ),
+              const SizedBox(height: PosSpace.md),
+              Align(
+                alignment: Alignment.centerLeft,
+                child: SizedBox(
+                  width: 126,
+                  height: 68,
+                  child: ClipRRect(
+                    borderRadius: const BorderRadius.all(PosLayout.r8),
+                    child: Image.asset(
+                      'assets/menu/${_image.photo}.jpg',
+                      package: 'pos_design_system',
+                      fit: BoxFit.cover,
+                      semanticLabel: context.tr(
+                        'ຮູບສິນຄ້າຕົວຢ່າງ',
+                        'Sample product image',
+                        'ภาพสินค้าตัวอย่าง',
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              PosButton(
+                context.tr(
+                  'ປ່ຽນຮູບຕົວຢ່າງ',
+                  'Change sample image',
+                  'เปลี่ยนภาพตัวอย่าง',
+                ),
+                kind: PosButtonKind.tertiary,
+                onPressed: () => setState(() {
+                  _image = identical(_image, menu.first) ? menu[1] : menu.first;
+                }),
+              ),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: Text(
+                  context.tr(
+                    'ໃຊ້ກຸ່ມຕົວເລືອກ',
+                    'Attach a modifier group',
+                    'เพิ่มกลุ่มตัวเลือก',
+                  ),
+                ),
+                subtitle: Text(
+                  context.tr(
+                    'ການກຽມ · ເລືອກ 1 ຢ່າງ',
+                    'Preparation · choose one',
+                    'การเตรียม · เลือกหนึ่งรายการ',
+                  ),
+                ),
+                value: _withModifiers,
+                onChanged: (value) => setState(() => _withModifiers = value),
               ),
               SwitchListTile(
                 contentPadding: EdgeInsets.zero,
@@ -461,9 +614,41 @@ class _ProductEditorState extends State<ProductEditor> {
                 value: _soldOut,
                 onChanged: (value) => setState(() => _soldOut = value),
               ),
-              PosButton(
+              if (_archived)
+                PosStatusChip(
+                  context.tr(
+                    'ເກັບເຂົ້າຄັງໃນຕົວຢ່າງ',
+                    'Archived in preview',
+                    'เก็บเข้าคลังในตัวอย่าง',
+                  ),
+                  PosTone.info,
+                ),
+              if (widget.product != null && !_archived)
+                PreviewApply(
+                  context.tr(
+                    'ເກັບສິນຄ້າເຂົ້າຄັງ',
+                    'Archive product',
+                    'เก็บสินค้าเข้าคลัง',
+                  ),
+                  destructive: true,
+                  onPressed: () async {
+                    final result = await posConfirmDialog(
+                      context,
+                      context.tr(
+                        'ເກັບສິນຄ້າເຂົ້າຄັງ',
+                        'Archive product',
+                        'เก็บสินค้าเข้าคลัง',
+                      ),
+                      destructive: true,
+                    );
+                    if (mounted && result != null) {
+                      setState(() => _archived = true);
+                    }
+                  },
+                ),
+              PreviewApply(
                 context.tr('ກວດກາ', 'Review', 'ตรวจสอบ'),
-                onPressed: _preview,
+                onPressed: _archived ? null : _preview,
               ),
             ],
           ),
@@ -473,16 +658,33 @@ class _ProductEditorState extends State<ProductEditor> {
   }
 }
 
+enum TicketStatus {
+  preparing((lo: 'ກຳລັງກຽມ', en: 'Preparing', th: 'กำลังเตรียม'), PosTone.info),
+  ready((
+    lo: 'ພ້ອມເສີບ',
+    en: 'Ready to serve',
+    th: 'พร้อมเสิร์ฟ',
+  ), PosTone.success),
+  waiting((lo: 'ລໍຖ້າ', en: 'Waiting', th: 'รอเตรียม'), PosTone.warning);
+
+  const TicketStatus(this.label, this.tone);
+  final PosCopy label;
+  final PosTone tone;
+}
+
 class TicketExamples extends StatefulWidget {
-  const TicketExamples({super.key, required this.owner});
+  const TicketExamples({super.key, required this.owner, this.onAddOrder});
   final bool owner;
+  final ValueChanged<String>? onAddOrder;
   @override
   State<TicketExamples> createState() => _TicketExamplesState();
 }
 
 class _TicketExamplesState extends State<TicketExamples> {
   final _search = TextEditingController();
-  bool _readyOnly = false;
+  TicketStatus? _filter;
+  bool _oldFirst = true;
+  bool _grid = false;
   @override
   void dispose() {
     _search.dispose();
@@ -491,32 +693,31 @@ class _TicketExamplesState extends State<TicketExamples> {
 
   @override
   Widget build(BuildContext context) {
+    final all = context.tr('ທັງໝົດ', 'All', 'ทั้งหมด');
     final records = [
       (
         context.tr('ສາລາ 05', 'Sala 05', 'ศาลา 05'),
         '0125',
-        '24',
+        24,
         130000,
-        false,
+        TicketStatus.preparing,
       ),
-      ('VIP', '0126', '08', 85000, true),
+      ('VIP', '0126', 8, 85000, TicketStatus.ready),
       (
         context.tr('ກັບບ້ານ', 'Takeaway', 'กลับบ้าน'),
         '0127',
-        '04',
+        4,
         45000,
-        false,
+        TicketStatus.waiting,
       ),
     ];
-    final matches = records
-        .where(
-          (value) =>
-              (!_readyOnly || value.$5) &&
-              '${value.$1} ${value.$2}'.toLowerCase().contains(
-                _search.text.trim().toLowerCase(),
-              ),
-        )
-        .toList();
+    final matches = (_oldFirst ? records : records.reversed).where(
+      (item) =>
+          (_filter == null || item.$5 == _filter) &&
+          '${item.$1} ${item.$2}'.toLowerCase().contains(
+            _search.text.trim().toLowerCase(),
+          ),
+    );
     return ListView(
       children: [
         PosSearchBar(
@@ -524,70 +725,185 @@ class _TicketExamplesState extends State<TicketExamples> {
           label: context.tr('ຄົ້ນຫາບິນ', 'Search tickets', 'ค้นหาบิล'),
           onChanged: (_) => setState(() {}),
         ),
-        const SizedBox(height: PosSpace.md),
+        const SizedBox(height: PosSpace.sm),
+        PreviewChoices(
+          label: context.tr(
+            'ສະຖານະການກຽມ',
+            'Production status',
+            'สถานะการเตรียม',
+          ),
+          options: [
+            (null, all),
+            for (final status in TicketStatus.values)
+              (status, context.label(status.label)),
+          ],
+          value: _filter,
+          onChange: (status) => setState(() => _filter = status),
+        ),
         Wrap(
           spacing: PosSpace.sm,
           children: [
-            FilterChip(
-              label: Text(
-                context.tr('ພ້ອມເສີບ', 'Ready to serve', 'พร้อมเสิร์ฟ'),
-              ),
-              selected: _readyOnly,
-              onSelected: (value) => setState(() => _readyOnly = value),
+            PosButton(
+              _oldFirst
+                  ? context.tr('ບິນເກົ່າກ່ອນ', 'Oldest first', 'เก่าที่สุดก่อน')
+                  : context.tr('ບິນໃໝ່ກ່ອນ', 'Newest first', 'ใหม่ที่สุดก่อน'),
+              kind: PosButtonKind.tertiary,
+              icon: LucideIcons.timer,
+              onPressed: () => setState(() => _oldFirst = !_oldFirst),
+            ),
+            PosIconButton(
+              _grid ? LucideIcons.list : LucideIcons.layoutGrid,
+              _grid
+                  ? context.tr('ເບິ່ງແບບລາຍການ', 'List view', 'มุมมองรายการ')
+                  : context.tr('ເບິ່ງແບບຕາຕະລາງ', 'Grid view', 'มุมมองตาราง'),
+              onPressed: () => setState(() => _grid = !_grid),
             ),
           ],
         ),
-        const SizedBox(height: PosSpace.md),
-        for (final (name, id, age, total, ready) in matches)
-          Padding(
-            padding: const EdgeInsets.only(bottom: PosSpace.md),
-            child: PosTicketCard(
-              name: name,
-              id: id,
-              age: context.tr('$age ນາທີ', '$age min', '$age นาที'),
-              production: PosStatusChip(
-                ready
-                    ? context.tr('ພ້ອມ', 'Ready', 'พร้อม')
-                    : context.tr('ກຳລັງກຽມ', 'Preparing', 'กำลังเตรียม'),
-                ready ? PosTone.success : PosTone.info,
-              ),
-              payment: PosStatusChip(
-                '${context.tr('ຍັງບໍ່ຈ່າຍ', 'Unpaid', 'ยังไม่ชำระ')} · ${context.lak(total)}',
-                PosTone.warning,
-              ),
-              onTap: () => posBottomSheet<void>(
-                context,
-                '$name · #$id',
-                (context) => Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Text(
-                      context.tr('ຮອບອໍເດີ 1', 'Order round 1', 'ออเดอร์รอบ 1'),
-                    ),
-                    Text(
-                      context.lak(total),
-                      style: Theme.of(context).textTheme.titleLarge,
-                    ),
-                    const SizedBox(height: PosSpace.md),
-                    ScenarioMenu(
-                      items: widget.owner
-                          ? ticketExamples
-                          : ticketExamples
-                                .where((item) => !item.ownerOnly)
-                                .toList(),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ),
         if (matches.isEmpty)
           PosEmptyState(
             context.tr('ບໍ່ພົບບິນ', 'No tickets found', 'ไม่พบบิล'),
             context.tr('ລອງຄົ້ນຊື່ອື່ນ', 'Try another name', 'ลองชื่ออื่น'),
+          )
+        else
+          LayoutBuilder(
+            builder: (context, bounds) {
+              final columns =
+                  _grid &&
+                      bounds.maxWidth >= 330 &&
+                      MediaQuery.textScalerOf(context).scale(16) <= 21
+                  ? 2
+                  : 1;
+              final width =
+                  (bounds.maxWidth - (columns - 1) * PosSpace.sm) / columns;
+              return Wrap(
+                spacing: PosSpace.sm,
+                runSpacing: PosSpace.sm,
+                children: [
+                  for (final (name, id, age, total, status) in matches)
+                    SizedBox(
+                      width: width,
+                      child: PosTicketCard(
+                        name: name,
+                        id: id,
+                        age: context.tr('$age ນາທີ', '$age min', '$age นาที'),
+                        production: PosStatusChip(
+                          context.label(status.label),
+                          status.tone,
+                        ),
+                        payment: PosStatusChip(
+                          '${context.tr('ຍັງບໍ່ຊຳລະ', 'Unpaid', 'ยังไม่ชำระ')} · ${context.lak(total)}',
+                          PosTone.warning,
+                        ),
+                        onTap: () => posBottomSheet<void>(
+                          context,
+                          '$name · #$id',
+                          (_) => _TicketDetail(
+                            id: id,
+                            total: total,
+                            owner: widget.owner,
+                            production: status,
+                            onAddOrder: widget.onAddOrder,
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
+              );
+            },
           ),
       ],
     );
+  }
+}
+
+class _TicketDetail extends StatelessWidget {
+  const _TicketDetail({
+    required this.id,
+    required this.total,
+    required this.owner,
+    required this.production,
+    this.onAddOrder,
+  });
+  final String id;
+  final int total;
+  final bool owner;
+  final TicketStatus production;
+  final ValueChanged<String>? onAddOrder;
+
+  @override
+  Widget build(BuildContext context) {
+    final sala = id == '0125';
+    return PreviewStack([
+      Wrap(
+        spacing: PosSpace.sm,
+        runSpacing: PosSpace.sm,
+        children: [
+          PosStatusChip(context.label(production.label), production.tone),
+          PosStatusChip(
+            context.tr('ຍັງບໍ່ຊຳລະ', 'Unpaid', 'ยังไม่ชำระ'),
+            PosTone.warning,
+          ),
+        ],
+      ),
+      PreviewValue(
+        context.tr('ຍອດບິນ', 'Ticket total', 'ยอดบิล'),
+        context.lak(total),
+        strong: true,
+      ),
+      PosPanel(
+        child: PreviewStack([
+          PreviewHeading(
+            context.tr('ຮອບອໍເດີ 1', 'Order round 1', 'ออเดอร์รอบ 1'),
+          ),
+          PosStatusChip(
+            sala
+                ? context.tr('ເສີບແລ້ວ', 'Served', 'เสิร์ฟแล้ว')
+                : context.label(production.label),
+            sala ? PosTone.success : production.tone,
+          ),
+          PreviewValue(
+            '1 × ${context.label(menu[id == '0126' ? 3 : 0].name)}',
+            context.lak(id == '0126' ? 85000 : 45000),
+          ),
+        ]),
+      ),
+      if (sala)
+        PosPanel(
+          child: PreviewStack([
+            PreviewHeading(
+              context.tr('ຮອບອໍເດີ 2', 'Order round 2', 'ออเดอร์รอบ 2'),
+            ),
+            PosStatusChip(context.label(production.label), production.tone),
+            PreviewValue(
+              '1 × ${context.label(menu.first.name)}',
+              context.lak(45000),
+            ),
+            PreviewValue(
+              context.tr('2 × ນ້ຳໝາກກ້ຽງ', '2 × Orange juice', '2 × น้ำส้ม'),
+              context.lak(40000),
+            ),
+          ]),
+        ),
+      if (onAddOrder != null)
+        PosButton(
+          context.tr(
+            'ເພີ່ມອໍເດີຫາບິນນີ້',
+            'Add order to this ticket',
+            'เพิ่มออเดอร์ในบิลนี้',
+          ),
+          onPressed: () {
+            Navigator.pop(context);
+            onAddOrder!('#$id');
+          },
+        ),
+      ScenarioMenu(
+        items: [
+          for (final item in ticketExamples)
+            if (owner || !item.ownerOnly) item,
+        ],
+      ),
+    ]);
   }
 }
 
@@ -677,6 +993,33 @@ class KitchenExample extends StatelessWidget {
                   Text(context.tr('ບໍ່ເອົາເຜັດ', 'No chili', 'ไม่ใส่พริก')),
                 const SizedBox(height: PosSpace.lg),
                 PosButton(
+                  context.tr(
+                    'ເບິ່ງໜ່ວຍອໍເດີ',
+                    'View job units',
+                    'ดูสินค้าแต่ละหน่วย',
+                  ),
+                  kind: PosButtonKind.secondary,
+                  onPressed: () => posBottomSheet<void>(
+                    context,
+                    context.tr(
+                      'ລາຍລະອຽດຮອບ 2',
+                      'Round 2 job detail',
+                      'รายละเอียดงานรอบ 2',
+                    ),
+                    (_) => _KitchenUnits(
+                      name,
+                      onAdvance: ready
+                          ? null
+                          : () => advance(
+                              station,
+                              preparing
+                                  ? GalleryPage.ready
+                                  : GalleryPage.preparing,
+                            ),
+                    ),
+                  ),
+                ),
+                PosButton(
                   ready
                       ? context.tr('ເອີ້ນຄືນ', 'Recall', 'เรียกกลับ')
                       : preparing
@@ -691,27 +1034,31 @@ class KitchenExample extends StatelessWidget {
                           'เริ่มเตรียม',
                         ),
                   height: PosLayout.send,
-                  onPressed: () async {
-                    if (ready &&
-                        await posConfirmDialog(
-                              context,
-                              context.tr(
-                                'ເຫດຜົນທີ່ເອີ້ນຄືນ',
-                                'Recall reason',
-                                'เหตุผลที่เรียกกลับ',
-                              ),
-                              destructive: true,
-                            ) ==
-                            null) {
-                      return;
-                    }
-                    if (context.mounted) {
-                      advance(
-                        station,
-                        preparing ? GalleryPage.ready : GalleryPage.preparing,
-                      );
-                    }
-                  },
+                  onPressed: GalleryConnection.offlineOf(context)
+                      ? null
+                      : () async {
+                          if (ready &&
+                              await posConfirmDialog(
+                                    context,
+                                    context.tr(
+                                      'ເຫດຜົນທີ່ເອີ້ນຄືນ',
+                                      'Recall reason',
+                                      'เหตุผลที่เรียกกลับ',
+                                    ),
+                                    destructive: true,
+                                  ) ==
+                                  null) {
+                            return;
+                          }
+                          if (context.mounted) {
+                            advance(
+                              station,
+                              preparing
+                                  ? GalleryPage.ready
+                                  : GalleryPage.preparing,
+                            );
+                          }
+                        },
                 ),
               ],
             ),
@@ -721,15 +1068,74 @@ class KitchenExample extends StatelessWidget {
   }
 }
 
+class _KitchenUnits extends StatefulWidget {
+  const _KitchenUnits(this.item, {this.onAdvance});
+  final String item;
+  final VoidCallback? onAdvance;
+  @override
+  State<_KitchenUnits> createState() => _KitchenUnitsState();
+}
+
+class _KitchenUnitsState extends State<_KitchenUnits> {
+  final _selected = <int>{};
+  final _reviewed = <int>{};
+  @override
+  Widget build(BuildContext context) => PreviewStack([
+    PreviewValue('Sala 05 · #0125', '04:12'),
+    for (var index = 1; index <= 2; index++)
+      CheckboxListTile(
+        contentPadding: EdgeInsets.zero,
+        value: _selected.contains(index),
+        title: Text('${widget.item} · #$index'),
+        subtitle: _reviewed.contains(index)
+            ? Text(context.tr('ກວດແລ້ວ', 'Reviewed', 'ตรวจสอบแล้ว'))
+            : null,
+        onChanged: _reviewed.contains(index)
+            ? null
+            : (v) => setState(() {
+                if (v ?? false) {
+                  _selected.add(index);
+                } else {
+                  _selected.remove(index);
+                }
+              }),
+      ),
+    PosStatusChip(
+      '${widget.item} · #3 · ${context.tr('ຍົກເລີກແລ້ວ', 'Cancelled', 'ยกเลิกแล้ว')}',
+      PosTone.danger,
+    ),
+    if (widget.onAdvance != null)
+      PreviewApply(
+        context.tr(
+          'ກວດໜ່ວຍທີ່ເລືອກ',
+          'Review selected units',
+          'ตรวจสอบหน่วยที่เลือก',
+        ),
+        onPressed: _selected.isEmpty
+            ? null
+            : () {
+                setState(() {
+                  _reviewed.addAll(_selected);
+                  _selected.clear();
+                });
+                if (_reviewed.length == 2) {
+                  Navigator.pop(context);
+                  widget.onAdvance!();
+                }
+              },
+      ),
+  ]);
+}
+
 class DashboardExample extends StatefulWidget {
-  const DashboardExample({super.key, required this.page});
-  final GalleryPage page;
+  const DashboardExample({super.key});
   @override
   State<DashboardExample> createState() => _DashboardExampleState();
 }
 
 class _DashboardExampleState extends State<DashboardExample> {
   bool _week = false;
+  bool _pakse = false;
   @override
   Widget build(BuildContext context) {
     final text = Theme.of(context).textTheme;
@@ -739,6 +1145,16 @@ class _DashboardExampleState extends State<DashboardExample> {
         Wrap(
           spacing: PosSpace.sm,
           children: [
+            ChoiceChip(
+              label: Text(context.tr('ວຽງຈັນ', 'Vientiane', 'เวียงจันทน์')),
+              selected: !_pakse,
+              onSelected: (_) => setState(() => _pakse = false),
+            ),
+            ChoiceChip(
+              label: Text(context.tr('ປາກເຊ', 'Pakse', 'ปากเซ')),
+              selected: _pakse,
+              onSelected: (_) => setState(() => _pakse = true),
+            ),
             ChoiceChip(
               label: Text(context.tr('ມື້ນີ້', 'Today', 'วันนี้')),
               selected: !_week,
@@ -764,7 +1180,7 @@ class _DashboardExampleState extends State<DashboardExample> {
             final kpis = [
               (
                 context.tr('ຍອດຂາຍສຸດທິ', 'Net sales', 'ยอดขายสุทธิ'),
-                context.lak(_week ? 32500000 : 7500000),
+                context.lak((_week ? 32500000 : 7500000) ~/ (_pakse ? 2 : 1)),
                 LucideIcons.chartNoAxesColumn,
               ),
               (
@@ -816,43 +1232,17 @@ class _DashboardExampleState extends State<DashboardExample> {
                 style: text.titleLarge,
               ),
               const SizedBox(height: PosSpace.lg),
-              for (final (index, value)
-                  in (_week
-                          ? [18, 6, 8, 13, 21, 27, 34]
-                          : [6, 10, 8, 16, 21, 19, 28])
-                      .indexed)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: PosSpace.sm),
-                  child: Row(
-                    children: [
-                      Text(
-                        _week ? '${21 + index}/12' : '${10 + index}:00',
-                        style: text.bodySmall,
-                      ),
-                      const SizedBox(width: PosSpace.md),
-                      Expanded(
-                        child: Semantics(
-                          label: context.lak(value * 70000),
-                          child: FractionallySizedBox(
-                            alignment: Alignment.centerLeft,
-                            widthFactor: value / 35,
-                            child: Container(
-                              height: 14,
-                              decoration: BoxDecoration(
-                                borderRadius: const BorderRadius.all(
-                                  PosLayout.r4,
-                                ),
-                                color: colors.primary.withValues(
-                                  alpha: .55 + index * .065,
-                                ),
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
+              SampleBars(
+                values: [
+                  for (final (i, value)
+                      in (_week
+                              ? [18, 6, 8, 13, 21, 27, 34]
+                              : [6, 10, 8, 16, 21, 19, 28])
+                          .indexed)
+                    (_week ? '${21 + i}/12' : '${10 + i}:00', value * 70000),
+                ],
+                scale: _pakse ? 1225000 : 2450000,
+              ),
             ],
           ),
         ),
@@ -915,177 +1305,57 @@ class OperationsExample extends StatelessWidget {
   }
 }
 
-enum SamplePattern { form, list, pin, approval, sync, payment, print, notice }
-
 class Scenario {
-  const Scenario(
-    this.id,
-    this.lo,
-    this.en,
-    this.th,
-    this.pattern, {
-    this.ownerOnly = false,
-  });
+  const Scenario(this.id, this.lo, this.en, this.th, {this.ownerOnly = false});
   final String id, lo, en, th;
-  final SamplePattern pattern;
   final bool ownerOnly;
   String title(BuildContext context) => context.tr(lo, en, th);
 }
 
 const ticketExamples = [
-  Scenario(
-    'S07',
-    'ແກ້ຊື່ບິນ',
-    'Rename ticket',
-    'เปลี่ยนชื่อบิล',
-    SamplePattern.form,
-  ),
-  Scenario('S08', 'ລວມບິນ', 'Merge tickets', 'รวมบิล', SamplePattern.list),
-  Scenario(
-    'S09',
-    'ແຍກບິນ',
-    'Split ticket',
-    'แยกบิล',
-    SamplePattern.list,
-    ownerOnly: true,
-  ),
-  Scenario(
-    'S10',
-    'ຍົກເລີກລາຍການ',
-    'Cancel items',
-    'ยกเลิกรายการ',
-    SamplePattern.approval,
-  ),
-  Scenario(
-    'S11',
-    'ລາຍການພ້ອມເສີບ',
-    'Ready inbox',
-    'รายการพร้อมเสิร์ฟ',
-    SamplePattern.list,
-  ),
-  Scenario(
-    'F01',
-    'ເບິ່ງໃບແຈ້ງຍອດ',
-    'Bill preview',
-    'ตัวอย่างใบแจ้งยอด',
-    SamplePattern.notice,
-  ),
+  Scenario('S07', 'ແກ້ຊື່ບິນ', 'Rename ticket', 'เปลี่ยนชื่อบิล'),
+  Scenario('S08', 'ລວມບິນ', 'Merge tickets', 'รวมบิล'),
+  Scenario('S09', 'ແຍກບິນ', 'Split ticket', 'แยกบิล', ownerOnly: true),
+  Scenario('S10', 'ຍົກເລີກລາຍການ', 'Cancel items', 'ยกเลิกรายการ'),
+  Scenario('S11', 'ລາຍການພ້ອມເສີບ', 'Ready inbox', 'รายการพร้อมเสิร์ฟ'),
+  Scenario('F01', 'ເບິ່ງໃບແຈ້ງຍອດ', 'Bill preview', 'ตัวอย่างใบแจ้งยอด'),
 ];
 
 const kitchenExamples = [
-  Scenario(
-    'K04',
-    'ຕັ້ງຄ່າໜ້າຄົວ',
-    'Kitchen settings',
-    'ตั้งค่าหน้าครัว',
-    SamplePattern.list,
-  ),
+  Scenario('K04', 'ຕັ້ງຄ່າໜ້າຄົວ', 'Kitchen settings', 'ตั้งค่าหน้าครัว'),
 ];
 
 const staffExamples = [
-  Scenario(
-    'A01',
-    'ຍິນດີຕ້ອນຮັບ',
-    'Welcome',
-    'ยินดีต้อนรับ',
-    SamplePattern.list,
-  ),
-  Scenario(
-    'A02',
-    'ເຂົ້າລະບົບເຈົ້າຂອງ',
-    'Owner sign-in',
-    'เข้าสู่ระบบเจ้าของ',
-    SamplePattern.notice,
-  ),
-  Scenario(
-    'A03',
-    'ຕັ້ງຄ່າຮ້ານ',
-    'Business setup',
-    'ตั้งค่าธุรกิจ',
-    SamplePattern.form,
-  ),
-  Scenario(
-    'A04',
-    'ເປີດໃຊ້ງານ',
-    'Device activation',
-    'เปิดใช้งานอุปกรณ์',
-    SamplePattern.notice,
-  ),
-  Scenario('A05', 'ລັອກ PIN', 'PIN lock', 'ล็อก PIN', SamplePattern.pin),
-  Scenario('A06', 'ເລືອກສາຂາ', 'Select store', 'เลือกสาขา', SamplePattern.list),
-  Scenario(
-    'S12',
-    'ສະຖານະການສົ່ງ',
-    'Sync center',
-    'ศูนย์การซิงก์',
-    SamplePattern.sync,
-  ),
+  Scenario('A01', 'ຍິນດີຕ້ອນຮັບ', 'Welcome', 'ยินดีต้อนรับ'),
+  Scenario('A02', 'ເຂົ້າລະບົບເຈົ້າຂອງ', 'Owner sign-in', 'เข้าสู่ระบบเจ้าของ'),
+  Scenario('A03', 'ຕັ້ງຄ່າຮ້ານ', 'Business setup', 'ตั้งค่าธุรกิจ'),
+  Scenario('A04', 'ເປີດໃຊ້ງານ', 'Device activation', 'เปิดใช้งานอุปกรณ์'),
+  Scenario('A05', 'ລັອກ PIN', 'PIN lock', 'ล็อก PIN'),
+  Scenario('A06', 'ເລືອກສາຂາ', 'Select store', 'เลือกสาขา'),
+  Scenario('S12', 'ສະຖານະການສົ່ງ', 'Sync center', 'ศูนย์การซิงก์'),
 ];
 
 const financeExamples = [
-  Scenario(
-    'F02–03',
-    'ຊຳລະເງິນ',
-    'Checkout and tenders',
-    'ชำระเงินและวิธีชำระ',
-    SamplePattern.payment,
-  ),
-  Scenario(
-    'F04',
-    'ໃບບິນຕົວຢ່າງ',
-    'Receipt preview',
-    'ตัวอย่างใบเสร็จ',
-    SamplePattern.notice,
-  ),
-  Scenario(
-    'F05',
-    'ປະຫວັດໃບບິນ',
-    'Receipt history',
-    'ประวัติใบเสร็จ',
-    SamplePattern.list,
-  ),
+  Scenario('F02–03', 'ຊຳລະເງິນ', 'Checkout and tenders', 'ชำระเงินและวิธีชำระ'),
+  Scenario('F04', 'ໃບບິນຕົວຢ່າງ', 'Receipt preview', 'ตัวอย่างใบเสร็จ'),
+  Scenario('F05', 'ປະຫວັດໃບບິນ', 'Receipt history', 'ประวัติใบเสร็จ'),
   Scenario(
     'F06',
     'ຄືນເງິນເຕັມຈຳນວນ',
     'Full refund',
     'คืนเงินเต็มจำนวน',
-    SamplePattern.approval,
     ownerOnly: true,
   ),
-  Scenario('F07', 'ເປີດກະ', 'Open shift', 'เปิดกะ', SamplePattern.form),
-  Scenario(
-    'F08',
-    'ເງິນສົດເຂົ້າອອກ',
-    'Cash movement',
-    'เงินสดเข้าออก',
-    SamplePattern.form,
-  ),
-  Scenario('F09', 'ປິດກະ', 'Close shift', 'ปิดกะ', SamplePattern.form),
+  Scenario('F07', 'ເປີດກະ', 'Open shift', 'เปิดกะ'),
+  Scenario('F08', 'ເງິນສົດເຂົ້າອອກ', 'Cash movement', 'เงินสดเข้าออก'),
+  Scenario('F09', 'ປິດກະ', 'Close shift', 'ปิดกะ'),
 ];
 
 const printerExamples = [
-  Scenario(
-    'P01',
-    'ລາຍຊື່ເຄື່ອງພິມ',
-    'Printers',
-    'เครื่องพิมพ์',
-    SamplePattern.print,
-  ),
-  Scenario(
-    'P02',
-    'ຕັ້ງຄ່າເຄື່ອງພິມ',
-    'Printer setup',
-    'ตั้งค่าเครื่องพิมพ์',
-    SamplePattern.print,
-  ),
-  Scenario(
-    'P03',
-    'ເສັ້ນທາງການພິມ',
-    'Print routes',
-    'เส้นทางการพิมพ์',
-    SamplePattern.list,
-  ),
-  Scenario('P04', 'ຄິວພິມ', 'Print queue', 'คิวพิมพ์', SamplePattern.print),
+  Scenario('P01', 'ລາຍຊື່ເຄື່ອງພິມ', 'Printers', 'เครื่องพิมพ์'),
+  Scenario('P02', 'ຕັ້ງຄ່າເຄື່ອງພິມ', 'Printer setup', 'ตั้งค่าเครื่องพิมพ์'),
+  Scenario('P03', 'ເສັ້ນທາງການພິມ', 'Print routes', 'เส้นทางการพิมพ์'),
+  Scenario('P04', 'ຄິວພິມ', 'Print queue', 'คิวพิมพ์'),
 ];
 
 const ownerExamples = [
@@ -1094,16 +1364,9 @@ const ownerExamples = [
     'ກວດຄຳຂໍອະນຸມັດ',
     'Review approval',
     'ตรวจสอบคำขออนุมัติ',
-    SamplePattern.approval,
     ownerOnly: true,
   ),
-  Scenario(
-    'O03',
-    'ສະຖານະການດຳເນີນງານ',
-    'Live operations',
-    'สถานะการทำงาน',
-    SamplePattern.sync,
-  ),
+  Scenario('O03', 'ສະຖານະການດຳເນີນງານ', 'Live operations', 'สถานะการทำงาน'),
   ...financeExamples,
   ...printerExamples,
 ];
@@ -1114,68 +1377,49 @@ const managementExamples = [
     'ໝວດ ແລະ ຕົວເລືອກ',
     'Categories and modifiers',
     'หมวดหมู่และตัวเลือก',
-    SamplePattern.list,
   ),
-  Scenario(
-    'B05',
-    'ຈຸດກຽມອາຫານ',
-    'Station administration',
-    'จัดการสถานี',
-    SamplePattern.list,
-  ),
-  Scenario('B06', 'ພະນັກງານ', 'Employees', 'พนักงาน', SamplePattern.list),
+  Scenario('B05', 'ຈຸດກຽມອາຫານ', 'Station administration', 'จัดการสถานี'),
+  Scenario('B06', 'ພະນັກງານ', 'Employees', 'พนักงาน'),
   Scenario(
     'B07',
     'ອຸປະກອນ ແລະ ຈຸດຂາຍ',
     'Devices and registers',
     'อุปกรณ์และจุดขาย',
-    SamplePattern.list,
   ),
   Scenario(
     'B08',
     'ຈັດການການພິມ',
     'Printer administration',
     'จัดการเครื่องพิมพ์',
-    SamplePattern.print,
   ),
   Scenario(
     'B09',
     'ນຳເຂົ້າ ແລະ ສົ່ງອອກ',
     'Import and export',
     'นำเข้าและส่งออก',
-    SamplePattern.notice,
   ),
   Scenario(
     'B10',
     'ລາຍງານ ແລະ ທຸລະກຳ',
     'Reports and transactions',
     'รายงานและธุรกรรม',
-    SamplePattern.list,
   ),
 ];
 
 const backOfficeExamples = [
-  Scenario(
-    'B11',
-    'ຕັ້ງຄ່າຮ້ານ',
-    'Business settings',
-    'ตั้งค่าธุรกิจ',
-    SamplePattern.form,
-  ),
+  Scenario('B11', 'ຕັ້ງຄ່າຮ້ານ', 'Business settings', 'ตั้งค่าธุรกิจ'),
   Scenario(
     'B12',
     'ກິດຈະກຳ ແລະ ການອະນຸມັດ',
     'Activity and approvals',
     'กิจกรรมและการอนุมัติ',
-    SamplePattern.approval,
   ),
-  Scenario('B13', 'ໂມດູນ', 'Modules', 'โมดูล', SamplePattern.list),
+  Scenario('B13', 'ໂມດູນ', 'Modules', 'โมดูล'),
   Scenario(
     'B14',
     'ຊ່ວຍເຫຼືອ ແລະ ຂໍ້ມູນ',
     'Support and data',
     'ความช่วยเหลือและข้อมูล',
-    SamplePattern.notice,
   ),
 ];
 
@@ -1188,7 +1432,8 @@ class ScenarioList extends StatelessWidget {
 }
 
 class ScenarioMenu extends StatelessWidget {
-  const ScenarioMenu({super.key, required this.items});
+  const ScenarioMenu({super.key, required this.items, this.onLocale});
+  final ValueChanged<Locale>? onLocale;
   final List<Scenario> items;
 
   @override
@@ -1201,7 +1446,7 @@ class ScenarioMenu extends StatelessWidget {
             title: Text(item.title(context)),
             minTileHeight: PosLayout.target,
             trailing: const Icon(LucideIcons.chevronRight, size: 18),
-            onTap: () => showScenario(context, item),
+            onTap: () => showScenario(context, item, onLocale: onLocale),
           ),
           if (index < items.length - 1) const Divider(height: 1),
         ],
@@ -1210,249 +1455,81 @@ class ScenarioMenu extends StatelessWidget {
   );
 }
 
-Future<void> showScenario(BuildContext context, Scenario item) =>
-    posBottomSheet<void>(
-      context,
-      item.title(context),
-      (context) => _ScenarioBody(item),
-    );
-
-class _ScenarioBody extends StatefulWidget {
-  const _ScenarioBody(this.item);
-  final Scenario item;
-  @override
-  State<_ScenarioBody> createState() => _ScenarioBodyState();
-}
-
-class _ScenarioBodyState extends State<_ScenarioBody> {
-  bool _locked = false;
-  String? _selected;
-  final _form = GlobalKey<FormState>();
-
-  @override
-  Widget build(BuildContext context) {
-    final preview = context.tr(
-      'ຕົວຢ່າງເທົ່ານັ້ນ',
-      'Preview only',
-      'ตัวอย่างเท่านั้น',
-    );
-    final review = context.tr('ກວດກາ', 'Review', 'ตรวจสอบ');
-    final rows = switch (widget.item.id) {
-      'A01' => [
-        context.tr('ເຈົ້າຂອງ', 'Owner', 'เจ้าของ'),
-        context.tr('ພະນັກງານ', 'Employee', 'พนักงาน'),
-      ],
-      'A06' => [
-        context.tr(
-          'ວຽງຈັນ · ຮ້ານຫຼັກ',
-          'Vientiane · Main store',
-          'เวียงจันทน์ · ร้านหลัก',
-        ),
-      ],
-      'K04' => [
-        context.tr('ສຽງແຈ້ງເຕືອນ', 'Order sound', 'เสียงแจ้งเตือน'),
-        context.tr('ເປີດໜ້າຈໍໄວ້', 'Keep screen awake', 'เปิดหน้าจอค้างไว้'),
-      ],
-      'F05' => [
-        '#R-0041 · ${context.lak(85000)}',
-        '#R-0042 · ${context.lak(130000)}',
-      ],
-      'B04' => [
-        context.label(MenuGroup.food.label),
-        context.label(MenuGroup.drinks.label),
-      ],
-      'B05' || 'P03' => [
-        context.tr('ຄົວ', 'Kitchen', 'ครัว'),
-        context.tr('ບານ້ຳ', 'Bar', 'บาร์'),
-        context.tr('ຄາເຟ່', 'Cafe', 'คาเฟ่'),
-      ],
-      'B06' => [
-        context.tr('ນ້ອຍ · ພະນັກງານ', 'Noi · Staff', 'น้อย · พนักงาน'),
-        context.tr('ດາວ · ຄົວ', 'Dao · Kitchen', 'ดาว · ครัว'),
-      ],
-      'B07' => [
-        context.tr('ເຄື່ອງ 01', 'Register 01', 'เครื่อง 01'),
-        context.tr('ຈໍຄົວ 01', 'Kitchen display 01', 'จอครัว 01'),
-      ],
-      'B10' => [
-        context.tr('ຍອດຂາຍ', 'Sales', 'ยอดขาย'),
-        context.tr('ວິທີຊຳລະ', 'Tenders', 'วิธีชำระ'),
-      ],
-      'B13' => [
-        context.tr('ໜ້າຂາຍ', 'POS', 'หน้าขาย'),
-        context.tr('ຈໍຄົວ', 'Kitchen Display', 'จอครัว'),
-      ],
-      _ => [
-        context.tr('ສາລາ 05 · #0125', 'Sala 05 · #0125', 'ศาลา 05 · #0125'),
-        'VIP · #0126',
-      ],
-    };
-    final fields = switch (widget.item.id) {
-      'A03' || 'B11' => [
-        context.tr('ຊື່ຮ້ານ', 'Business name', 'ชื่อธุรกิจ'),
-        context.tr('ຊື່ສາຂາ', 'Store name', 'ชื่อสาขา'),
-        context.tr('ເຂດເວລາ', 'Time zone', 'เขตเวลา'),
-      ],
-      'S07' => [context.tr('ຊື່ບິນໃໝ່', 'New ticket name', 'ชื่อบิลใหม่')],
-      'F07' => [context.tr('ເງິນທອນເປີດກະ', 'Opening float', 'เงินทอนเปิดกะ')],
-      'F08' => [
-        context.tr('ຈຳນວນເງິນ', 'Amount', 'จำนวนเงิน'),
-        context.tr('ເຫດຜົນ', 'Reason', 'เหตุผล'),
-      ],
-      _ => [context.tr('ເງິນສົດທີ່ນັບໄດ້', 'Counted cash', 'เงินสดที่นับได้')],
-    };
-    final notice = switch (widget.item.id) {
-      'A02' => context.tr(
-        'ກວດອີເມວ · ເຂົ້າລະບົບ · ກູ້ບັນຊີ',
-        'Verify email · Sign in · Recover account',
-        'ยืนยันอีเมล · เข้าสู่ระบบ · กู้บัญชี',
-      ),
-      'A04' => context.tr(
-        'ລະຫັດເຊີນໃຊ້ໄດ້ຄັ້ງດຽວ',
-        'One-time device invitation',
-        'คำเชิญอุปกรณ์แบบใช้ครั้งเดียว',
-      ),
-      'F01' =>
-        '${context.tr('ຍັງບໍ່ຈ່າຍ', 'Unpaid', 'ยังไม่ชำระ')} · ${context.lak(130000)}',
-      'F04' => '#R-0042 · ${context.lak(130000)}',
-      'B09' => context.tr(
-        'ເລືອກໄຟລ໌ · ຈັບຄູ່ຖັນ · ກວດຂໍ້ມູນ',
-        'Choose file · Map columns · Validate rows',
-        'เลือกไฟล์ · จับคู่คอลัมน์ · ตรวจสอบข้อมูล',
-      ),
-      _ => context.tr(
-        'ສົ່ງອອກຂໍ້ມູນ · ສະຖານະສຳຮອງ',
-        'Data export · Backup status',
-        'ส่งออกข้อมูล · สถานะสำรอง',
-      ),
-    };
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Text(preview, style: Theme.of(context).textTheme.labelLarge),
-        const SizedBox(height: PosSpace.md),
-        switch (widget.item.pattern) {
-          SamplePattern.payment => const PosPaymentSelector(total: 130000),
-          SamplePattern.pin => SizedBox(
-            width: 260,
-            child: PosPinPad(
-              rateLimited: _locked,
-              onComplete: (_) => setState(() => _locked = true),
+Future<void> showScenario(
+  BuildContext context,
+  Scenario item, {
+  ValueChanged<Locale>? onLocale,
+}) => posBottomSheet<void>(
+  context,
+  item.title(context),
+  (_) => PreviewStack([
+    Text(context.label(previewOnly)),
+    switch (item.id) {
+      'A01' => PreviewStack([
+        const PreviewHeading('Kanghan Valley'),
+        if (onLocale != null)
+          PreviewChoices(
+            label: context.tr('ພາສາ', 'Language', 'ภาษา'),
+            options: const [('lo', 'ລາວ'), ('en', 'English'), ('th', 'ไทย')],
+            value: Localizations.localeOf(context).languageCode,
+            onChange: (value) => onLocale(Locale(value)),
+          ),
+        for (final (index, label) in [
+          (
+            1,
+            context.tr(
+              'ເຂົ້າໃຊ້ສຳລັບເຈົ້າຂອງ',
+              'Owner entry',
+              'เข้าใช้งานสำหรับเจ้าของ',
             ),
           ),
-          SamplePattern.sync => Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              for (final status in PosSync.values)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: PosSpace.md),
-                  child: PosSyncIndicator(
-                    status,
-                    lastUpdated: status == PosSync.stale ? '14:32' : null,
-                  ),
-                ),
-            ],
-          ),
-          SamplePattern.print => PosPrinterCard(
-            name: context.tr(
-              'ເຄື່ອງພິມໜ້າຮ້ານ',
-              'Counter printer',
-              'เครื่องพิมพ์หน้าเคาน์เตอร์',
-            ),
-            profile: '80 mm',
-            route: context.tr('ໃບບິນ', 'Receipt', 'ใบเสร็จ'),
-            dispatcher: 'Register 01',
-            lastSeen: '14:32',
-            status: PosStatusChip(
-              context.tr(
-                'ລໍກວດໃບພິມ',
-                'Check physical output',
-                'ตรวจสอบกระดาษที่พิมพ์',
-              ),
-              PosTone.warning,
+          (
+            3,
+            context.tr(
+              'ເຂົ້າໃຊ້ສຳລັບພະນັກງານ',
+              'Employee entry',
+              'เข้าใช้งานสำหรับพนักงาน',
             ),
           ),
-          SamplePattern.approval => Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Text(
-                context.tr(
-                  'ສາລາ 05 · #0125 · ຮອບ 2',
-                  'Sala 05 · #0125 · Round 2',
-                  'ศาลา 05 · #0125 · รอบ 2',
-                ),
-              ),
-              const SizedBox(height: PosSpace.md),
-              PosButton(
-                review,
-                kind: PosButtonKind.destructive,
-                onPressed: () => posConfirmDialog(
-                  context,
-                  widget.item.title(context),
-                  destructive: true,
-                ),
-              ),
-            ],
+        ])
+          PosButton(
+            label,
+            onPressed: () => showScenario(context, staffExamples[index]),
           ),
-          SamplePattern.list => Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Wrap(
-                spacing: PosSpace.sm,
-                children: [
-                  for (final row in rows)
-                    ChoiceChip(
-                      label: Text(row),
-                      selected: _selected == row,
-                      onSelected: (_) => setState(() => _selected = row),
-                    ),
-                ],
-              ),
-              const SizedBox(height: PosSpace.md),
-              PosButton(
-                review,
-                onPressed: _selected == null
-                    ? null
-                    : () => posConfirmDialog(context, _selected!),
-              ),
-            ],
-          ),
-          SamplePattern.form => Form(
-            key: _form,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                for (final field in fields)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: PosSpace.md),
-                    child: PosTextField(
-                      label: field,
-                      validator: (value) => (value ?? '').trim().isEmpty
-                          ? context.tr(
-                              'ຕ້ອງປ້ອນຂໍ້ມູນ',
-                              'Required',
-                              'จำเป็นต้องกรอก',
-                            )
-                          : null,
-                    ),
-                  ),
-                PosButton(
-                  review,
-                  onPressed: () {
-                    if (_form.currentState!.validate()) {
-                      posConfirmDialog(context, widget.item.title(context));
-                    }
-                  },
-                ),
-              ],
-            ),
-          ),
-          SamplePattern.notice => PosPanel(child: Text(notice)),
-        },
-      ],
-    );
-  }
-}
+      ]),
+      'A02' => const OwnerAuthPreview(),
+      'A04' => const ActivationPreview(),
+      'A05' => const PinPreview(),
+      'S07' ||
+      'S08' ||
+      'S09' ||
+      'S10' ||
+      'S11' ||
+      'S12' => TicketWorkflowPreview(item.id),
+      'F05' => const ReceiptHistoryPreview(
+        granted: true,
+        owner: true,
+        embedded: true,
+      ),
+      'F01' ||
+      'F02–03' ||
+      'F04' ||
+      'F06' ||
+      'F07' ||
+      'F08' ||
+      'F09' => FinancePreview(item.id),
+      'P01' ||
+      'P02' ||
+      'P03' ||
+      'P04' ||
+      'B08' => PrinterWorkflowPreview(item.id),
+      'O05' => const ApprovalsPreview(embedded: true),
+      'B09' => const ImportPreview(),
+      'B10' => const ReportsPreview(transactions: true),
+      _ => AdminDetailsPreview(item.id),
+    },
+  ]),
+);
 
 class ComponentExamples extends StatefulWidget {
   const ComponentExamples({super.key});
@@ -1476,6 +1553,27 @@ class _ComponentExamplesState extends State<ComponentExamples> {
           spacing: PosSpace.sm,
           runSpacing: PosSpace.sm,
           children: [
+            PosIconButton(
+              LucideIcons.refreshCw,
+              context.tr('ໂຫຼດຕົວຢ່າງຄືນ', 'Refresh sample', 'รีเฟรชตัวอย่าง'),
+              kind: PosButtonKind.secondary,
+              busy: _busy,
+              onPressed: () async {
+                setState(() => _busy = true);
+                await Future<void>.delayed(const Duration(milliseconds: 600));
+                if (mounted) setState(() => _busy = false);
+              },
+            ),
+            PosIconButton(
+              LucideIcons.trash2,
+              context.tr('ລຶບໃນຕົວຢ່າງ', 'Delete sample', 'ลบตัวอย่าง'),
+              kind: PosButtonKind.destructive,
+              onPressed: () => posConfirmDialog(
+                context,
+                context.tr('ລຶບໃນຕົວຢ່າງ', 'Delete sample', 'ลบตัวอย่าง'),
+                destructive: true,
+              ),
+            ),
             PosButton(
               context.tr('ຫຼັກ', 'Primary', 'ปุ่มหลัก'),
               busy: _busy,

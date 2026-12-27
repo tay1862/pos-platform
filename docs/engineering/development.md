@@ -69,3 +69,9 @@ The Android APK is written to `apps/mobile/build/app/outputs/flutter-apk/app-rel
 ## CI and review
 
 [Foundation CI](../../.github/workflows/foundation.yml) runs on pull requests and can be triggered manually in GitHub. Its jobs cover local-equivalent Rust and PostgreSQL checks, contract validation, Flutter tests, Android and web builds, the unsigned iOS simulator compile, and lockfile and Git-history scans. The Android and web outputs are test artifacts. Run the [Foundation evidence checklist](../qa/FND-01.md) against the change and record real results in the task report. Blueprint §15 defines the later migration, compatibility, permission, security, performance, physical testing and release gates.
+
+### Gallery compact density
+
+FND-02 adopts the owner-approved compact visual density. Shared `PosCompact` tokens control typography, spacing, icon glyphs, strokes and card/table sizing. Standard phone Sales shows a three-column, four-row grid of 12 equal synthetic product tiles at 390 × 844. Narrow or enlarged-text layouts reflow and scroll. Desktop catalog rows have a 48–52 dp height, show station routing, and switch to a readable list at larger text sizes. Actionable targets stay at least 48 dp. OS text scaling stays enabled.
+
+The fixture uses illustrative variants and is not the confirmed restaurant menu. **Photo credits** on Sales lists the source, license, crop and reuse information. Run Flutter with `--suppress-analytics` and disable analytics in the SDK configuration before unattended builds or tests. The Foundation workflow enforces this for package checks, Android and iOS build commands.

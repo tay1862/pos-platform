@@ -7,6 +7,11 @@ on:
 permissions:
   contents: read
 
+env:
+  CI: "true"
+  FLUTTER_SUPPRESS_ANALYTICS: "true"
+  DART_SUPPRESS_ANALYTICS: "true"
+
 jobs:
   server-and-contracts:
     runs-on: ubuntu-24.04
@@ -55,21 +60,24 @@ jobs:
           java-version: "21.0.13.1+2"
       - name: Flutter formatting, analysis and widget tests
         run: |
+          flutter --suppress-analytics config --no-analytics
+          dart --disable-analytics
+          dart format --output=none --set-exit-if-changed packages/localization/lib
           for app in packages/design_system apps/mobile apps/backoffice; do
             (
               cd "$app"
-              flutter pub get --enforce-lockfile
+              flutter --suppress-analytics pub get --enforce-lockfile
               dart format --output=none --set-exit-if-changed lib test
-              flutter analyze --no-pub
-              flutter test --no-pub
+              flutter --suppress-analytics analyze --no-pub
+              flutter --suppress-analytics test --no-pub
             )
           done
       - name: Build the Android test APK
         working-directory: apps/mobile
-        run: flutter build apk --release --no-pub
+        run: flutter --suppress-analytics build apk --release --no-pub
       - name: Build the Back Office web output
         working-directory: apps/backoffice
-        run: flutter build web --release --no-pub --no-web-resources-cdn
+        run: flutter --suppress-analytics build web --release --no-pub --no-web-resources-cdn
       - name: Verify the builds preserve committed configuration
         run: git diff --exit-code
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -99,8 +107,9 @@ jobs:
         working-directory: apps/mobile
         run: |
           xcodebuild -version
-          flutter pub get --enforce-lockfile
-          flutter build ios --simulator --debug --no-codesign --no-pub
+          flutter --suppress-analytics config --no-analytics
+          flutter --suppress-analytics pub get --enforce-lockfile
+          flutter --suppress-analytics build ios --simulator --debug --no-codesign --no-pub
 
   security:
     runs-on: ubuntu-24.04
@@ -131,5 +140,6 @@ jobs:
           osv-scanner scan source \
             --lockfile server/Cargo.lock \
             --lockfile apps/mobile/pubspec.lock \
+            --lockfile packages/design_system/pubspec.lock \
             --lockfile apps/backoffice/pubspec.lock \
             --lockfile tests/integration/requirements.txt
