@@ -282,6 +282,19 @@ class SyntheticLocalStore {
     if (row == null) throw StateError('No active draft in this scope');
   }
 
+  Future<({String? ticketId, String? newName})> draftTarget(
+    String draftId,
+  ) async {
+    final row = await _db.customSelect(
+      "SELECT target_ticket_id,new_ticket_name FROM local_drafts WHERE $_where AND draft_id=? AND state='DRAFT'",
+      variables: [...scope._variables, Variable<String>(_checkedId(draftId))],
+    ).getSingle();
+    return (
+      ticketId: row.readNullable<String>('target_ticket_id'),
+      newName: row.readNullable<String>('new_ticket_name'),
+    );
+  }
+
   Future<void> setDraftTarget(
     String draftId, {
     String? ticketId,
