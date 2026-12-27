@@ -2,9 +2,11 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:pos_mobile/main.dart';
 
 void main() {
-  testWidgets('renders the mobile bootstrap', (tester) async {
+  testWidgets('Entry point renders the Lao gallery', (tester) async {
     await tester.pumpWidget(const App());
-    expect(find.text('Kanghan Valley POS'), findsOneWidget);
+    await tester.pumpAndSettle();
+    expect(find.text('Kanghan Valley'), findsOneWidget);
+    expect(find.text('ແກລເລີຣີຕົວຢ່າງ'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 }

@@ -43,7 +43,7 @@ The PostgreSQL test requires a working Docker daemon. It creates a uniquely name
 ## Flutter
 
 ```sh
-for app in apps/mobile apps/backoffice; do
+for app in packages/design_system apps/mobile apps/backoffice; do
   (
     cd "$app"
     flutter pub get --enforce-lockfile
@@ -53,7 +53,7 @@ for app in apps/mobile apps/backoffice; do
   )
 done
 (cd apps/mobile && flutter build apk --release --no-pub)
-(cd apps/backoffice && flutter build web --release --no-pub)
+(cd apps/backoffice && flutter build web --release --no-pub --no-web-resources-cdn)
 ```
 
 On macOS, select the pinned Xcode and run the simulator build from the repository root.

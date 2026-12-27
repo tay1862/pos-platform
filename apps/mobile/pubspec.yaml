@@ -8,7 +8,8 @@ environment:
   flutter: 3.50.4
 
 dependencies:
-  material_ui: 1.14.0
+  pos_design_system:
+    path: ../../packages/design_system
   flutter:
     sdk: flutter
 
