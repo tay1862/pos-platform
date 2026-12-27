@@ -36,7 +36,9 @@ class LanPrinterCandidate {
     if (parts.length != 4 ||
         octets.any((x) => x == null || x < 0 || x > 255) ||
         parts.asMap().entries.any((e) => e.value != octets[e.key].toString())) {
-      throw ArgumentError('Enter the printer’s documented private IPv4 address.');
+      throw ArgumentError(
+        'Enter the printer’s documented private IPv4 address.',
+      );
     }
     final a = octets[0]!;
     final b = octets[1]!;
@@ -75,11 +77,8 @@ typedef DiagnosticSocketConnector = Future<Socket> Function(
   Duration timeout,
 );
 
-Future<Socket> _connect(
-  InternetAddress address,
-  int port,
-  Duration timeout,
-) => Socket.connect(address, port, timeout: timeout);
+Future<Socket> _connect(InternetAddress address, int port, Duration timeout) =>
+    Socket.connect(address, port, timeout: timeout);
 
 /// Explicit single attempt. The caller owns the actual hardware confirmation;
 /// all post-write outcomes, including successful flush, remain unconfirmed.
@@ -97,7 +96,7 @@ Future<DiagnosticResult> sendSyntheticLanSlip(
     socket = await connector(profile.address, profile.port, connectTimeout);
     // A possible asynchronous sink error is also handled by flush/close.
     final active = socket;
-    active.done.then<void>((_) {}, onError: (Object _, StackTrace __) {});
+    active.done.then<void>((_) {}, onError: (Object _, StackTrace _) {});
     offered = payload.length;
     active.add(payload);
     await active.flush().timeout(ioTimeout);
@@ -105,7 +104,8 @@ Future<DiagnosticResult> sendSyntheticLanSlip(
     return (
       outcome: DiagnosticOutcome.unconfirmed,
       bytesOffered: offered,
-      detail: 'Socket write completed; physically inspect the unique test slip.',
+      detail:
+          'Socket write completed; physically inspect the unique test slip.',
     );
   } catch (_) {
     return (
