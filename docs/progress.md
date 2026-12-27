@@ -8,15 +8,15 @@ The [Master Blueprint v1.0](blueprint/POS_Master_Blueprint_v1.0.md) is the appro
 |---|---|
 | GitHub `main` at audit | `950fd0b528f6699bacf250fd42e870c3f83dc883`. Two of 32 tasks VERIFIED: FND-01 and FND-02. The gallery and its interactions use synthetic data. [GitHub main](https://github.com/tay1862/pos-platform/tree/950fd0b528f6699bacf250fd42e870c3f83dc883) |
 | Combined development source reviewed | `b0b9ec0c64e5b91ee79cefe0f3d6fe9c2eb07749`, on the CORE-01 draft branch. It includes both Foundation software candidates and the migration layer. The original local FND-01 checkout was 10 commits behind GitHub main and is preserved. [CORE-01 PR](https://github.com/tay1862/pos-platform/pull/8) |
-| Active development | `core/core-02`, stacked on the verified CORE-01 branch. [CORE-02 PR](https://github.com/tay1862/pos-platform/pull/9) |
+| Active development | `core/core-02`, stacked on the verified CORE-01 branch. Source `093cc3d2e4b660e81e5634036e666ad5569967bc` passed the local regression suites. [CORE-02 PR](https://github.com/tay1862/pos-platform/pull/9) |
 | Development task counts at this checkpoint | 3 VERIFIED, 3 REVIEW, and 26 TODO. Pending physical evidence keeps Gate A open. |
 
 | Task | Development status | What has been demonstrated |
 |---|---|---|
 | FND-01 | VERIFIED | Clean foundation builds and hosted GitHub Actions, including the iOS simulator. [Evidence](qa/FND-01.md) |
 | FND-02 | VERIFIED | Shared Lao-first design system, interactive synthetic gallery and hosted builds/goldens. [Evidence](qa/FND-02.md) |
-| FND-03 | REVIEW | Native Drift cache, 157/5,000 fixtures, search, drafts, and software regression checks. Required physical device p95 and force-stop/reopen remain pending. [Evidence](qa/FND-03.md) · [Device procedure](qa/FND-03-device-check.md) |
-| FND-04 | REVIEW | Multilingual offline raster and diagnostic test build. Actual M804 protocol, Android/iPhone transport, and physical slip tests or an approved validated fallback remain pending. [Evidence](qa/FND-04.md) |
+| FND-03 | REVIEW | Native Drift cache, 157/5,000 fixtures, search, drafts, and software regression checks. Linux regression passed 10 SQLite and four Drift cases. Required physical device p95 and force-stop/reopen remain pending. [Evidence](qa/FND-03.md) · [Device procedure](qa/FND-03-device-check.md) |
+| FND-04 | REVIEW | Multilingual offline raster and diagnostic test build. Five Flutter raster regression tests passed on Linux. Actual M804 protocol, Android/iPhone transport, and physical slip tests or an approved validated fallback remain pending. [Evidence](qa/FND-04.md) |
 | CORE-01 | VERIFIED | Seven SQLx migrations, 69 tables, and PostgreSQL evidence for clean install, upgrade, composite scope, RLS, history, rollback and restore. [Evidence](qa/CORE-01.md) |
 | CORE-02 | REVIEW | Local PostgreSQL tests passed for Owner enrollment, passkey sign-in, cookies and scope, recovery, native activation and PIN, rotation and revocation, and Owner device administration. Independent security review is pending. [Evidence](qa/CORE-02.md) |
 | CORE-03 onward | TODO | CORE-03 depends on CORE-02 acceptance. Catalog, operations, finance, management and release follow the dependency graph in the backlog. |
