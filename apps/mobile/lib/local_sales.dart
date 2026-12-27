@@ -308,7 +308,9 @@ class _LocalSalesWorkspaceState extends State<LocalSalesWorkspace> {
           'Build: ${String.fromEnvironment('POS_BUILD_SHA', defaultValue: 'unrecorded')}',
         ),
         Text('Fixture products: $_fixtureSize'),
-        const Text('Switch fixture size; existing synthetic drafts are retained.'),
+        const Text(
+          'Switch fixture size; existing synthetic drafts are retained.',
+        ),
         for (final count in [157, 5000])
           PosButton(
             '$count products',
