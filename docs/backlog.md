@@ -16,8 +16,8 @@ Check each listed dependency and the relevant gate before implementation. Record
 |---|---|---|---|
 | [FND-01](qa/FND-01.md) | DevOps / none | Inspect environment; initialize monorepo, lock toolchains, local DB/Docker, CI, contracts/docs. Clean checkout builds and commands recorded. | VERIFIED |
 | [FND-02](qa/FND-02.md) | Flutter / FND-01 | Shared Flutter design system and interactive gallery. See the QA record for the rendered gallery and verified hosted test/build evidence; physical QA remains separate. | VERIFIED |
-| FND-03 | Flutter+QA / FND-02 | Local catalog 157 fixture, cached search/cart/Drift, release profiling; p95 local targets and kill/restart draft recovery. | TODO |
-| FND-04 | Flutter+QA / FND-01 | Identify M804 protocol; physical Android/iOS supported transport, Lao raster slip; document unsupported paths and fallback. | TODO |
+| [FND-03](qa/FND-03.md) | Flutter+QA / FND-02 | Local catalog 157 fixture, cached search/cart/Drift, release profiling; p95 local targets and kill/restart draft recovery. | REVIEW |
+| [FND-04](qa/FND-04.md) | Flutter+QA / FND-01 | Identify M804 protocol; physical Android/iOS supported transport, Lao raster slip; document unsupported paths and fallback. | REVIEW |
 | CORE-01 | Rust / FND-01 | Complete versioned PostgreSQL migrations, composite keys, RLS/runtime roles. Clean/upgrade and isolation tests. | TODO |
 | CORE-02 | Rust / CORE-01 | Owner auth/recovery, employee activation/PIN/session/revoke; verify one-time code, rate limits, secure rotation. | TODO |
 | CORE-03 | Rust / CORE-02 | Three roles, individual grants, station scope, exact approval, last owner; table-driven permission tests. | TODO |
@@ -60,3 +60,5 @@ Proceed through foundation and feasibility, core identity and catalog, operation
 | E Field and production | Staff UAT, compliance, supported hardware, server budget, monitoring, recovery/rollback, training and explicit owner sign-off |
 
 FND-01 and FND-02 (interactive gallery scope) are VERIFIED (see their acceptance records). FND-03 and FND-04 are eligible foundation tasks. Gate A remains open until local performance/draft durability and physical printer feasibility or approved alternative are verified. CORE-01 lists FND-01 as its task dependency and belongs to the subsequent core phase. Review gates govern phase progression. The test-only pilot uses synthetic data and keeps real sales in the existing system.
+
+**Owner-authorized development sequencing exception (2026-12-27, 19:16 Asia/Vientiane):** [decision recorded in issue #5](https://github.com/tay1862/pos-platform/issues/5#issuecomment-8120108241). Prepare and review software in dependency order now; consolidate real-device and printer tests later, then fix and retest any failures. This does not close Gate A, waive acceptance tests, mark FND-03/FND-04 VERIFIED, approve an unsupported transport, alter architecture, or authorize release. FND-03/FND-04 software evidence is under REVIEW; physical performance, real-device draft kill/reopen, actual printer output/compatibility and any necessary validated owner-approved fallback remain NOT_RUN. The current integration candidate remains a development-only foundation, not an operational POS.

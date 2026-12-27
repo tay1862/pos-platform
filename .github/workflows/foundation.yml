@@ -141,5 +141,7 @@ jobs:
             --lockfile server/Cargo.lock \
             --lockfile apps/mobile/pubspec.lock \
             --lockfile packages/design_system/pubspec.lock \
+            --lockfile packages/local_store/pubspec.lock \
+            --lockfile packages/printing/pubspec.lock \
             --lockfile apps/backoffice/pubspec.lock \
             --lockfile tests/integration/requirements.txt
