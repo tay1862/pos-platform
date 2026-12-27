@@ -5,6 +5,8 @@ on:
     paths:
       - 'packages/local_store/**'
       - 'tests/integration/fnd03_sqlite_*.py'
+      - 'apps/mobile/**'
+      - 'packages/design_system/**'
       - '.github/workflows/fnd03-local-store.yml'
 
 permissions:
@@ -61,6 +63,34 @@ jobs:
         run: |
           flutter --suppress-analytics analyze --no-pub
           flutter --suppress-analytics test --no-pub --reporter expanded
+      - name: Format and test shared gallery without changing its lock
+        working-directory: packages/design_system
+        run: |
+          flutter --suppress-analytics pub get --enforce-lockfile
+          dart format lib test
+          flutter --suppress-analytics analyze --no-pub
+          flutter --suppress-analytics test --no-pub --reporter expanded
+      - name: Bootstrap native mobile dependency lock and test normal entry point
+        working-directory: apps/mobile
+        run: |
+          echo 'BOOTSTRAP ONLY: new local-store/path-provider dependencies need an actual resolved mobile lockfile.'
+          flutter --suppress-analytics pub get
+          dart format lib test
+          flutter --suppress-analytics analyze --no-pub
+          flutter --suppress-analytics test --no-pub --reporter expanded
+      - name: Upload mobile lock and formatted entry-point source for review
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: fnd03-mobile-integration-review
+          path: |
+            apps/mobile/pubspec.lock
+            apps/mobile/lib/
+            apps/mobile/test/
+            packages/design_system/lib/pos_design_system.dart
+            packages/design_system/lib/src/gallery.dart
+          if-no-files-found: warn
+          retention-days: 7
       - name: Upload bootstrap files for review (no automatic commit)
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
