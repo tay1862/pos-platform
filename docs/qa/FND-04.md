@@ -26,3 +26,8 @@ Official technical references:
 6. If exact M804 iPhone transport does not work and actual Android or LAN alternative is validated, obtain explicit owner approval for the alternate dispatcher before field rollout. No purchase or new printer inferred.
 
 No physical acceptance has occurred. FND-04 remains IN_PROGRESS/NOT_RUN for physical compatibility and blocks Gate A unless approved validated fallback. Do not report an Android/iOS or paper-slip pass from raster bytes or pairing alone.
+
+
+## Actual offline validation (12:46 Laos)
+
+[Run 52064277054](https://github.com/tay1862/pos-platform/actions/runs/52064277054) SUCCESS on exact `1db4e9f7720e6f0ac0631a77f9d279a372e86af0`. Pinned Flutter, committed lockfile, five Dart files formatted with zero changes, analyzer no issues. Five tests passed: MSB-first raster padding, bounded height and exact bytes, invalid pixel rejection, actual multilingual Flutter raster render at 384/512/576 dots, and explicit test-only identity/sequence validation. Private artifact 17958015771 SHA256 `8be3de032181e9362f765c693f9b6bf430eb7fba1710cd75a3d21a4f41626cb4`, 209530 bytes, checksum verified. Actual 576-dot PNG visually reviewed: Lao/Thai/English, kip, long wrapping, margins, NOT A SALE. Shared the actual rendered PNG with owner; not a photograph of physical paper. No physical printer transport, paper, cutter or drawer tested. Full Foundation draft skip removed, printing lockfile added to dependency scan, offline workflow now requires committed locked dependencies and strict format. Await exact full checks and actual hardware evidence. FND-04 remains IN_PROGRESS/physical NOT_RUN, no production.
