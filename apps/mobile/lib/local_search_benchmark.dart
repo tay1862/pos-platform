@@ -21,13 +21,15 @@ List<SearchCase> fixtureSearchCases(int fixtureCount) {
       (query: 'Coffee', expectedCount: drinks),
       (query: 'อาหาร', expectedCount: food),
       (
-        query: 'FIXTURE-${((round * 137 + 1) % fixtureCount).toString().padLeft(4, '0')}',
+        query:
+            'FIXTURE-${((round * 137 + 1) % fixtureCount).toString().padLeft(4, '0')}',
         expectedCount: 1,
       ),
       (query: '', expectedCount: fixtureCount),
       (query: 'NO-MATCH-QA-$round', expectedCount: 0),
       (
-        query: 'fixture-${((round * 53 + 2) % fixtureCount).toString().padLeft(4, '0')}',
+        query:
+            'fixture-${((round * 53 + 2) % fixtureCount).toString().padLeft(4, '0')}',
         expectedCount: 1,
       ),
     ],
