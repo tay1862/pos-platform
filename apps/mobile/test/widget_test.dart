@@ -1,4 +1,5 @@
 import 'dart:io';
+
 import 'package:flutter/widgets.dart';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -8,19 +9,32 @@ import 'package:pos_mobile/local_sales.dart';
 import 'package:pos_mobile/main.dart';
 
 void main() {
-  testWidgets('Entry point renders actual cached Lao catalog and retained draft',
+  testWidgets(
+    'Entry point renders actual cached Lao catalog and retained draft',
     (tester) async {
-      final dir = await tester.runAsync(() => Directory.systemTemp.createTemp('pos-app-test-'));
-      final scope = LocalScope('20000000-0000-4000-8000-000000000001',
-        '20000000-0000-4000-8000-000000000002', '20000000-0000-4000-8000-000000000003');
+      final dir = await tester.runAsync(
+        () => Directory.systemTemp.createTemp('pos-app-test-'),
+      );
+      final scope = LocalScope(
+        '20000000-0000-4000-8000-000000000001',
+        '20000000-0000-4000-8000-000000000002',
+        '20000000-0000-4000-8000-000000000003',
+      );
       const draft = '20000000-0000-4000-8000-000000000004';
       final session = await tester.runAsync(() async {
-        final store = SyntheticLocalStore.open(File('${dir!.path}/fixture.sqlite'), scope);
+        final store = SyntheticLocalStore.open(
+          File('${dir!.path}/fixture.sqlite'),
+          scope,
+        );
         await store.ensureCatalog(157);
         await store.resumeOrCreateDraft(draft);
         final product = (await store.search('fixture-0001')).single;
-        await store.addLine(draftId: draft, lineId: '20000000-0000-4000-8000-000000000005',
-          productId: product.id, quantity: 2);
+        await store.addLine(
+          draftId: draft,
+          lineId: '20000000-0000-4000-8000-000000000005',
+          productId: product.id,
+          quantity: 2,
+        );
         await store.setDraftTarget(draft, newName: 'ທົດລອງ 1');
         return LocalSalesSession.open(store, draft, 157);
       });
@@ -43,5 +57,6 @@ void main() {
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pumpAndSettle();
-    });
+    },
+  );
 }
