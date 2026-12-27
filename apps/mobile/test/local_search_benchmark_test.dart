@@ -1,6 +1,8 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:pos_local_store/pos_local_store.dart';
 import 'package:pos_mobile/local_performance.dart';
 import 'package:pos_mobile/local_search_benchmark.dart';
 
@@ -50,5 +52,34 @@ void main() {
     expect(data['p95_ms'], 1.234);
     expect(data['complete'], isFalse);
     expect(data['kind'], 'synthetic_automated_search_to_framework_frame');
+  });
+
+  test('all 240 cases match the actual native scoped fixture store', () async {
+    final temp = await Directory.systemTemp.createTemp('qa-benchmark-cases-');
+    final store = SyntheticLocalStore.open(
+      File('${temp.path}/fixture.sqlite'),
+      LocalScope(
+        '31000000-0000-4000-8000-000000000001',
+        '31000000-0000-4000-8000-000000000002',
+        '31000000-0000-4000-8000-000000000003',
+      ),
+    );
+    try {
+      for (final size in [157, 5000]) {
+        await store.ensureCatalog(size);
+        final completed = await runFixtureSearchCases(
+          fixtureSearchCases(size),
+          (testCase) async {
+            final actual = await store.search(testCase.query);
+            expect(actual.length, testCase.expectedCount, reason: testCase.query);
+            return true;
+          },
+        );
+        expect(completed, 120);
+      }
+    } finally {
+      await store.close();
+      await temp.delete(recursive: true);
+    }
   });
 }
