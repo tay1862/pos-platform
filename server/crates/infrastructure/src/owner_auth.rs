@@ -13,6 +13,8 @@ use uuid::Uuid;
 use webauthn_rs::prelude::*;
 use zeroize::Zeroizing;
 
+pub mod devices;
+
 pub const ACCESS_SECONDS: i32 = 900;
 const FAMILY_SECONDS: i32 = 30 * 24 * 60 * 60;
 

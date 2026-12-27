@@ -79,7 +79,7 @@ def main():
         ],
         env=env,
     ))
-    print("PASS CORE-02 password, passkey, web scope, refresh rotation, CSRF, and logout")
+    print("PASS CORE-02 Owner passkey, web scope and rotation, CSRF and step-up, device issue and revoke")
 
 
 if __name__ == "__main__":

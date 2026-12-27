@@ -259,6 +259,11 @@ impl RequestContext {
                 "SCOPE_DENIED",
                 "auth.device_scope_denied",
             ),
+            AuthError::ReauthenticationRequired => (
+                StatusCode::FORBIDDEN,
+                "REAUTHENTICATION_REQUIRED",
+                "auth.device_reauthentication_required",
+            ),
             AuthError::RateLimited { .. } => (
                 StatusCode::TOO_MANY_REQUESTS,
                 "RATE_LIMITED",

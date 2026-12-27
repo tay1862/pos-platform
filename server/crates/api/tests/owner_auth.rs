@@ -3,7 +3,7 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-use argon2::{Argon2, password_hash::PasswordHasher};
+use argon2::{Algorithm, Argon2, Params, Version, password_hash::PasswordHasher};
 use axum::{
     Router,
     body::{Body, to_bytes},
@@ -34,6 +34,11 @@ const LOGOUT: &str = "/v1/auth/logout";
 const ME: &str = "/v1/me";
 const SELECT_STORE: &str = "/v1/auth/select-store";
 const REFRESH: &str = "/v1/auth/refresh";
+const ACTIVATE: &str = "/v1/auth/activate";
+const ACTIVATION_CODES: &str = "/v1/activation-codes";
+const DEVICES: &str = "/v1/devices";
+const DEVICE_PIN: &str = "516209";
+const DEVICE_PEPPER: [u8; 32] = [12; 32];
 
 #[derive(Clone, Default)]
 struct Mail(Arc<Mutex<Option<String>>>);
@@ -185,6 +190,185 @@ fn read_cookie<'a>(reply: &'a Reply, name: &str, age: Option<i32>) -> &'a str {
     header.split(';').next().unwrap()
 }
 
+async fn seed_employee(admin: &PgPool, tenant: Uuid, store: Uuid) -> Uuid {
+    let (user, member) = (Uuid::new_v4(), Uuid::new_v4());
+    sqlx::query("INSERT INTO pos.users (id, status) VALUES ($1, 'ACTIVE')")
+        .bind(user)
+        .execute(admin)
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO pos.memberships (tenant_id, id, user_id, role, display_name, status)
+                VALUES ($1, $2, $3, 'STAFF', 'Synthetic employee', 'ACTIVE')",
+    )
+    .bind(tenant)
+    .bind(member)
+    .bind(user)
+    .execute(admin)
+    .await
+    .unwrap();
+    sqlx::query("INSERT INTO pos.store_memberships (tenant_id, store_id, membership_id) VALUES ($1, $2, $3)")
+        .bind(tenant).bind(store).bind(member).execute(admin).await.unwrap();
+    let verifier = Argon2::new_with_secret(
+        &DEVICE_PEPPER,
+        Algorithm::Argon2id,
+        Version::V0x13,
+        Params::default(),
+    )
+    .unwrap()
+    .hash_password(DEVICE_PIN.as_bytes())
+    .unwrap()
+    .to_string();
+    sqlx::query("INSERT INTO pos.employee_credentials (tenant_id, membership_id, pin_verifier) VALUES ($1, $2, $3)")
+        .bind(tenant).bind(member).bind(verifier).execute(admin).await.unwrap();
+    member
+}
+
+async fn bearer_identity(app: &Router, access: &str) -> StatusCode {
+    app.clone()
+        .oneshot(
+            Request::get(ME)
+                .header(header::AUTHORIZATION, format!("Bearer {access}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap()
+        .status()
+}
+
+async fn exercise_devices(
+    app: &Router,
+    admin: &PgPool,
+    access: &str,
+    tenant: Uuid,
+    store: Uuid,
+    foreign: (Uuid, Uuid),
+) -> Uuid {
+    let member = seed_employee(admin, tenant, store).await;
+    let outsider = seed_employee(admin, foreign.0, foreign.1).await;
+    let foreign_device = Uuid::new_v4();
+    sqlx::query(
+        "INSERT INTO pos.devices (tenant_id, store_id, id, membership_id, name, platform, status)
+                 VALUES ($1, $2, $3, $4, 'Hidden handset', 'ios', 'ACTIVE')",
+    )
+    .bind(foreign.0)
+    .bind(foreign.1)
+    .bind(foreign_device)
+    .bind(outsider)
+    .execute(admin)
+    .await
+    .unwrap();
+    let issue = |target, origin| {
+        send(
+            app,
+            Method::POST,
+            ACTIVATION_CODES,
+            origin,
+            Some(access),
+            json!({"membership_id":target}),
+        )
+    };
+    assert_eq!(
+        issue(member, Some(OTHER_ORIGIN)).await.status,
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(
+        issue(outsider, Some(ORIGIN)).await.status,
+        StatusCode::FORBIDDEN
+    );
+    let invitation = issue(member, Some(ORIGIN)).await;
+    assert_eq!(
+        invitation.status,
+        StatusCode::CREATED,
+        "{}",
+        invitation.body
+    );
+    assert_eq!(invitation.body["data"]["expires_in"], 900);
+    let code = invitation.body["data"]["code"].as_str().unwrap();
+    let enrollment =
+        json!({"code":code, "pin":DEVICE_PIN, "platform":"android", "name":"Synthetic handset"});
+    let activated = send(app, Method::POST, ACTIVATE, None, None, enrollment.clone()).await;
+    assert_eq!(activated.status, StatusCode::CREATED, "{}", activated.body);
+    let identity = &activated.body["data"]["identity"];
+    assert_eq!(identity["membership_id"], json!(member));
+    assert_eq!(identity["store_id"], json!(store));
+    assert_eq!(
+        send(app, Method::POST, ACTIVATE, None, None, enrollment)
+            .await
+            .status,
+        StatusCode::UNAUTHORIZED
+    );
+    let device_id = Uuid::parse_str(identity["device_id"].as_str().unwrap()).unwrap();
+    let installation = activated.body["data"]["access_token"].as_str().unwrap();
+    assert_eq!(bearer_identity(app, installation).await, StatusCode::OK);
+    let list = send(
+        app,
+        Method::GET,
+        "/v1/devices?limit=1",
+        None,
+        Some(access),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(list.status, StatusCode::OK, "{}", list.body);
+    let devices = list.body["data"]["devices"].as_array().unwrap();
+    assert_eq!(devices.len(), 1);
+    assert_eq!(devices[0]["id"], identity["device_id"]);
+    assert_eq!(list.body["data"]["next"], Value::Null);
+    let hidden = format!("{DEVICES}/{foreign_device}/revoke");
+    assert_eq!(
+        send(
+            app,
+            Method::POST,
+            &hidden,
+            Some(ORIGIN),
+            Some(access),
+            Value::Null
+        )
+        .await
+        .status,
+        StatusCode::FORBIDDEN
+    );
+    let revoke = format!("{DEVICES}/{device_id}/revoke");
+    for _ in 0..2 {
+        let reply = send(
+            app,
+            Method::POST,
+            &revoke,
+            Some(ORIGIN),
+            Some(access),
+            Value::Null,
+        )
+        .await;
+        assert_eq!(reply.status, StatusCode::OK, "{}", reply.body);
+        assert_eq!(reply.body["data"]["status"], "device_revoked");
+    }
+    assert_eq!(
+        bearer_identity(app, installation).await,
+        StatusCode::UNAUTHORIZED
+    );
+    let native_refresh = json!({"refresh_token": activated.body["data"]["refresh_token"]});
+    assert_eq!(
+        send(app, Method::POST, REFRESH, None, None, native_refresh)
+            .await
+            .status,
+        StatusCode::UNAUTHORIZED
+    );
+    let revoked_sessions: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM pos.device_sessions WHERE device_id = $1 AND revoked_at IS NOT NULL",
+    )
+    .bind(device_id)
+    .fetch_one(admin)
+    .await
+    .unwrap();
+    assert_eq!(revoked_sessions, 1);
+    let events: i64 = sqlx::query_scalar("SELECT count(*) FROM pos.audit_events WHERE tenant_id = $1 AND action IN ('DEVICE_ACTIVATION_ISSUED', 'DEVICE_REVOKED')")
+        .bind(tenant).fetch_one(admin).await.unwrap();
+    assert_eq!(events, 2);
+    member
+}
+
 async fn exercise_scope_and_rotation(app: &Router, admin: &PgPool, user: Uuid, signed_in: &Reply) {
     let access = read_cookie(signed_in, "__Host-pos-owner", Some(900));
     let refresh = read_cookie(signed_in, "__Host-pos-owner-refresh", Some(2_592_000));
@@ -238,6 +422,28 @@ async fn exercise_scope_and_rotation(app: &Router, admin: &PgPool, user: Uuid, s
         .execute(admin)
         .await
         .unwrap();
+    let employee = exercise_devices(
+        app,
+        admin,
+        access,
+        tenant,
+        store,
+        (other_tenant, other_store),
+    )
+    .await;
+    sqlx::query("UPDATE pos_private.owner_web_families SET created_at = now() - INTERVAL '6 minutes' WHERE user_id = $1")
+        .bind(user).execute(admin).await.unwrap();
+    let stale = send(
+        app,
+        Method::POST,
+        ACTIVATION_CODES,
+        Some(ORIGIN),
+        Some(access),
+        json!({"membership_id":employee}),
+    )
+    .await;
+    assert_eq!(stale.status, StatusCode::FORBIDDEN, "{}", stale.body);
+    assert_eq!(stale.body["error"]["code"], "REAUTHENTICATION_REQUIRED");
     let mut current_scope = scope;
     current_scope["permission_epoch"] = json!(2);
     assert_eq!(
@@ -335,6 +541,19 @@ async fn exercise_scope_and_rotation(app: &Router, admin: &PgPool, user: Uuid, s
     .await;
     assert_eq!(reidentified.body["data"], current_scope);
 
+    let still_stale = send(
+        app,
+        Method::POST,
+        ACTIVATION_CODES,
+        Some(ORIGIN),
+        Some(current_access),
+        json!({"membership_id":employee}),
+    )
+    .await;
+    assert_eq!(
+        still_stale.body["error"]["code"],
+        "REAUTHENTICATION_REQUIRED"
+    );
     let same_refresh = || {
         send(
             app,
@@ -364,7 +583,7 @@ async fn exercise_scope_and_rotation(app: &Router, admin: &PgPool, user: Uuid, s
 
 #[tokio::test]
 #[ignore = "requires disposable real PostgreSQL roles from core02_enrollment_postgres.py"]
-async fn owner_passkey_cookie_scope_rotation_and_csrf() {
+async fn owner_passkey_web_sessions_and_scoped_device_management() {
     let admin_url = env::var("CORE02_ADMIN_DSN").unwrap();
     let owner_url = env::var("CORE02_OWNER_DSN").unwrap();
     let admin = PgPool::connect(&admin_url).await.unwrap();
@@ -390,7 +609,7 @@ async fn owner_passkey_cookie_scope_rotation_and_csrf() {
             .is_err()
     );
     let mail = Mail::default();
-    let device = PgDeviceAuth::connect(&env::var("CORE02_DEVICE_DSN").unwrap(), [12; 32])
+    let device = PgDeviceAuth::connect(&env::var("CORE02_DEVICE_DSN").unwrap(), DEVICE_PEPPER)
         .await
         .unwrap();
     let app = pos_api::owner_auth::routes(owner.clone(), mail.clone())

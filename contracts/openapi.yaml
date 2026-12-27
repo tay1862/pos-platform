@@ -508,6 +508,136 @@ paths:
           $ref: '#/components/responses/DeviceAuthError'
         '503':
           $ref: '#/components/responses/DeviceAuthError'
+  /v1/activation-codes:
+    post:
+      operationId: issueDeviceActivationCode
+      summary: Issue a proof for an assigned Staff or Kitchen membership
+      description: Requires Owner passkey sign-in in the last five minutes and a selected store.
+      security:
+        - ownerWeb: []
+      parameters:
+        - $ref: '#/components/parameters/OwnerOrigin'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [membership_id]
+              properties:
+                membership_id:
+                  type: string
+                  format: uuid
+      responses:
+        '201':
+          description: One-time activation proof for delivery to the intended employee.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, request_id]
+                properties:
+                  data:
+                    type: object
+                    required: [activation_id, code, expires_in]
+                    properties:
+                      activation_id:
+                        type: string
+                        format: uuid
+                      code:
+                        $ref: '#/components/schemas/DeviceOpaqueToken'
+                      expires_in:
+                        const: 900
+                  request_id:
+                    type: string
+                    format: uuid
+        '400':
+          $ref: '#/components/responses/OwnerAuthError'
+        '401':
+          $ref: '#/components/responses/OwnerAuthError'
+        '403':
+          $ref: '#/components/responses/OwnerAuthError'
+        '503':
+          $ref: '#/components/responses/OwnerAuthError'
+  /v1/devices:
+    get:
+      operationId: listOwnerDevices
+      summary: List devices in the selected Owner store
+      security:
+        - ownerWeb: []
+      parameters:
+        - name: after
+          in: query
+          schema:
+            type: string
+            format: uuid
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            default: 25
+            minimum: 1
+            maximum: 100
+      responses:
+        '200':
+          description: Authorized devices in stable ID order and a cursor when another page exists.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, request_id]
+                properties:
+                  data:
+                    type: object
+                    required: [devices, next]
+                    properties:
+                      devices:
+                        type: array
+                        items:
+                          $ref: '#/components/schemas/ManagedDevice'
+                      next:
+                        type: [string, 'null']
+                        format: uuid
+                  request_id:
+                    type: string
+                    format: uuid
+        '400':
+          $ref: '#/components/responses/OwnerAuthError'
+        '401':
+          $ref: '#/components/responses/OwnerAuthError'
+        '503':
+          $ref: '#/components/responses/OwnerAuthError'
+  /v1/devices/{id}/revoke:
+    post:
+      operationId: revokeOwnerDevice
+      summary: Revoke the device and its active sessions in the selected store
+      description: Requires Owner passkey sign-in in the last five minutes.
+      security:
+        - ownerWeb: []
+      parameters:
+        - $ref: '#/components/parameters/OwnerOrigin'
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: The device is revoked and cannot authenticate online.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OwnerAuthStatus'
+        '400':
+          $ref: '#/components/responses/OwnerAuthError'
+        '401':
+          $ref: '#/components/responses/OwnerAuthError'
+        '403':
+          $ref: '#/components/responses/OwnerAuthError'
+        '503':
+          $ref: '#/components/responses/OwnerAuthError'
 components:
   securitySchemes:
     nativeDevice:
@@ -531,6 +661,23 @@ components:
         type: string
         format: uri
   schemas:
+    ManagedDevice:
+      type: object
+      additionalProperties: false
+      required: [id, membership_id, name, platform, status]
+      properties:
+        id:
+          type: string
+          format: uuid
+        membership_id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        platform:
+          type: string
+        status:
+          enum: [ACTIVE, REVOKED]
     WebAuthnOptions:
       type: object
       required: [publicKey]
@@ -589,7 +736,7 @@ components:
           required: [status]
           properties:
             status:
-              enum: [passkey_enrolled, signed_in, refreshed]
+              enum: [passkey_enrolled, signed_in, refreshed, device_revoked]
         request_id:
           type: string
           format: uuid
@@ -722,7 +869,7 @@ components:
           required: [code, message_key, details]
           properties:
             code:
-              enum: [INVALID_REQUEST, INVALID_CREDENTIAL, SCOPE_DENIED, RATE_LIMITED, TEMPORARY_UNAVAILABLE]
+              enum: [INVALID_REQUEST, INVALID_CREDENTIAL, SCOPE_DENIED, REAUTHENTICATION_REQUIRED, RATE_LIMITED, TEMPORARY_UNAVAILABLE]
             message_key:
               type: string
             details:

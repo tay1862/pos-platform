@@ -4,7 +4,10 @@ use std::net::SocketAddr;
 
 use axum::{
     Json, Router,
-    extract::{ConnectInfo, DefaultBodyLimit, State, rejection::JsonRejection},
+    extract::{
+        ConnectInfo, DefaultBodyLimit, Path, Query, State,
+        rejection::{JsonRejection, PathRejection, QueryRejection},
+    },
     http::{HeaderMap, HeaderValue, StatusCode, header},
     response::{IntoResponse, Response},
     routing::{get, post},
@@ -15,7 +18,10 @@ use pos_application::{
 };
 use pos_infrastructure::{
     device_auth::PgDeviceAuth,
-    owner_auth::{BrowserCredential, BrowserGrant, LoginStep, OwnerIdentity, PgOwnerAuth},
+    owner_auth::{
+        BrowserCredential, BrowserGrant, LoginStep, OwnerIdentity, PgOwnerAuth,
+        devices::{ACTIVATION_SECONDS, DeviceListItem},
+    },
 };
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -60,6 +66,9 @@ pub fn sessions(device: Option<PgDeviceAuth>, owner: Option<PgOwnerAuth>) -> Rou
         .route("/v1/auth/refresh", post(refresh))
         .route("/v1/auth/select-store", post(select_store))
         .route("/v1/me", get(me))
+        .route("/v1/activation-codes", post(issue_activation))
+        .route("/v1/devices", get(list_devices))
+        .route("/v1/devices/{id}/revoke", post(revoke_device))
         .layer(DefaultBodyLimit::max(4096))
         .with_state(Sessions { device, owner })
 }
@@ -158,6 +167,53 @@ impl From<OwnerIdentity> for OwnerIdentityData {
         Self {
             user_id: identity.user_id,
             scope,
+        }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ActivationRequest {
+    membership_id: Uuid,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DeviceQuery {
+    after: Option<Uuid>,
+    limit: Option<u16>,
+}
+
+#[derive(Serialize)]
+struct IssuedActivation<'a> {
+    activation_id: Uuid,
+    code: &'a str,
+    expires_in: i32,
+}
+
+#[derive(Serialize)]
+struct DeviceList {
+    devices: Vec<ManagedDevice>,
+    next: Option<Uuid>,
+}
+
+#[derive(Serialize)]
+struct ManagedDevice {
+    id: Uuid,
+    membership_id: Uuid,
+    name: String,
+    platform: String,
+    status: String,
+}
+
+impl From<DeviceListItem> for ManagedDevice {
+    fn from(device: DeviceListItem) -> Self {
+        Self {
+            id: device.id,
+            membership_id: device.membership_id,
+            name: device.name,
+            platform: device.platform,
+            status: device.status,
         }
     }
 }
@@ -336,6 +392,77 @@ async fn logout(
     Ok(crate::device_auth::logout(State(device), headers).await)
 }
 
+async fn issue_activation(
+    State(sessions): State<Sessions>,
+    headers: HeaderMap,
+    input: std::result::Result<Json<ActivationRequest>, JsonRejection>,
+) -> std::result::Result<(StatusCode, Response), Failure> {
+    let owner = sessions.owner.ok_or(AuthError::Rejected)?;
+    check_origin(&headers, &owner, true)?;
+    let token = cookie(&headers, SESSION_COOKIE)?.ok_or(AuthError::Rejected)?;
+    let Json(input) = input.map_err(|_| AuthError::InvalidRequest)?;
+    let request = Uuid::new_v4();
+    let (activation_id, code) = owner
+        .issue_activation_code(token, input.membership_id, request)
+        .await?;
+    Ok((
+        StatusCode::CREATED,
+        success(
+            request,
+            IssuedActivation {
+                activation_id,
+                code: &code.expose_for_delivery(),
+                expires_in: ACTIVATION_SECONDS,
+            },
+        ),
+    ))
+}
+
+async fn list_devices(
+    State(sessions): State<Sessions>,
+    headers: HeaderMap,
+    query: std::result::Result<Query<DeviceQuery>, QueryRejection>,
+) -> std::result::Result<Response, Failure> {
+    let owner = sessions.owner.ok_or(AuthError::Rejected)?;
+    check_origin(&headers, &owner, false)?;
+    let token = cookie(&headers, SESSION_COOKIE)?.ok_or(AuthError::Rejected)?;
+    let Query(query) = query.map_err(|_| AuthError::InvalidRequest)?;
+    let limit = query.limit.unwrap_or(25);
+    let mut devices = owner.list_devices(token, query.after, limit).await?;
+    let next = if devices.len() > usize::from(limit) {
+        devices.pop();
+        devices.last().map(|device| device.id)
+    } else {
+        None
+    };
+    Ok(success(
+        Uuid::new_v4(),
+        DeviceList {
+            devices: devices.into_iter().map(Into::into).collect(),
+            next,
+        },
+    ))
+}
+
+async fn revoke_device(
+    State(sessions): State<Sessions>,
+    headers: HeaderMap,
+    target: std::result::Result<Path<Uuid>, PathRejection>,
+) -> std::result::Result<Response, Failure> {
+    let owner = sessions.owner.ok_or(AuthError::Rejected)?;
+    check_origin(&headers, &owner, true)?;
+    let token = cookie(&headers, SESSION_COOKIE)?.ok_or(AuthError::Rejected)?;
+    let Path(device_id) = target.map_err(|_| AuthError::InvalidRequest)?;
+    let request = Uuid::new_v4();
+    owner.revoke_device(token, device_id, request).await?;
+    Ok(success(
+        request,
+        Status {
+            status: "device_revoked",
+        },
+    ))
+}
+
 fn browser_grant(request: Uuid, status: &'static str, grant: BrowserGrant) -> Result<Response> {
     let mut response = success(request, Status { status });
     set_cookie(
@@ -429,6 +556,11 @@ impl IntoResponse for Failure {
                 StatusCode::FORBIDDEN,
                 "SCOPE_DENIED",
                 "auth.owner_scope_denied",
+            ),
+            AuthError::ReauthenticationRequired => (
+                StatusCode::FORBIDDEN,
+                "REAUTHENTICATION_REQUIRED",
+                "auth.owner_reauthentication_required",
             ),
             AuthError::RateLimited { .. } => (
                 StatusCode::TOO_MANY_REQUESTS,

@@ -9,6 +9,7 @@ pub enum AuthError {
     InvalidRequest,
     Rejected,
     Forbidden,
+    ReauthenticationRequired,
     RateLimited { retry_seconds: u16 },
     Unavailable,
 }
