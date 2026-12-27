@@ -135,6 +135,12 @@ void main() {
     expect(firstTwelve.map((r) => r.height.round()).toSet(), hasLength(1));
     expect(find.byType(LocalSalesWorkspace), findsOneWidget);
     expect(tester.takeException(), isNull);
+    if (const bool.fromEnvironment('POS_FND03_BENCHMARK')) {
+      await tester.tap(find.byTooltip('FND-03 QA timings'));
+      await tester.pumpAndSettle();
+      expect(find.text('Run 120 automated searches'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    }
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pumpAndSettle();
   });
