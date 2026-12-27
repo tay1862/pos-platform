@@ -14,7 +14,7 @@ Check each listed dependency and the relevant gate before implementation. Record
 
 | Task | Work stream / depends on | Objective and acceptance evidence | Status |
 |---|---|---|---|
-| [FND-01](qa/FND-01.md) | DevOps / none | Inspect environment; initialize monorepo, lock toolchains, local DB/Docker, CI, contracts/docs. Clean checkout builds and commands recorded. | REVIEW |
+| [FND-01](qa/FND-01.md) | DevOps / none | Inspect environment; initialize monorepo, lock toolchains, local DB/Docker, CI, contracts/docs. Clean checkout builds and commands recorded. | VERIFIED |
 | FND-02 | Flutter / FND-01 | Shared design system and real gallery; theme/localization/widget/golden/accessibility checks, Lao text verified. | TODO |
 | FND-03 | Flutter+QA / FND-02 | Local catalog 157 fixture, cached search/cart/Drift, release profiling; p95 local targets and kill/restart draft recovery. | TODO |
 | FND-04 | Flutter+QA / FND-01 | Identify M804 protocol; physical Android/iOS supported transport, Lao raster slip; document unsupported paths and fallback. | TODO |
@@ -59,4 +59,4 @@ Proceed through foundation and feasibility, core identity and catalog, operation
 | D Management and staging | Owner self-service, reports, imports, E2E/security/load/device evidence, migration and restore drill |
 | E Field and production | Staff UAT, compliance, supported hardware, server budget, monitoring, recovery/rollback, training and explicit owner sign-off |
 
-FND-01 is the only started task. After foundation task review, prioritize FND-02 and FND-04. FND-03 depends on FND-02. CORE-01 lists FND-01 as its task dependency and belongs to the subsequent core phase. Review gates govern phase progression. The test-only pilot uses synthetic data and keeps real sales in the existing system.
+FND-01 is VERIFIED (see its acceptance record). FND-02 and FND-04 are eligible foundation tasks. FND-03 depends on FND-02. CORE-01 lists FND-01 as its task dependency and belongs to the subsequent core phase. Review gates govern phase progression. The test-only pilot uses synthetic data and keeps real sales in the existing system.

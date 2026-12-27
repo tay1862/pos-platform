@@ -1,6 +1,6 @@
 # FND-01 verification
 
-**Status REVIEW** · **2026-12-27** · **Branch `foundation/fnd-01`**
+**Status VERIFIED** · **2026-12-27** · **Branch `foundation/fnd-01`**
 
 Tested implementation commit `90b9344c2a45912ef22013c01d36e3df64a52dd3`. The verification checkout was created with `git clone --no-local` from the local repository. The following documentation update records the evidence.
 
@@ -40,4 +40,18 @@ The [validation transcript](FND-01-validation.txt) records the commands and sele
 - Local disk limits interrupted the initial Flutter SDK extraction, concurrent verification, and Android build dependencies and packaging. The run used the exact Flutter release tag, a smaller official PostgreSQL image, serialized the larger checks, and put the Android NDK and build intermediates on temporary memory-backed storage. The finished APK is saved in the repository’s ignored build output.
 - Android setup initially hit an unavailable Java compiler and proxy TLS trust failures. Validation used the full pinned Temurin JDK and the environment’s trusted Java CA bundle. The Flutter analyzer’s Material import deprecation was resolved with the maintained Flutter Material UI package. The PostgreSQL test harness now keeps its loopback port stable across restart.
 - This task used synthetic setup data. Android evidence covers build and APK signature integrity. The iOS simulator and hosted CI remain pending. Printer, physical devices, performance, business behavior and product security gates remain assigned to later tasks.
-- FND-01 is in REVIEW. Following review, FND-02 and FND-04 are the next Phase 0 tasks under the blueprint. FND-03 depends on FND-02. Production deployment requires owner approval.
+- FND-01 was submitted in REVIEW. Independent source review and hosted CI have now completed; see the acceptance addendum below. FND-02 and FND-04 are the next Phase 0 tasks under the blueprint. FND-03 depends on FND-02. Production deployment requires owner approval.
+
+
+## Acceptance addendum — 2026-12-27, 09:04 Asia/Vientiane
+
+**VERIFIED by independent review.** [Hosted Foundation CI run 52041148901](https://github.com/tay1862/pos-platform/actions/runs/52041148901) concluded success on `33b740e4e3f17d7303d96864443921282f20c39e`, which differs from the original implementation only by review/evidence documentation. Reviewed actual logs for each job, not only its status.
+
+| Job | Result |
+|---|---|
+| server-and-contracts (160909946887) | PASS Rust fmt/Clippy/tests/build, OpenAPI and event fixtures, PostgreSQL 17.12 readiness HTTP 200/503/200 with liveness HTTP 200; role is not SUPERUSER/BYPASSRLS. |
+| flutter-linux (160909946651) | PASS formatting, analysis, widgets, Android test APK 42.0 MB, Web release build, unchanged tracked configuration. Artifact 17948507510 uploaded (34,325,780 bytes, SHA-256 37fdfcc336744b611b95c922377190b17a6e6baa1207985a50f28369701f041a). |
+| ios-simulator (160909946932) | PASS Xcode 26.3 simulator compile, `build/ios/iphonesimulator/Runner.app`; unsigned, not physical iOS device acceptance. |
+| security (160909946860) | PASS Gitleaks Git history and lockfile OSV scans (no detected findings). |
+
+See [independent review](FND-01-independent-review.md) for archive integrity, Blueprint equality, source audit and separately rerun contract suite. This closes both pending FND-01 evidence items. It does not establish product security, performance, real device/printer compatibility, financial correctness or production readiness. Gate A remains open pending FND-02/03/04. The Owner has authorized continued Blueprint-ordered engineering; no production deployment or paid service is authorized.
