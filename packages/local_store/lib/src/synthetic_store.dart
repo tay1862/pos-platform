@@ -119,7 +119,7 @@ class SyntheticLocalStore {
 
   /// Do not regenerate the fixture on every warm start. A different fixture
   /// size is an explicit synthetic catalog replacement, never a draft reset.
-  Future<void> ensureCatalog(int count) async {
+  Future<bool> ensureCatalog(int count) async {
     if (count != 157 && count != 5000) throw ArgumentError.value(count);
     final row = await _db
         .customSelect(
@@ -127,9 +127,9 @@ class SyntheticLocalStore {
           variables: scope._variables,
         )
         .getSingle();
-    if (row.read<int>('product_count') != count) {
-      await seedCatalog(count);
-    }
+    if (row.read<int>('product_count') == count) return true;
+    await seedCatalog(count);
+    return false;
   }
 
   /// Fixture replacement is scoped, atomic, and never deletes local drafts.
