@@ -42,7 +42,7 @@ jobs:
           flutter --suppress-analytics config --no-analytics
           dart --disable-analytics
           flutter --suppress-analytics pub get --enforce-lockfile
-          dart format lib test
+          dart format --output=none --set-exit-if-changed lib test
           flutter --suppress-analytics analyze --no-pub
           timeout 300 flutter --suppress-analytics test --no-pub --reporter expanded --dart-define=POS_FND03_BENCHMARK=true
       - name: Capture formatter output for source review
