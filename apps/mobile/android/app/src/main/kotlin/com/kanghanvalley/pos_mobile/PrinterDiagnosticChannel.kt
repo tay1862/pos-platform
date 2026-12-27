@@ -10,6 +10,7 @@ import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.MethodChannel
 import java.util.UUID
 import java.util.concurrent.Executors
+import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -21,9 +22,8 @@ class PrinterDiagnosticChannel(
 ) {
     private val spp = UUID.fromString("00001101-0000-1000-8000-00805f9b34fb")
     private val work = Executors.newSingleThreadExecutor()
-    private val watchdog = Executors.newSingleThreadScheduledExecutor()
+    private val socketGuard = DiagnosticSocketGuard(10, TimeUnit.SECONDS)
     private val busy = AtomicBoolean(false)
-    @Volatile private var activeSocket: BluetoothSocket? = null
     private val channel = MethodChannel(messenger, "kanghan/qa_printer")
 
     private fun permitted(): Boolean =
@@ -72,54 +72,74 @@ class PrinterDiagnosticChannel(
                     if (!permitted() || address == null || bytes == null ||
                         !confirmed || !validRaster(bytes)) {
                         result.error("REJECTED", "Permission, explicit profile and synthetic raster required.", null)
+                    } else if (socketGuard.isClosed()) {
+                        result.error("CLOSED", "Diagnostic channel is closed.", null)
                     } else if (!busy.compareAndSet(false, true)) {
                         result.error("BUSY", "One diagnostic attempt at a time.", null)
                     } else {
-                        work.execute {
-                            var offered = 0
-                            var detail = "No bytes offered. Check the selected paired printer/profile."
-                            try {
-                                val adapter = activity.getSystemService(BluetoothManager::class.java)?.adapter
-                                    ?: throw IllegalStateException("No Bluetooth")
-                                if (!adapter.isEnabled) throw IllegalStateException("Bluetooth off")
-                                val device = adapter.bondedDevices.singleOrNull { it.address == address }
-                                    ?: throw IllegalStateException("Not paired")
-                                // Explicit classic SPP only; no insecure/channel-number fallback.
-                                val socket = device.createRfcommSocketToServiceRecord(spp)
-                                activeSocket = socket
-                                val timeout = watchdog.schedule({
-                                    runCatching { socket.close() }
-                                }, 10, TimeUnit.SECONDS)
-                                try {
-                                    socket.connect()
-                                    offered = bytes.size
-                                    socket.outputStream.write(bytes)
-                                    socket.outputStream.flush()
-                                    detail = "Stream write returned; inspect actual paper. Outcome unconfirmed."
-                                } finally {
-                                    timeout.cancel(false)
-                                }
-                            } catch (_: Exception) {
-                                if (offered > 0) {
-                                    detail = "Interrupted or ambiguous send. Inspect paper; do not retry blindly."
-                                }
-                            } finally {
-                                runCatching { activeSocket?.close() }
-                                activeSocket = null
-                                busy.set(false)
-                            }
-                            activity.runOnUiThread {
-                                result.success(mapOf(
-                                    "outcome" to if (offered == 0) "notSent" else "unconfirmed",
-                                    "bytesOffered" to offered,
-                                    "detail" to detail
-                                ))
-                            }
-                        }
+                        sendValidated(address, bytes, result)
                     }
                 }
                 else -> result.notImplemented()
             }
+        }
+    }
+
+    private fun sendValidated(
+        address: String,
+        bytes: ByteArray,
+        result: MethodChannel.Result
+    ) {
+        try {
+            work.execute {
+                var offered = 0
+                var detail = "No bytes offered. Check the selected paired printer/profile."
+                var socket: BluetoothSocket? = null
+                try {
+                    val adapter = activity.getSystemService(BluetoothManager::class.java)?.adapter
+                        ?: throw IllegalStateException("No Bluetooth")
+                    if (!adapter.isEnabled) throw IllegalStateException("Bluetooth off")
+                    val device = adapter.bondedDevices.singleOrNull { it.address == address }
+                        ?: throw IllegalStateException("Not paired")
+                    // Explicit classic SPP only; no insecure/channel-number fallback.
+                    val candidate = device.createRfcommSocketToServiceRecord(spp)
+                    socket = candidate
+                    // If shutdown won, finally closes the unpublished candidate.
+                    // Otherwise shutdown can see it and its watchdog is installed.
+                    if (!socketGuard.publish(candidate)) {
+                        throw IllegalStateException("Diagnostic channel closed")
+                    }
+                    candidate.connect()
+                    val output = candidate.outputStream
+                    if (socketGuard.isClosed()) {
+                        throw IllegalStateException("Diagnostic channel closed")
+                    }
+                    offered = bytes.size
+                    output.write(bytes)
+                    output.flush()
+                    detail = "Stream write returned; inspect actual paper. Outcome unconfirmed."
+                } catch (_: Exception) {
+                    if (offered > 0) {
+                        detail = "Interrupted or ambiguous send. Inspect paper; do not retry blindly."
+                    }
+                } finally {
+                    socket?.let(socketGuard::release)
+                    busy.set(false)
+                }
+                activity.runOnUiThread {
+                    // The engine cleanup removes the handler; do not respond to a dead engine.
+                    if (!socketGuard.isClosed()) {
+                        result.success(mapOf(
+                            "outcome" to if (offered == 0) "notSent" else "unconfirmed",
+                            "bytesOffered" to offered,
+                            "detail" to detail
+                        ))
+                    }
+                }
+            }
+        } catch (_: RejectedExecutionException) {
+            busy.set(false)
+            result.error("CLOSED", "Diagnostic channel is closed.", null)
         }
     }
 
@@ -142,8 +162,7 @@ class PrinterDiagnosticChannel(
 
     fun close() {
         channel.setMethodCallHandler(null)
-        runCatching { activeSocket?.close() }
+        socketGuard.close()
         work.shutdownNow()
-        watchdog.shutdownNow()
     }
 }

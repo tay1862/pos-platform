@@ -6,6 +6,7 @@ on:
     paths:
       - 'packages/printing/**'
       - 'apps/mobile/**'
+      - 'tests/integration/Fnd04DiagnosticSocketGuardTest.java'
       - '.github/workflows/fnd04-device-diagnostics.yml'
 
 permissions:
@@ -36,6 +37,13 @@ jobs:
         with:
           distribution: temurin
           java-version: '21.0.13.1+2'
+      - name: JVM diagnostic socket lifecycle regressions
+        run: |
+          mkdir -p "$RUNNER_TEMP/fnd04-jvm"
+          javac --release 17 -d "$RUNNER_TEMP/fnd04-jvm" \
+            apps/mobile/android/app/src/main/java/com/kanghanvalley/pos_mobile/DiagnosticSocketGuard.java \
+            tests/integration/Fnd04DiagnosticSocketGuardTest.java
+          timeout 30 java -cp "$RUNNER_TEMP/fnd04-jvm" com.kanghanvalley.pos_mobile.Fnd04DiagnosticSocketGuardTest
       - name: Locked offline raster and real loopback TCP diagnostic tests
         working-directory: packages/printing
         run: |
@@ -64,6 +72,9 @@ jobs:
             apps/mobile/pubspec.lock
             apps/mobile/lib/
             apps/mobile/test/
+            apps/mobile/android/app/src/main/java/com/kanghanvalley/pos_mobile/DiagnosticSocketGuard.java
+            apps/mobile/android/app/src/main/kotlin/com/kanghanvalley/pos_mobile/PrinterDiagnosticChannel.kt
+            tests/integration/Fnd04DiagnosticSocketGuardTest.java
             ${{ runner.temp }}/printer-fixtures/
           if-no-files-found: warn
           retention-days: 7
