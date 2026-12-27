@@ -46,7 +46,9 @@ void main() {
     await session.close();
   });
 
-  tearDownAll(() async => dir.delete(recursive: true));
+  tearDownAll(() async {
+    await dir.delete(recursive: true);
+  });
 
   test('real application session restores the prior native draft', () {
     expect(session.reusedCache, isTrue);
