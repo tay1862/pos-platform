@@ -5,8 +5,6 @@ on:
     paths:
       - 'packages/local_store/**'
       - 'tests/integration/fnd03_sqlite_*.py'
-      - 'apps/mobile/**'
-      - 'packages/design_system/**'
       - '.github/workflows/fnd03-local-store.yml'
 
 permissions:
@@ -41,58 +39,21 @@ jobs:
         run: |
           flutter --suppress-analytics config --no-analytics
           dart --disable-analytics
-          if test -f pubspec.lock; then
-            flutter --suppress-analytics pub get --enforce-lockfile
-          else
-            echo 'BOOTSTRAP ONLY: no lockfile exists yet; capture and review generated lock.'
-            flutter --suppress-analytics pub get
-          fi
+          test -f pubspec.lock
+          test -f lib/src/database.g.dart
+          flutter --suppress-analytics pub get --enforce-lockfile
           dart run build_runner build
-      - name: Format for bootstrap or check committed output
+      - name: Check formatting and exact committed generated output
         working-directory: packages/local_store
         run: |
-          if git ls-files --error-unmatch pubspec.lock lib/src/database.g.dart >/dev/null 2>&1; then
-            echo 'MOBILE BOOTSTRAP: capture formatting for newly integrated source; locked generated code must not change.'
-            dart format lib test
-            git diff --exit-code -- pubspec.lock lib/src/database.g.dart
-          else
-            echo 'BOOTSTRAP ONLY: format generated/source files for review; not acceptance.'
-            dart format lib test
-          fi
+          dart format --output=none --set-exit-if-changed lib test
+          git diff --exit-code -- pubspec.lock lib/src/database.g.dart
       - name: Analyze and run real Drift repository tests
         working-directory: packages/local_store
         run: |
           flutter --suppress-analytics analyze --no-pub
           flutter --suppress-analytics test --no-pub --reporter expanded
-      - name: Format and test shared gallery without changing its lock
-        working-directory: packages/design_system
-        run: |
-          flutter --suppress-analytics pub get --enforce-lockfile
-          dart format lib test
-          flutter --suppress-analytics analyze --no-pub
-          flutter --suppress-analytics test --no-pub --reporter expanded
-      - name: Bootstrap native mobile dependency lock and test normal entry point
-        working-directory: apps/mobile
-        run: |
-          echo 'BOOTSTRAP ONLY: new local-store/path-provider dependencies need an actual resolved mobile lockfile.'
-          flutter --suppress-analytics pub get
-          dart format lib test
-          flutter --suppress-analytics analyze --no-pub
-          flutter --suppress-analytics test --no-pub --reporter expanded
-      - name: Upload mobile lock and formatted entry-point source for review
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with:
-          name: fnd03-mobile-integration-review
-          path: |
-            apps/mobile/pubspec.lock
-            apps/mobile/lib/
-            apps/mobile/test/
-            packages/design_system/lib/pos_design_system.dart
-            packages/design_system/lib/src/gallery.dart
-          if-no-files-found: warn
-          retention-days: 7
-      - name: Upload bootstrap files for review (no automatic commit)
+      - name: Upload locked local-store validation files
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
