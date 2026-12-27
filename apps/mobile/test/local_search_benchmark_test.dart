@@ -11,8 +11,10 @@ void main() {
     for (final size in [157, 5000]) {
       final cases = fixtureSearchCases(size);
       expect(cases, hasLength(120));
-      expect(cases.where((c) => c.query.isEmpty && c.expectedCount == size),
-          hasLength(12));
+      expect(
+        cases.where((c) => c.query.isEmpty && c.expectedCount == size),
+        hasLength(12),
+      );
       expect(cases.where((c) => c.expectedCount == 0), hasLength(12));
       expect(cases.where((c) => c.expectedCount == 1), hasLength(24));
       final drinks = (size + 2) ~/ 3;
@@ -23,18 +25,20 @@ void main() {
     expect(() => fixtureSearchCases(0), throwsArgumentError);
   });
 
-  test('runs samples sequentially and stops on explicit invalid frame', () async {
-    var calls = 0;
-    final completed = await runFixtureSearchCases(
-      fixtureSearchCases(157),
-      (_) async {
+  test(
+    'runs samples sequentially and stops on explicit invalid frame',
+    () async {
+      var calls = 0;
+      final completed = await runFixtureSearchCases(fixtureSearchCases(157), (
+        _,
+      ) async {
         calls++;
         return calls < 7;
-      },
-    );
-    expect(calls, 7);
-    expect(completed, 6);
-  });
+      });
+      expect(calls, 7);
+      expect(completed, 6);
+    },
+  );
 
   test('report distinguishes incomplete, exports exact raw samples', () {
     final probe = LocalPerformanceProbe(enabled: true);
@@ -46,8 +50,9 @@ void main() {
       probe: probe,
     );
     expect(report.complete, isFalse);
-    final data = jsonDecode(report.export(build: 'test', os: 'Android', mode: 'release'))
-        as Map<String, dynamic>;
+    final data = jsonDecode(
+      report.export(build: 'test', os: 'Android', mode: 'release'),
+    ) as Map<String, dynamic>;
     expect(data['raw_us'], [1234]);
     expect(data['p95_ms'], 1.234);
     expect(data['complete'], isFalse);
@@ -71,7 +76,11 @@ void main() {
           fixtureSearchCases(size),
           (testCase) async {
             final actual = await store.search(testCase.query);
-            expect(actual.length, testCase.expectedCount, reason: testCase.query);
+            expect(
+              actual.length,
+              testCase.expectedCount,
+              reason: testCase.query,
+            );
             return true;
           },
         );
