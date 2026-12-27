@@ -90,17 +90,21 @@ Future<TestSlipRaster> renderTestSlip({
     );
     // Edge marks allow the operator to detect a clipped print without guessing
     // the head width; leave a margin so no full-width solid block is sent.
+    final edgePaint = ui.Paint()
+      ..color = const ui.Color(0xff000000)
+      ..strokeWidth = 2;
     canvas.drawLine(
       ui.Offset(margin, margin / 2),
       ui.Offset(widthDots - margin, margin / 2),
-      ui.Paint()..color = const ui.Color(0xff000000)..strokeWidth = 2,
+      edgePaint,
     );
     for (var i = 0; i < painters.length; i++) {
       painters[i].paint(canvas, ui.Offset(margin, spans[i]));
     }
     final picture = recorder.endRecording();
-    final image = await picture.toImage(widthDots, heightDots);
+    ui.Image? image;
     try {
+      image = await picture.toImage(widthDots, heightDots);
       final rgba = await image.toByteData(format: ui.ImageByteFormat.rawRgba);
       final png = await image.toByteData(format: ui.ImageByteFormat.png);
       if (rgba == null || png == null) throw StateError('Raster encoding failed');
@@ -112,7 +116,7 @@ Future<TestSlipRaster> renderTestSlip({
         png: Uint8List.fromList(png.buffer.asUint8List(png.offsetInBytes, png.lengthInBytes)),
       );
     } finally {
-      image.dispose();
+      image?.dispose();
       picture.dispose();
     }
   } finally {
