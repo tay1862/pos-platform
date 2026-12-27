@@ -6,8 +6,13 @@ import 'local_sales.dart';
 void main() => runApp(const App());
 
 class App extends StatefulWidget {
-  const App({super.key, this.openSalesSession = openFixtureSession});
+  const App({
+    super.key,
+    this.openSalesSession = openFixtureSession,
+    this.qaBenchmarkRead,
+  });
   final SalesSessionOpener openSalesSession;
+  final QaBenchmarkRead? qaBenchmarkRead;
 
   @override
   State<App> createState() => _AppState();
@@ -25,6 +30,7 @@ class _AppState extends State<App> {
       identity: identity,
       openSession: widget.openSalesSession,
       qaRoutes: _qaRoutes,
+      qaBenchmarkRead: widget.qaBenchmarkRead,
       request: request,
     ),
   );

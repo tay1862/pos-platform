@@ -15,6 +15,10 @@ import 'local_performance.dart';
 import 'local_search_benchmark.dart';
 
 typedef SalesSessionOpener = Future<LocalSalesSession> Function(GalleryRole);
+typedef QaBenchmarkRead = Future<List<CachedProduct>> Function(
+  SyntheticLocalStore store,
+  String query,
+);
 typedef DraftTarget = ({String? ticketId, String? newName});
 
 const _fixtureCount = int.fromEnvironment(
@@ -131,11 +135,13 @@ class LocalSalesWorkspace extends StatefulWidget {
     required this.openSession,
     this.request,
     this.qaRoutes,
+    this.qaBenchmarkRead,
   });
   final GalleryRole identity;
   final SalesSessionOpener openSession;
   final TicketDraftRequest? request;
   final RouteObserver<ModalRoute<dynamic>>? qaRoutes;
+  final QaBenchmarkRead? qaBenchmarkRead;
   @override
   State<LocalSalesWorkspace> createState() => _LocalSalesWorkspaceState();
 }
@@ -143,6 +149,8 @@ class LocalSalesWorkspace extends StatefulWidget {
 class _LocalSalesWorkspaceState extends State<LocalSalesWorkspace>
     with WidgetsBindingObserver, RouteAware {
   final _search = TextEditingController();
+  final _qaSearch = TextEditingController();
+  final _catalogStorage = PageStorageBucket();
   final _probe = LocalPerformanceProbe(
     enabled: const bool.fromEnvironment('POS_FND03_BENCHMARK'),
   );
@@ -163,7 +171,6 @@ class _LocalSalesWorkspaceState extends State<LocalSalesWorkspace>
   ValueListenable<TickerModeData>? _tickerEnabled;
   SearchBenchmarkRun? _benchmark;
   List<CachedProduct>? _benchmarkProducts;
-  String? _benchmarkQuery;
   bool get _benchmarkRunning => _benchmark != null;
   bool get _benchmarkVisible =>
       WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed &&
@@ -297,13 +304,17 @@ class _LocalSalesWorkspaceState extends State<LocalSalesWorkspace>
   ) async {
     if (!_canSample(run)) return false;
     final timer = Stopwatch()..start();
-    final products = await run.waitFor(session.store.search(testCase.query));
+    final query = testCase.query;
+    final products = await run.waitFor(
+      widget.qaBenchmarkRead?.call(session.store, query) ??
+          session.store.search(query),
+    );
     if (!_canSample(run) || products?.length != testCase.expectedCount) {
       return false;
     }
     final frame = Completer<Duration>();
+    _qaSearch.text = query;
     setState(() {
-      _benchmarkQuery = testCase.query;
       _benchmarkProducts = products;
     });
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -332,6 +343,7 @@ class _LocalSalesWorkspaceState extends State<LocalSalesWorkspace>
     final samples = LocalPerformanceProbe(enabled: true);
     final run = SearchBenchmarkRun();
     FocusScope.of(context).unfocus();
+    _qaSearch.clear();
     setState(() {
       _benchmark = run;
       _benchmarkReport = null;
@@ -353,7 +365,6 @@ class _LocalSalesWorkspaceState extends State<LocalSalesWorkspace>
           // The user's search, filter and results were never replaced.
           _benchmark = null;
           _benchmarkProducts = null;
-          _benchmarkQuery = null;
           _benchmarkReport = FixtureSearchReport(
             fixtureCount: size,
             expectedSamples: inputs.length,
@@ -719,6 +730,7 @@ class _LocalSalesWorkspaceState extends State<LocalSalesWorkspace>
     widget.qaRoutes?.unsubscribe(this);
     if (_probe.enabled) WidgetsBinding.instance.removeObserver(this);
     _search.dispose();
+    _qaSearch.dispose();
     final session = _session;
     if (session != null) unawaited(_tail.then((_) => session.close()));
     super.dispose();
@@ -756,184 +768,190 @@ class _LocalSalesWorkspaceState extends State<LocalSalesWorkspace>
             .toList();
     final count = _lines.fold<int>(0, (n, line) => n + line.quantity);
     final total = _lines.fold<int>(0, (n, line) => n + line.totalLak);
-    final sales = AbsorbPointer(
-      absorbing: _benchmarkRunning,
-      child: LayoutBuilder(
-        builder: (context, bounds) {
-          final list =
-              _list || bounds.maxWidth < 335 || PosCompact.largeText(context);
-          final columns = bounds.maxWidth >= 650 ? 5 : 3;
-          final listBody = visible.isEmpty
-              ? PosEmptyState(
-                  context.tr('ບໍ່ພົບເມນູ', 'No products found', 'ไม่พบสินค้า'),
-                  context.tr(
-                    'ລອງຄຳຄົ້ນອື່ນ',
-                    'Try a different search',
-                    'ลองคำค้นอื่น',
-                  ),
-                )
-              : list
-              ? ListView.builder(
-                  primary: false,
-                  itemCount: visible.length,
-                  itemBuilder: (context, i) => Padding(
-                    padding: const EdgeInsets.only(bottom: PosCompact.gap),
-                    child: PosProductCard(
-                      _card(visible[i]),
-                      compact: true,
-                      onAdd: () => _add(visible[i]),
-                    ),
-                  ),
-                )
-              : GridView.builder(
-                  primary: false,
-                  itemCount: visible.length,
-                  gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                    crossAxisCount: columns,
-                    mainAxisExtent: PosCompact.cardHeight,
-                    mainAxisSpacing: PosCompact.gap,
-                    crossAxisSpacing: PosCompact.gap,
-                  ),
-                  itemBuilder: (context, i) => PosProductCard(
+    return LayoutBuilder(
+      builder: (context, bounds) {
+        final list =
+            _list || bounds.maxWidth < 335 || PosCompact.largeText(context);
+        final columns = bounds.maxWidth >= 650 ? 5 : 3;
+        final operatorCatalog = _probe.enabled && !_benchmarkRunning;
+        final catalog = visible.isEmpty
+            ? PosEmptyState(
+                context.tr('ບໍ່ພົບເມນູ', 'No products found', 'ไม่พบสินค้า'),
+                context.tr(
+                  'ລອງຄຳຄົ້ນອື່ນ',
+                  'Try a different search',
+                  'ลองคำค้นอื่น',
+                ),
+              )
+            : list
+            ? ListView.builder(
+                key: operatorCatalog
+                    ? const PageStorageKey('sales-list')
+                    : null,
+                primary: false,
+                itemCount: visible.length,
+                itemBuilder: (context, i) => Padding(
+                  padding: const EdgeInsets.only(bottom: PosCompact.gap),
+                  child: PosProductCard(
                     _card(visible[i]),
-                    key: ValueKey(visible[i].id),
-                    fixedGrid: true,
+                    compact: true,
                     onAdd: () => _add(visible[i]),
                   ),
-                );
-          final header = <Widget>[
-            if (_targetLabel(_target) case final target?)
-              Text(
-                context.tr(
-                  'ຮ່າງບິນ $target',
-                  'Draft for $target',
-                  'ฉบับร่างสำหรับ $target',
                 ),
+              )
+            : GridView.builder(
+                key: operatorCatalog
+                    ? const PageStorageKey('sales-grid')
+                    : null,
+                primary: false,
+                itemCount: visible.length,
+                gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                  crossAxisCount: columns,
+                  mainAxisExtent: PosCompact.cardHeight,
+                  mainAxisSpacing: PosCompact.gap,
+                  crossAxisSpacing: PosCompact.gap,
+                ),
+                itemBuilder: (context, i) => PosProductCard(
+                  _card(visible[i]),
+                  key: ValueKey(visible[i].id),
+                  fixedGrid: true,
+                  onAdd: () => _add(visible[i]),
+                ),
+              );
+        final listBody = operatorCatalog
+            ? PageStorage(bucket: _catalogStorage, child: catalog)
+            : _suspendInput(catalog);
+        final header = <Widget>[
+          if (_targetLabel(_target) case final target?)
+            Text(
+              context.tr(
+                'ຮ່າງບິນ $target',
+                'Draft for $target',
+                'ฉบับร่างสำหรับ $target',
               ),
-            Row(
-              children: [
-                Expanded(
-                  child: PosSearchBar(
-                    controller: _search,
+            ),
+          Row(
+            children: [
+              Expanded(
+                child: _suspendInput(
+                  PosSearchBar(
+                    controller: _benchmarkRunning ? _qaSearch : _search,
                     label: context.tr('ຄົ້ນຫາເມນູ', 'Search menu', 'ค้นหาเมนู'),
                     onChanged: _query,
                   ),
                 ),
+              ),
+              PosIconButton(
+                _list ? LucideIcons.layoutGrid : LucideIcons.list,
+                context.tr('ປ່ຽນມຸມມອງ', 'Change view', 'เปลี่ยนมุมมอง'),
+                onPressed: _benchmarkRunning
+                    ? null
+                    : () => setState(() => _list = !_list),
+              ),
+              _suspendInput(const MenuCreditsButton()),
+              if (_probe.enabled)
                 PosIconButton(
-                  _list ? LucideIcons.layoutGrid : LucideIcons.list,
-                  context.tr('ປ່ຽນມຸມມອງ', 'Change view', 'เปลี่ยนมุมมอง'),
-                  onPressed: () => setState(() => _list = !_list),
+                  _benchmarkRunning ? LucideIcons.square : LucideIcons.timer,
+                  _benchmarkRunning
+                      ? 'Stop automated searches'
+                      : 'FND-03 QA timings',
+                  onPressed: _benchmarkRunning
+                      ? _benchmark!.cancel
+                      : _showMetrics,
                 ),
-                const MenuCreditsButton(),
-                if (_probe.enabled)
-                  PosIconButton(
-                    LucideIcons.timer,
-                    'FND-03 QA timings',
-                    onPressed: _showMetrics,
-                  ),
-              ],
-            ),
-            Wrap(
-              spacing: PosSpace.sm,
-              children: [
-                for (final group in [null, ...MenuGroup.values])
-                  ChoiceChip(
-                    label: Text(
-                      group == null
-                          ? context.tr('ທັງໝົດ', 'All', 'ทั้งหมด')
-                          : context.label(group.label),
-                    ),
-                    selected: _group == group,
-                    onSelected: (_) => setState(() => _group = group),
-                  ),
-              ],
-            ),
-            if (_searchFailed)
-              Text(
-                context.tr(
-                  'ຄົ້ນຫາບໍ່ສຳເລັດ',
-                  'Search failed; showing last results',
-                  'ค้นหาไม่สำเร็จ แสดงผลล่าสุด',
-                ),
-              ),
-            if (_pending > 0)
-              Text(context.tr('ກຳລັງບັນທຶກ', 'Saving draft…', 'กำลังบันทึก')),
-            if (_writeFailed)
-              Text(
-                context.tr(
-                  'ບັນທຶກບໍ່ສຳເລັດ',
-                  'Not saved. Please retry.',
-                  'บันทึกไม่สำเร็จ กรุณาลองใหม่',
-                ),
-              ),
-            const SizedBox(height: PosCompact.gap),
-          ];
-          final cartBar = PosCartBar(
-            count: count,
-            total: total,
-            onPressed: count == 0 ? null : _showCart,
-          );
-          if (bounds.maxHeight < 400 ||
-              MediaQuery.textScalerOf(context).scale(16) > 24) {
-            return ListView(
-              children: [
-                cartBar,
-                ...header,
-                SizedBox(height: 420, child: listBody),
-              ],
-            );
-          }
-          if (bounds.maxWidth >= 680) {
-            return Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      ...header,
-                      Expanded(child: listBody),
-                    ],
-                  ),
-                ),
-                const SizedBox(width: PosSpace.lg),
-                SizedBox(
-                  width: 270,
-                  child: ListView(
-                    children: [
-                      cartBar,
-                      _cart(context, refresh: () {}),
-                    ],
-                  ),
-                ),
-              ],
-            );
-          }
-          return Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
+            ],
+          ),
+          Wrap(
+            spacing: PosSpace.sm,
             children: [
-              ...header,
-              Expanded(child: listBody),
+              for (final group in [null, ...MenuGroup.values])
+                ChoiceChip(
+                  label: Text(
+                    group == null
+                        ? context.tr('ທັງໝົດ', 'All', 'ทั้งหมด')
+                        : context.label(group.label),
+                  ),
+                  selected: _group == group,
+                  onSelected: _benchmarkRunning
+                      ? null
+                      : (_) => setState(() => _group = group),
+                ),
+            ],
+          ),
+          if (_searchFailed)
+            Text(
+              context.tr(
+                'ຄົ້ນຫາບໍ່ສຳເລັດ',
+                'Search failed; showing last results',
+                'ค้นหาไม่สำเร็จ แสดงผลล่าสุด',
+              ),
+            ),
+          if (_pending > 0)
+            Text(context.tr('ກຳລັງບັນທຶກ', 'Saving draft…', 'กำลังบันทึก')),
+          if (_writeFailed)
+            Text(
+              context.tr(
+                'ບັນທຶກບໍ່ສຳເລັດ',
+                'Not saved. Please retry.',
+                'บันทึกไม่สำเร็จ กรุณาลองใหม่',
+              ),
+            ),
+          const SizedBox(height: PosCompact.gap),
+        ];
+        final cartBar = PosCartBar(
+          count: count,
+          total: total,
+          onPressed: count == 0 || _benchmarkRunning ? null : _showCart,
+        );
+        if (bounds.maxHeight < 400 ||
+            MediaQuery.textScalerOf(context).scale(16) > 24) {
+          return ListView(
+            children: [
               cartBar,
+              ...header,
+              SizedBox(height: 420, child: listBody),
             ],
           );
-        },
-      ),
-    );
-    return Column(
-      children: [
-        if (_benchmark case final run?)
-          PosButton(
-            'Stop automated searches',
-            kind: PosButtonKind.secondary,
-            onPressed: run.cancel,
-          ),
-        if (_benchmarkQuery case final query?)
-          Text(query.isEmpty ? 'QA query: (empty)' : 'QA query: $query'),
-        Expanded(
-          child: ExcludeFocus(excluding: _benchmarkRunning, child: sales),
-        ),
-      ],
+        }
+        if (bounds.maxWidth >= 680) {
+          return Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    ...header,
+                    Expanded(child: listBody),
+                  ],
+                ),
+              ),
+              const SizedBox(width: PosSpace.lg),
+              SizedBox(
+                width: 270,
+                child: ListView(
+                  children: [
+                    cartBar,
+                    _suspendInput(_cart(context, refresh: () {})),
+                  ],
+                ),
+              ),
+            ],
+          );
+        }
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            ...header,
+            Expanded(child: listBody),
+            cartBar,
+          ],
+        );
+      },
     );
   }
+
+  Widget _suspendInput(Widget child) => _benchmarkRunning
+      ? ExcludeFocus(child: AbsorbPointer(child: child))
+      : child;
 }
