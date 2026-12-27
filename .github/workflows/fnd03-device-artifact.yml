@@ -51,10 +51,9 @@ jobs:
           flutter --suppress-analytics config --no-analytics
           dart --disable-analytics
           flutter --suppress-analytics pub get --enforce-lockfile
-          dart format lib test
+          dart format --output=none --set-exit-if-changed lib test
           flutter --suppress-analytics analyze --no-pub
           timeout 300 flutter --suppress-analytics test --no-pub --reporter expanded --dart-define=POS_FND03_BENCHMARK=true
-          git diff --exit-code -- lib test pubspec.lock
       - name: Capture formatter output for source review
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9

@@ -155,7 +155,9 @@ void main() {
         tester.view.physicalSize = const Size(390, 844);
         addTearDown(tester.view.resetPhysicalSize);
         addTearDown(tester.view.resetDevicePixelRatio);
-        tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+        tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.resumed,
+        );
 
         final cases = fixtureSearchCases(157);
         final pending = Completer<List<CachedProduct>>();
@@ -195,9 +197,9 @@ void main() {
         final originalOffset = position().pixels;
         expect(originalOffset, greaterThan(0));
         final gridRect = tester.getRect(grid);
-        final operatorCard = tester.widget<PosProductCard>(
-          find.byType(PosProductCard).first,
-        ).key;
+        final operatorCard = tester
+            .widget<PosProductCard>(find.byType(PosProductCard).first)
+            .key;
 
         await tester.tap(find.byTooltip('FND-03 QA timings'));
         await tester.pumpAndSettle();
