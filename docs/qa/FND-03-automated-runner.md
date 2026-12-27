@@ -11,3 +11,8 @@ This is a programmatically driven search-event-to-framework-frame benchmark on a
 ## Validation plan
 
 Hosted draft CI will enforce existing lockfile, capture formatter output, analyze, run real native tests including expected counts for all 240 cases (not measured phone frames), benchmark helper negative/partial tests, and normal app QA sheet widget entrypoint. Build side-by-side test-signed release APK and verify exact checksum and signer only if software tests pass. Full Foundation intentionally does not rerun on this supplementary diagnostic branch; it is not accepted/source for production. Full normal workflows must be restored before any product merge and hardware evidence remains NOT_RUN.
+
+
+## Bootstrap result, 13:33 Laos
+
+[Run 52068740127](https://github.com/tay1862/pos-platform/actions/runs/52068740127) SUCCESS exact b9534a4bfc69def7f05e3242d4c1c9479b46a290. Analyzer clean; nine actual Flutter tests passed, including all 240 fixture search counts on a native SQLite store, sequential stop/partial export, QA timing sheet visible at normal entrypoint, restored draft, compact grid, probe statistics. Android QA runner release-mode APK built (61.4 MB) and CI signature verification passed. Formatting changed three files; private review artifact17959538173 SHA256 `93b82bb87af9b1da8e8ce02933fdd01ecb6e7bb1a81d3146b7ffd6fde9f84955` retrieved and checksum verified. Retained exact three formatter output blobs; lockfile unchanged. Restore strict format check and rebuild from exact source before delivering side-by-side diagnostic. No physical device test yet, no task acceptance.
