@@ -2,12 +2,15 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:math';
 
+import 'package:flutter/foundation.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:pos_design_system/pos_design_system.dart';
 import 'package:pos_local_store/pos_local_store.dart';
 import 'package:pos_localization/pos_localization.dart';
+
+import 'local_performance.dart';
 
 typedef SalesSessionOpener = Future<LocalSalesSession> Function(GalleryRole);
 typedef DraftTarget = ({String? ticketId, String? newName});
@@ -25,12 +28,14 @@ class LocalSalesSession {
     this.products,
     this.lines,
     this.target,
+    this.reusedCache,
   );
   final SyntheticLocalStore store;
   final String draftId;
   final List<CachedProduct> products;
   final List<DraftLineSnapshot> lines;
   final DraftTarget target;
+  final bool reusedCache;
   Future<void>? _closing;
 
   static Future<LocalSalesSession> open(
@@ -39,7 +44,7 @@ class LocalSalesSession {
     int fixtureCount,
   ) async {
     try {
-      await store.ensureCatalog(fixtureCount);
+      final reusedCache = await store.ensureCatalog(fixtureCount);
       await store.resumeOrCreateDraft(draftId);
       return LocalSalesSession._(
         store,
@@ -47,6 +52,7 @@ class LocalSalesSession {
         await store.search(''),
         await store.draftLines(draftId),
         await store.draftTarget(draftId),
+        reusedCache,
       );
     } catch (_) {
       await store.close();
@@ -126,6 +132,9 @@ class LocalSalesWorkspace extends StatefulWidget {
 
 class _LocalSalesWorkspaceState extends State<LocalSalesWorkspace> {
   final _search = TextEditingController();
+  final _probe = LocalPerformanceProbe(
+    enabled: const bool.fromEnvironment('POS_FND03_BENCHMARK'),
+  );
   LocalSalesSession? _session;
   List<CachedProduct> _products = [];
   List<DraftLineSnapshot> _lines = [];
@@ -157,6 +166,7 @@ class _LocalSalesWorkspaceState extends State<LocalSalesWorkspace> {
   }
 
   Future<void> _open() async {
+    final timer = Stopwatch()..start();
     setState(() {
       _loading = true;
       _failed = false;
@@ -174,6 +184,9 @@ class _LocalSalesWorkspaceState extends State<LocalSalesWorkspace> {
         _target = session.target;
         _loading = false;
       });
+      if (session.reusedCache) {
+        _afterFrame(LocalMetric.warmCachedOpen, timer);
+      }
       if (widget.request case final request?) {
         await _selectTicket(request.ticket);
       }
@@ -191,6 +204,7 @@ class _LocalSalesWorkspaceState extends State<LocalSalesWorkspace> {
     final session = _session;
     if (session == null) return;
     final version = ++_queryVersion;
+    final timer = Stopwatch()..start();
     try {
       final data = await session.store.search(query);
       if (mounted && version == _queryVersion) {
@@ -198,6 +212,11 @@ class _LocalSalesWorkspaceState extends State<LocalSalesWorkspace> {
           _products = data;
           _searchFailed = false;
         });
+        _afterFrame(
+          LocalMetric.searchToFrame,
+          timer,
+          current: () => version == _queryVersion,
+        );
       }
     } catch (_) {
       if (mounted && version == _queryVersion) {
@@ -205,6 +224,60 @@ class _LocalSalesWorkspaceState extends State<LocalSalesWorkspace> {
       }
     }
   }
+
+  void _afterFrame(
+    LocalMetric metric,
+    Stopwatch timer, {
+    bool Function()? current,
+  }) {
+    if (!_probe.enabled) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !TickerMode.of(context) || !(current?.call() ?? true)) {
+        return;
+      }
+      _probe.record(metric, timer.elapsed);
+    });
+  }
+
+  Future<void> _showMetrics() => posBottomSheet<void>(
+    context,
+    'FND-03 QA timings (synthetic)',
+    (sheet) => Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(
+          '${kReleaseMode ? 'Release' : kProfileMode ? 'Profile' : 'Debug'} '
+          '· ${Platform.operatingSystem} ${Platform.operatingSystemVersion}',
+        ),
+        const Text(
+          'Build: ${String.fromEnvironment('POS_BUILD_SHA', defaultValue: 'unrecorded')}',
+        ),
+        Text('Fixture products: ${_session?.products.length ?? 0}'),
+        const Text(
+          'Framework post-frame timings, not physical display latency. '
+          'Cached open excludes first-time seed. Use release/profile results.',
+        ),
+        for (final metric in LocalMetric.values)
+          if (_probe.summary(metric) case final stats?)
+            Text(
+              '${metric.name}: n=${stats.count}, '
+              'p50 ${stats.p50.toStringAsFixed(1)} ms, '
+              'p95 ${stats.p95.toStringAsFixed(1)} ms, '
+              'p99 ${stats.p99.toStringAsFixed(1)} ms',
+            )
+          else
+            Text('${metric.name}: no samples'),
+        PosButton(
+          'Reset samples',
+          kind: PosButtonKind.secondary,
+          onPressed: () {
+            _probe.reset();
+            Navigator.of(sheet).pop();
+          },
+        ),
+      ],
+    ),
+  );
 
   Future<void> _enqueue(Future<void> Function(LocalSalesSession) operation) {
     final session = _session;
@@ -268,9 +341,10 @@ class _LocalSalesWorkspaceState extends State<LocalSalesWorkspace> {
 
   Future<void> _add(CachedProduct p) async {
     if (!p.available) return;
+    final timer = Stopwatch()..start();
     String? optionId;
     if (_hasFixtureModifier(p)) {
-      final chosen = await posBottomSheet<String>(
+      final choice = posBottomSheet<String>(
         context,
         context.tr('ເລືອກຕົວເລືອກ', 'Choose an option', 'เลือกตัวเลือก'),
         (sheet) => Column(
@@ -292,10 +366,12 @@ class _LocalSalesWorkspaceState extends State<LocalSalesWorkspace> {
           ],
         ),
       );
+      _afterFrame(LocalMetric.tapFeedback, timer);
+      final chosen = await choice;
       if (chosen == null || !mounted) return;
       optionId = chosen == 'standard' ? null : chosen;
     }
-    await _enqueue(
+    final pending = _enqueue(
       (session) => session.store.addLine(
         draftId: session.draftId,
         lineId: _uuid(),
@@ -304,6 +380,10 @@ class _LocalSalesWorkspaceState extends State<LocalSalesWorkspace> {
         optionId: optionId,
       ),
     );
+    if (!_hasFixtureModifier(p)) {
+      _afterFrame(LocalMetric.tapFeedback, timer);
+    }
+    await pending;
   }
 
   Widget _cart(BuildContext context, {required VoidCallback refresh}) => Column(
@@ -484,6 +564,12 @@ class _LocalSalesWorkspaceState extends State<LocalSalesWorkspace> {
                 onPressed: () => setState(() => _list = !_list),
               ),
               const MenuCreditsButton(),
+              if (_probe.enabled)
+                PosIconButton(
+                  LucideIcons.timer,
+                  'FND-03 QA timings',
+                  onPressed: _showMetrics,
+                ),
             ],
           ),
           Wrap(
