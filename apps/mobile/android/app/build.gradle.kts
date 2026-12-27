@@ -17,7 +17,8 @@ android {
 
     defaultConfig {
         // TODO: Specify your own unique Application ID (https://developer.android.com/studio/build/application-id.html).
-        applicationId = "com.kanghanvalley.pos_mobile"
+        // Isolated diagnostic branch only; never replace installed FND03 or production APK.
+        applicationId = "com.kanghanvalley.pos_mobile.qa_runner"
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
         minSdk = flutter.minSdkVersion
