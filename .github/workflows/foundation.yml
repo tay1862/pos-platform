@@ -14,9 +14,6 @@ env:
 
 jobs:
   server-and-contracts:
-    # Temporary draft-only guard during FND-03 mobile lock bootstrap.
-    # Restore full Foundation checks before review/merge; a skip is not a pass.
-    if: github.event_name != 'pull_request' || github.head_ref != 'foundation/fnd-03' || github.event.pull_request.draft == false
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     env:
@@ -45,9 +42,6 @@ jobs:
           python tests/integration/foundation.py postgres
 
   flutter-linux:
-    # Temporary draft-only guard during FND-03 mobile lock bootstrap.
-    # Restore full Foundation checks before review/merge; a skip is not a pass.
-    if: github.event_name != 'pull_request' || github.head_ref != 'foundation/fnd-03' || github.event.pull_request.draft == false
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -95,9 +89,6 @@ jobs:
           if-no-files-found: error
 
   ios-simulator:
-    # Temporary draft-only guard during FND-03 mobile lock bootstrap.
-    # Restore full Foundation checks before review/merge; a skip is not a pass.
-    if: github.event_name != 'pull_request' || github.head_ref != 'foundation/fnd-03' || github.event.pull_request.draft == false
     runs-on: macos-15
     timeout-minutes: 30
     env:
@@ -121,9 +112,6 @@ jobs:
           flutter --suppress-analytics build ios --simulator --debug --no-codesign --no-pub
 
   security:
-    # Temporary draft-only guard during FND-03 mobile lock bootstrap.
-    # Restore full Foundation checks before review/merge; a skip is not a pass.
-    if: github.event_name != 'pull_request' || github.head_ref != 'foundation/fnd-03' || github.event.pull_request.draft == false
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
