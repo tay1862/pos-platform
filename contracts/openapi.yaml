@@ -1,0 +1,87 @@
+openapi: 3.1.0
+info:
+  title: POS Platform API
+  version: 1.0.0
+  description: FND-01 operational probes. Business endpoints follow Blueprint §12.
+servers:
+  - url: /
+paths:
+  /v1/health/live:
+    get:
+      operationId: getLiveness
+      summary: Check the API process
+      responses:
+        '200':
+          description: The API process can serve HTTP.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthResponse'
+              example:
+                data:
+                  status: live
+                request_id: 416a6481-a498-4292-be0a-c83727eae119
+  /v1/health/ready:
+    get:
+      operationId: getReadiness
+      summary: Check required dependencies
+      responses:
+        '200':
+          description: The API can query the configured PostgreSQL database.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthResponse'
+              example:
+                data:
+                  status: ready
+                request_id: 19aabf52-ac40-49f8-bac8-393fe1679e6a
+        '503':
+          description: A required dependency is temporarily unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NotReadyResponse'
+              example:
+                error:
+                  code: TEMPORARY_UNAVAILABLE
+                  message_key: health.not_ready
+                  details: []
+                request_id: 62710e8d-1e59-4cf3-8dd5-7dfa34da18d9
+components:
+  schemas:
+    HealthResponse:
+      type: object
+      additionalProperties: false
+      required: [data, request_id]
+      properties:
+        data:
+          type: object
+          additionalProperties: false
+          required: [status]
+          properties:
+            status:
+              enum: [live, ready]
+        request_id:
+          type: string
+          format: uuid
+    NotReadyResponse:
+      type: object
+      additionalProperties: false
+      required: [error, request_id]
+      properties:
+        error:
+          type: object
+          additionalProperties: false
+          required: [code, message_key, details]
+          properties:
+            code:
+              const: TEMPORARY_UNAVAILABLE
+            message_key:
+              const: health.not_ready
+            details:
+              type: array
+              maxItems: 0
+        request_id:
+          type: string
+          format: uuid

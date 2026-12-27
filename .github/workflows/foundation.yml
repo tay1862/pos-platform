@@ -1,0 +1,135 @@
+name: Foundation CI
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  server-and-contracts:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      CARGO_INCREMENTAL: "0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Rust format, lint, test and build
+        working-directory: server
+        run: |
+          cargo --version
+          cargo fmt --all -- --check
+          cargo clippy --workspace --all-targets --locked -- -D warnings
+          cargo test --workspace --locked
+          cargo build --workspace --locked
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12.14"
+      - name: Contracts and real PostgreSQL smoke test
+        run: |
+          python -m pip install --require-hashes -r tests/integration/requirements.txt
+          python tests/integration/foundation.py contracts
+          python tests/integration/foundation.py postgres
+
+  flutter-linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Read Flutter version
+        id: sdk
+        run: printf 'version=%s\n' "$(cat .flutter-version)" >> "$GITHUB_OUTPUT"
+      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2.24.0
+        with:
+          flutter-version: ${{ steps.sdk.outputs.version }}
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "21.0.13.1+2"
+      - name: Flutter formatting, analysis and widget tests
+        run: |
+          for app in apps/mobile apps/backoffice; do
+            (
+              cd "$app"
+              flutter pub get --enforce-lockfile
+              dart format --output=none --set-exit-if-changed lib test
+              flutter analyze --no-pub
+              flutter test --no-pub
+            )
+          done
+      - name: Build the Android test APK
+        working-directory: apps/mobile
+        run: flutter build apk --release --no-pub
+      - name: Build the Back Office web output
+        working-directory: apps/backoffice
+        run: flutter build web --release --no-pub
+      - name: Verify the builds preserve committed configuration
+        run: git diff --exit-code
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: foundation-test-builds
+          path: |
+            apps/mobile/build/app/outputs/flutter-apk/app-release.apk
+            apps/backoffice/build/web/
+          if-no-files-found: error
+
+  ios-simulator:
+    runs-on: macos-15
+    timeout-minutes: 30
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Read Flutter version
+        id: sdk
+        run: printf 'version=%s\n' "$(cat .flutter-version)" >> "$GITHUB_OUTPUT"
+      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2.24.0
+        with:
+          flutter-version: ${{ steps.sdk.outputs.version }}
+      - name: Build the unsigned iOS simulator app
+        working-directory: apps/mobile
+        run: |
+          xcodebuild -version
+          flutter pub get --enforce-lockfile
+          flutter build ios --simulator --debug --no-codesign --no-pub
+
+  security:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install pinned scanners
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl -fsSL --retry 3 -o gitleaks.tar.gz \
+            https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz
+          curl -fsSL --retry 3 -o osv-scanner \
+            https://github.com/google/osv-scanner/releases/download/v2.8.1/osv-scanner_linux_amd64
+          sha256sum --check <<'EOF_CHECKSUMS'
+          551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb  gitleaks.tar.gz
+          57f5f728d1d2e5fe74c38e9e900d3ce707316b206360cfc3a798eb997d183b1f  osv-scanner
+          EOF_CHECKSUMS
+          tar -xzf gitleaks.tar.gz gitleaks
+          chmod +x osv-scanner
+          printf '%s\n' "$PWD" >> "$GITHUB_PATH"
+      - name: Scan Git history for secrets
+        run: gitleaks git --redact --no-banner --log-opts=--all .
+      - name: Scan locked dependencies
+        run: |
+          osv-scanner scan source \
+            --lockfile server/Cargo.lock \
+            --lockfile apps/mobile/pubspec.lock \
+            --lockfile apps/backoffice/pubspec.lock \
+            --lockfile tests/integration/requirements.txt

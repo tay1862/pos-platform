@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "POS Platform committed store event envelope (v1)",
+  "description": "Shared fields for audience-filtered events in Blueprint §12.4. Payloads are versioned with their owning task.",
+  "type": "object",
+  "required": [
+    "event_id", "cursor", "aggregate_id", "aggregate_version", "type",
+    "schema_version", "occurred_at", "audience", "payload"
+  ],
+  "properties": {
+    "event_id": { "type": "string", "format": "uuid" },
+    "cursor": { "type": "integer", "minimum": 1 },
+    "aggregate_id": { "type": "string", "format": "uuid" },
+    "aggregate_version": { "type": "integer", "minimum": 1 },
+    "type": { "type": "string", "minLength": 1 },
+    "schema_version": { "const": 1 },
+    "occurred_at": { "type": "string", "format": "date-time" },
+    "audience": { "type": "object" },
+    "payload": { "type": "object" }
+  }
+}

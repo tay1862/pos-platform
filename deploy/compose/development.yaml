@@ -1,0 +1,20 @@
+services:
+  postgres:
+    image: postgres:17.12-alpine3.23@sha256:57a828ad76b719bbed499fc30f71754bbe37d78c8c4c990a1a2096380b8d7ca5
+    environment:
+      POSTGRES_DB: pos_dev
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+    ports:
+      - "127.0.0.1:${POS_POSTGRES_PORT:-55432}:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ./init-postgres.sql:/docker-entrypoint-initdb.d/01-local-login.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "PGPASSWORD=pos_health psql -h 127.0.0.1 -U pos_health -d pos_dev -Atqc 'SELECT 1'"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+
+volumes:
+  postgres-data:

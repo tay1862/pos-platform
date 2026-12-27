@@ -1,0 +1,10 @@
+.env
+.env.*
+!.env.example
+.venv/
+.DS_Store
+*.jks
+*.keystore
+*.p12
+*.mobileprovision
+/server/target/

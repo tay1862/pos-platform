@@ -1,0 +1,171 @@
+"""Validate FND-01 contracts and smoke-test the API with an isolated PostgreSQL."""
+
+import argparse
+import json
+import os
+from pathlib import Path
+import select
+import socket
+import subprocess
+from urllib.error import HTTPError
+from urllib.request import urlopen
+from uuid import uuid4
+
+import yaml
+from jsonschema import Draft202012Validator, FormatChecker
+from openapi_spec_validator import validate
+
+ROOT = Path(__file__).resolve().parents[2]
+COMPOSE_FILE = ROOT / "deploy/compose/development.yaml"
+OPENAPI_FILE = ROOT / "contracts/openapi.yaml"
+EVENT_FILE = ROOT / "contracts/events/envelope.v1.schema.json"
+HEALTH_CASES = (
+    ("/v1/health/live", 200, "live"),
+    ("/v1/health/ready", 200, "ready"),
+    ("/v1/health/ready", 503, "TEMPORARY_UNAVAILABLE"),
+)
+
+
+def validate_response(openapi, path, status, payload, expected):
+    response = openapi["paths"][path]["get"]["responses"][str(status)]
+    content = response["content"]["application/json"]
+    component = content["schema"]["$ref"].removeprefix("#/components/schemas/")
+    schema = openapi["components"]["schemas"][component]
+    Draft202012Validator(schema, format_checker=FormatChecker()).validate(payload)
+    actual = payload["data"]["status"] if status == 200 else payload["error"]["code"]
+    if actual != expected:
+        raise AssertionError(f"{path}: expected {expected}, got {actual}")
+
+
+def check_contracts(openapi):
+    validate(openapi)
+    for path, status, expected in HEALTH_CASES:
+        response = openapi["paths"][path]["get"]["responses"][str(status)]
+        example = response["content"]["application/json"]["example"]
+        validate_response(openapi, path, status, example, expected)
+    print("PASS OpenAPI 3.1 and 3 response examples", flush=True)
+
+    schema = json.loads(EVENT_FILE.read_text())
+    Draft202012Validator.check_schema(schema)
+    validator = Draft202012Validator(schema, format_checker=FormatChecker())
+    example = {
+        "event_id": "09f2b60f-8aae-4d72-8406-47595b6b57a8",
+        "cursor": 1,
+        "aggregate_id": "f0a566f8-b7e5-4c40-aa27-5c80c299a3fc",
+        "aggregate_version": 1,
+        "type": "ticket.created",
+        "schema_version": 1,
+        "occurred_at": "2026-12-27T00:00:00Z",
+        "audience": {},
+        "payload": {},
+    }
+    validator.validate(example)
+    for invalid in (
+        {key: value for key, value in example.items() if key != "cursor"},
+        {**example, "event_id": "invalid"},
+        {**example, "cursor": 0},
+        {**example, "schema_version": 2},
+    ):
+        if validator.is_valid(invalid):
+            raise AssertionError("The event schema accepted an invalid example")
+    print("PASS event envelope schema, valid fixture and 4 invalid fixtures", flush=True)
+
+
+def check_http(openapi, address, path, expected_status, expected_value):
+    try:
+        response = urlopen(f"http://{address}{path}", timeout=8)
+    except HTTPError as error:
+        response = error
+    with response:
+        if response.status != expected_status:
+            raise AssertionError(
+                f"{path}: expected HTTP {expected_status}, got {response.status}"
+            )
+        if response.headers.get_content_type() != "application/json":
+            raise AssertionError(f"{path}: expected a JSON response")
+        validate_response(openapi, path, response.status, json.load(response), expected_value)
+    print(f"PASS {path} HTTP {expected_status} {expected_value}", flush=True)
+
+
+def check_postgres(openapi, binary):
+    project = f"pos-fnd-{uuid4().hex[:12]}"
+    compose_command = ["docker", "compose", "-p", project, "-f", str(COMPOSE_FILE)]
+    # Rootless Docker can assign a different random port after stop/start.
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", 0))
+        port = listener.getsockname()[1]
+    env = {**os.environ, "POS_POSTGRES_PORT": str(port)}
+
+    def compose(*args, capture_output=False):
+        return subprocess.run(
+            [*compose_command, *args],
+            check=True,
+            capture_output=capture_output,
+            env=env,
+            text=True,
+            timeout=120,
+        ).stdout
+
+    try:
+        compose("config", "-q")
+        compose("up", "-d", "--wait", "--wait-timeout", "60")
+        address = compose("port", "postgres", "5432", capture_output=True).strip()
+        if not address.startswith("127.0.0.1:"):
+            raise AssertionError(f"PostgreSQL expected loopback binding, got {address}")
+        role_flags = compose(
+            "exec", "-T", "-e", "PGPASSWORD=pos_health", "postgres",
+            "psql", "-h", "127.0.0.1", "-U", "pos_health", "-d", "pos_dev", "-Atqc",
+            "SELECT current_user, rolsuper, rolbypassrls, current_setting('server_version_num') "
+            "FROM pg_roles WHERE rolname = current_user",
+            capture_output=True,
+        ).strip()
+        role, superuser, bypassrls, version = role_flags.split("|")
+        if (role, superuser, bypassrls, version) != ("pos_health", "f", "f", "170012"):
+            raise AssertionError(f"Unexpected PostgreSQL role or version: {role_flags}")
+        print("PASS PostgreSQL 17.12; local probe role lacks SUPERUSER and BYPASSRLS", flush=True)
+
+        api_env = {
+            **os.environ,
+            "POS_BIND_ADDR": "127.0.0.1:0",
+            "DATABASE_URL": f"postgresql://pos_health:pos_health@{address}/pos_dev?sslmode=disable",
+        }
+        with subprocess.Popen(
+            [str(binary.resolve())], env=api_env, stdout=subprocess.PIPE, text=True
+        ) as api:
+            try:
+                if not select.select([api.stdout], [], [], 10)[0]:
+                    raise AssertionError("API startup timed out")
+                started = api.stdout.readline().strip()
+                if not started.startswith("Listening on 127.0.0.1:"):
+                    raise AssertionError(f"API did not start: {started}")
+                api_address = started.removeprefix("Listening on ")
+
+                check_http(openapi, api_address, *HEALTH_CASES[0])
+                check_http(openapi, api_address, *HEALTH_CASES[1])
+                compose("stop", "postgres")
+                check_http(openapi, api_address, *HEALTH_CASES[2])
+                check_http(openapi, api_address, *HEALTH_CASES[0])
+                compose("up", "-d", "--wait", "--wait-timeout", "60")
+                check_http(openapi, api_address, *HEALTH_CASES[1])
+            finally:
+                api.terminate()
+                api.wait(timeout=10)
+    finally:
+        compose("down", "--volumes")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("suite", choices=("contracts", "postgres"))
+    parser.add_argument("--binary", type=Path, default=ROOT / "server/target/debug/pos-api")
+    args = parser.parse_args()
+
+    openapi = yaml.safe_load(OPENAPI_FILE.read_text())
+    if args.suite == "contracts":
+        check_contracts(openapi)
+    else:
+        check_postgres(openapi, args.binary)
+
+
+if __name__ == "__main__":
+    main()
