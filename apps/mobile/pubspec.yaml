@@ -10,6 +10,9 @@ environment:
 dependencies:
   pos_design_system:
     path: ../../packages/design_system
+  pos_printing:
+    path: ../../packages/printing
+  material_ui: 1.14.0
   flutter:
     sdk: flutter
 
