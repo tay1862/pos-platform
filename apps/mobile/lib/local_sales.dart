@@ -41,10 +41,13 @@ class LocalSalesSession {
   static Future<LocalSalesSession> open(
     SyntheticLocalStore store,
     String draftId,
-    int fixtureCount,
-  ) async {
+    int fixtureCount, {
+    bool preserveExistingFixture = false,
+  }) async {
     try {
-      final reusedCache = await store.ensureCatalog(fixtureCount);
+      final existing = preserveExistingFixture ? await store.catalogCount() : 0;
+      final count = existing == 157 || existing == 5000 ? existing : fixtureCount;
+      final reusedCache = await store.ensureCatalog(count);
       await store.resumeOrCreateDraft(draftId);
       return LocalSalesSession._(
         store,
@@ -84,6 +87,7 @@ Future<LocalSalesSession> openFixtureSession(GalleryRole identity) async {
     ),
     '10000003-0000-4000-8000-$profile',
     _fixtureCount,
+    preserveExistingFixture: const bool.fromEnvironment('POS_FND03_BENCHMARK'),
   );
 }
 
@@ -147,6 +151,7 @@ class _LocalSalesWorkspaceState extends State<LocalSalesWorkspace> {
   MenuGroup? _group;
   int _pending = 0;
   int _queryVersion = 0;
+  int _fixtureSize = 0;
   Future<void> _tail = Future.value();
 
   @override
@@ -180,6 +185,7 @@ class _LocalSalesWorkspaceState extends State<LocalSalesWorkspace> {
       setState(() {
         _session = session;
         _products = session.products;
+        _fixtureSize = session.products.length;
         _lines = session.lines;
         _target = session.target;
         _loading = false;
@@ -241,6 +247,40 @@ class _LocalSalesWorkspaceState extends State<LocalSalesWorkspace> {
     });
   }
 
+  Future<void> _changeFixture(int count) async {
+    final session = _session;
+    if (!_probe.enabled || session == null || _pending != 0 ||
+        count == _fixtureSize) {
+      return;
+    }
+    ++_queryVersion;
+    setState(() {
+      _loading = true;
+      _writeFailed = false;
+      _searchFailed = false;
+    });
+    try {
+      await session.store.ensureCatalog(count);
+      final products = await session.store.search('');
+      final lines = await session.store.draftLines(session.draftId);
+      final target = await session.store.draftTarget(session.draftId);
+      if (!mounted) return;
+      _search.clear();
+      _probe.reset();
+      setState(() {
+        _products = products;
+        _lines = lines;
+        _target = target;
+        _fixtureSize = products.length;
+        _group = null;
+      });
+    } catch (_) {
+      if (mounted) setState(() => _writeFailed = true);
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
   Future<void> _showMetrics() => posBottomSheet<void>(
     context,
     'FND-03 QA timings (synthetic)',
@@ -258,7 +298,19 @@ class _LocalSalesWorkspaceState extends State<LocalSalesWorkspace> {
         const Text(
           'Build: ${String.fromEnvironment('POS_BUILD_SHA', defaultValue: 'unrecorded')}',
         ),
-        Text('Fixture products: ${_session?.products.length ?? 0}'),
+        Text('Fixture products: $_fixtureSize'),
+        const Text('Switch fixture size; existing synthetic drafts are retained.'),
+        for (final count in [157, 5000])
+          PosButton(
+            '$count products',
+            kind: PosButtonKind.secondary,
+            onPressed: _fixtureSize == count || _pending != 0
+                ? null
+                : () {
+                    Navigator.of(sheet).pop();
+                    unawaited(_changeFixture(count));
+                  },
+          ),
         const Text(
           'Framework post-frame timings, not physical display latency. '
           'Cached open excludes first-time seed. Use release/profile results.',
