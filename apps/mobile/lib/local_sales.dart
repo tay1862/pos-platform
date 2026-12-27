@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:math';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path_provider/path_provider.dart';
@@ -11,8 +12,13 @@ import 'package:pos_local_store/pos_local_store.dart';
 import 'package:pos_localization/pos_localization.dart';
 
 import 'local_performance.dart';
+import 'local_search_benchmark.dart';
 
 typedef SalesSessionOpener = Future<LocalSalesSession> Function(GalleryRole);
+typedef QaBenchmarkRead = Future<List<CachedProduct>> Function(
+  SyntheticLocalStore store,
+  String query,
+);
 typedef DraftTarget = ({String? ticketId, String? newName});
 
 const _fixtureCount = int.fromEnvironment(
@@ -128,16 +134,23 @@ class LocalSalesWorkspace extends StatefulWidget {
     required this.identity,
     required this.openSession,
     this.request,
+    this.qaRoutes,
+    this.qaBenchmarkRead,
   });
   final GalleryRole identity;
   final SalesSessionOpener openSession;
   final TicketDraftRequest? request;
+  final RouteObserver<ModalRoute<dynamic>>? qaRoutes;
+  final QaBenchmarkRead? qaBenchmarkRead;
   @override
   State<LocalSalesWorkspace> createState() => _LocalSalesWorkspaceState();
 }
 
-class _LocalSalesWorkspaceState extends State<LocalSalesWorkspace> {
+class _LocalSalesWorkspaceState extends State<LocalSalesWorkspace>
+    with WidgetsBindingObserver, RouteAware {
   final _search = TextEditingController();
+  final _qaSearch = TextEditingController();
+  final _catalogStorage = PageStorageBucket();
   final _probe = LocalPerformanceProbe(
     enabled: const bool.fromEnvironment('POS_FND03_BENCHMARK'),
   );
@@ -154,13 +167,58 @@ class _LocalSalesWorkspaceState extends State<LocalSalesWorkspace> {
   int _pending = 0;
   int _queryVersion = 0;
   int _fixtureSize = 0;
+  ModalRoute<dynamic>? _route;
+  ValueListenable<TickerModeData>? _tickerEnabled;
+  SearchBenchmarkRun? _benchmark;
+  List<CachedProduct>? _benchmarkProducts;
+  bool get _benchmarkRunning => _benchmark != null;
+  bool get _benchmarkVisible =>
+      WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed &&
+      (_route?.isCurrent ?? false) &&
+      (_tickerEnabled?.value.enabled ?? false);
+  FixtureSearchReport? _benchmarkReport;
   Future<void> _tail = Future.value();
 
   @override
   void initState() {
     super.initState();
+    if (_probe.enabled) WidgetsBinding.instance.addObserver(this);
     unawaited(_open());
   }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (!_probe.enabled) return;
+    final route = ModalRoute.of(context);
+    if (route != _route) {
+      _benchmark?.cancel();
+      widget.qaRoutes?.unsubscribe(this);
+      _route = route;
+      if (route != null) widget.qaRoutes?.subscribe(this, route);
+    }
+    final ticker = TickerMode.getValuesNotifier(context);
+    if (ticker != _tickerEnabled) {
+      _tickerEnabled?.removeListener(_onTickerModeChanged);
+      _tickerEnabled = ticker..addListener(_onTickerModeChanged);
+    }
+    _onTickerModeChanged();
+  }
+
+  void _onTickerModeChanged() {
+    if (!_benchmarkVisible) _benchmark?.cancel();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed) _benchmark?.cancel();
+  }
+
+  @override
+  void didPushNext() => _benchmark?.cancel();
+
+  @override
+  void didPop() => _benchmark?.cancel();
 
   @override
   void didUpdateWidget(covariant LocalSalesWorkspace oldWidget) {
@@ -210,25 +268,110 @@ class _LocalSalesWorkspaceState extends State<LocalSalesWorkspace> {
 
   Future<void> _query(String query) async {
     final session = _session;
-    if (session == null) return;
+    if (session == null || _benchmarkRunning) return;
     final version = ++_queryVersion;
     final timer = Stopwatch()..start();
     try {
       final data = await session.store.search(query);
-      if (mounted && version == _queryVersion) {
-        setState(() {
-          _products = data;
-          _searchFailed = false;
-        });
-        _afterFrame(
-          LocalMetric.searchToFrame,
-          timer,
-          current: () => version == _queryVersion,
-        );
-      }
+      if (!mounted || version != _queryVersion) return;
+      setState(() {
+        _products = data;
+        _searchFailed = false;
+      });
+      _afterFrame(
+        LocalMetric.searchToFrame,
+        timer,
+        current: () => version == _queryVersion && !_benchmarkRunning,
+      );
     } catch (_) {
       if (mounted && version == _queryVersion) {
         setState(() => _searchFailed = true);
+      }
+    }
+  }
+
+  bool _canSample(SearchBenchmarkRun run) =>
+      mounted &&
+      identical(_benchmark, run) &&
+      !run.isCancelled &&
+      _benchmarkVisible;
+
+  Future<bool> _sampleSearch(
+    SearchBenchmarkRun run,
+    LocalSalesSession session,
+    SearchCase testCase,
+    LocalPerformanceProbe samples,
+  ) async {
+    if (!_canSample(run)) return false;
+    final timer = Stopwatch()..start();
+    final query = testCase.query;
+    final products = await run.waitFor(
+      widget.qaBenchmarkRead?.call(session.store, query) ??
+          session.store.search(query),
+    );
+    if (!_canSample(run) || products?.length != testCase.expectedCount) {
+      return false;
+    }
+    final frame = Completer<Duration>();
+    _qaSearch.text = query;
+    setState(() {
+      _benchmarkProducts = products;
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      frame.complete(timer.elapsed);
+    });
+    final elapsed = await run.waitFor(frame.future);
+    if (elapsed == null || !_canSample(run)) return false;
+    samples.record(LocalMetric.searchToFrame, elapsed);
+    return true;
+  }
+
+  Future<void> _runSearchBenchmark() async {
+    final session = _session;
+    if (!mounted ||
+        !_probe.enabled ||
+        !_benchmarkVisible ||
+        session == null ||
+        _benchmarkRunning ||
+        _loading ||
+        _pending != 0 ||
+        (_fixtureSize != 157 && _fixtureSize != 5000)) {
+      return;
+    }
+    final size = _fixtureSize;
+    final inputs = fixtureSearchCases(size);
+    final samples = LocalPerformanceProbe(enabled: true);
+    final run = SearchBenchmarkRun();
+    FocusScope.of(context).unfocus();
+    _qaSearch.clear();
+    setState(() {
+      _benchmark = run;
+      _benchmarkReport = null;
+    });
+    try {
+      await run.waitFor(
+        Future.delayed(const Duration(milliseconds: 400), () => true),
+      );
+      await runFixtureSearchCases(
+        inputs,
+        (testCase) => _sampleSearch(run, session, testCase, samples),
+      );
+    } on Exception {
+      // A failed query ends the run and preserves the already measured prefix.
+      run.cancel();
+    } finally {
+      if (mounted) {
+        setState(() {
+          // The user's search, filter and results were never replaced.
+          _benchmark = null;
+          _benchmarkProducts = null;
+          _benchmarkReport = FixtureSearchReport(
+            fixtureCount: size,
+            expectedSamples: inputs.length,
+            completed: samples.summary(LocalMetric.searchToFrame)?.count ?? 0,
+            probe: samples,
+          );
+        });
       }
     }
   }
@@ -254,6 +397,7 @@ class _LocalSalesWorkspaceState extends State<LocalSalesWorkspace> {
     if (!_probe.enabled ||
         session == null ||
         _pending != 0 ||
+        _benchmarkRunning ||
         _loading ||
         count == _fixtureSize) {
       return Future.value();
@@ -279,6 +423,7 @@ class _LocalSalesWorkspaceState extends State<LocalSalesWorkspace> {
           _target = target;
           _fixtureSize = products.length;
           _group = null;
+          _benchmarkReport = null;
         });
       } catch (_) {
         if (mounted) setState(() => _writeFailed = true);
@@ -290,63 +435,113 @@ class _LocalSalesWorkspaceState extends State<LocalSalesWorkspace> {
     return job;
   }
 
-  Future<void> _showMetrics() => posBottomSheet<void>(
-    context,
-    'FND-03 QA timings (synthetic)',
-    (sheet) => Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Text(
-          '${kReleaseMode
-              ? 'Release'
-              : kProfileMode
-              ? 'Profile'
-              : 'Debug'} '
-          '· ${Platform.operatingSystem} ${Platform.operatingSystemVersion}',
-        ),
-        const Text(
-          'Build: ${String.fromEnvironment('POS_BUILD_SHA', defaultValue: 'unrecorded')}',
-        ),
-        Text('Fixture products: $_fixtureSize'),
-        const Text(
-          'Switch fixture size; existing synthetic drafts are retained.',
-        ),
-        for (final count in [157, 5000])
-          PosButton(
-            '$count products',
-            kind: PosButtonKind.secondary,
-            onPressed: _fixtureSize == count || _pending != 0
-                ? null
-                : () {
-                    Navigator.of(sheet).pop();
-                    unawaited(_changeFixture(count));
-                  },
-          ),
-        const Text(
-          'Framework post-frame timings, not physical display latency. '
-          'Cached open excludes first-time seed. Use release/profile results.',
-        ),
-        for (final metric in LocalMetric.values)
-          if (_probe.summary(metric) case final stats?)
+  Future<void> _showMetrics() =>
+      posBottomSheet<bool>(
+        context,
+        'FND-03 QA timings (synthetic)',
+        (sheet) => Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
             Text(
-              '${metric.name}: n=${stats.count}, '
-              'p50 ${stats.p50.toStringAsFixed(1)} ms, '
-              'p95 ${stats.p95.toStringAsFixed(1)} ms, '
-              'p99 ${stats.p99.toStringAsFixed(1)} ms',
-            )
-          else
-            Text('${metric.name}: no samples'),
-        PosButton(
-          'Reset samples',
-          kind: PosButtonKind.secondary,
-          onPressed: () {
-            _probe.reset();
-            Navigator.of(sheet).pop();
-          },
+              '${kReleaseMode
+                  ? 'Release'
+                  : kProfileMode
+                  ? 'Profile'
+                  : 'Debug'} '
+              '· ${Platform.operatingSystem} ${Platform.operatingSystemVersion}',
+            ),
+            const Text(
+              'Build: ${String.fromEnvironment('POS_BUILD_SHA', defaultValue: 'unrecorded')}',
+            ),
+            Text('Fixture products: $_fixtureSize'),
+            const Text('Programmatic query to Flutter framework frame.'),
+            const Text(
+              'Switch fixture size; existing synthetic drafts are retained.',
+            ),
+            for (final count in [157, 5000])
+              PosButton(
+                '$count products',
+                kind: PosButtonKind.secondary,
+                onPressed: _fixtureSize == count || _pending != 0
+                    ? null
+                    : () {
+                        Navigator.of(sheet).pop();
+                        unawaited(_changeFixture(count));
+                      },
+              ),
+            PosButton(
+              'Run 120 automated searches',
+              kind: PosButtonKind.secondary,
+              onPressed: _pending != 0 || _benchmarkRunning
+                  ? null
+                  : () {
+                      Navigator.of(sheet).pop(true);
+                    },
+            ),
+            if (_benchmarkReport case final report?) ...[
+              Text(
+                'Automated searches: ${report.completed}/${report.expectedSamples} '
+                '${report.complete ? 'complete' : 'INCOMPLETE'}',
+              ),
+              if (report.probe.summary(LocalMetric.searchToFrame)
+                  case final stats?)
+                Text(
+                  'p50 ${stats.p50.toStringAsFixed(1)} ms · '
+                  'p95 ${stats.p95.toStringAsFixed(1)} ms · '
+                  'p99 ${stats.p99.toStringAsFixed(1)} ms',
+                ),
+              PosButton(
+                'Copy automated report (raw samples)',
+                kind: PosButtonKind.secondary,
+                onPressed: () {
+                  unawaited(
+                    Clipboard.setData(
+                      ClipboardData(
+                        text: report.export(
+                          build: const String.fromEnvironment(
+                            'POS_BUILD_SHA',
+                            defaultValue: 'unrecorded',
+                          ),
+                          os: '${Platform.operatingSystem} ${Platform.operatingSystemVersion}',
+                          mode: kReleaseMode
+                              ? 'release'
+                              : kProfileMode
+                              ? 'profile'
+                              : 'debug',
+                        ),
+                      ),
+                    ),
+                  );
+                },
+              ),
+            ],
+            const Text(
+              'Framework post-frame timings, not physical display latency. '
+              'Cached open excludes first-time seed. Use release/profile results.',
+            ),
+            for (final metric in LocalMetric.values)
+              if (_probe.summary(metric) case final stats?)
+                Text(
+                  '${metric.name}: n=${stats.count}, '
+                  'p50 ${stats.p50.toStringAsFixed(1)} ms, '
+                  'p95 ${stats.p95.toStringAsFixed(1)} ms, '
+                  'p99 ${stats.p99.toStringAsFixed(1)} ms',
+                )
+              else
+                Text('${metric.name}: no samples'),
+            PosButton(
+              'Reset samples',
+              kind: PosButtonKind.secondary,
+              onPressed: () {
+                _probe.reset();
+                Navigator.of(sheet).pop();
+              },
+            ),
+          ],
         ),
-      ],
-    ),
-  );
+      ).then((shouldRun) async {
+        if (shouldRun == true && mounted) await _runSearchBenchmark();
+      });
 
   Future<void> _enqueue(Future<void> Function(LocalSalesSession) operation) {
     final session = _session;
@@ -530,7 +725,12 @@ class _LocalSalesWorkspaceState extends State<LocalSalesWorkspace> {
 
   @override
   void dispose() {
+    _benchmark?.cancel();
+    _tickerEnabled?.removeListener(_onTickerModeChanged);
+    widget.qaRoutes?.unsubscribe(this);
+    if (_probe.enabled) WidgetsBinding.instance.removeObserver(this);
     _search.dispose();
+    _qaSearch.dispose();
     final session = _session;
     if (session != null) unawaited(_tail.then((_) => session.close()));
     super.dispose();
@@ -557,13 +757,15 @@ class _LocalSalesWorkspaceState extends State<LocalSalesWorkspace> {
         ),
       );
     }
-    final visible = _products
-        .where(
-          (p) =>
-              _group == null ||
-              (_isCoffee(p) ? MenuGroup.drinks : MenuGroup.food) == _group,
-        )
-        .toList();
+    final visible =
+        _benchmarkProducts ??
+        _products
+            .where(
+              (p) =>
+                  _group == null ||
+                  (_isCoffee(p) ? MenuGroup.drinks : MenuGroup.food) == _group,
+            )
+            .toList();
     final count = _lines.fold<int>(0, (n, line) => n + line.quantity);
     final total = _lines.fold<int>(0, (n, line) => n + line.totalLak);
     return LayoutBuilder(
@@ -571,7 +773,8 @@ class _LocalSalesWorkspaceState extends State<LocalSalesWorkspace> {
         final list =
             _list || bounds.maxWidth < 335 || PosCompact.largeText(context);
         final columns = bounds.maxWidth >= 650 ? 5 : 3;
-        final listBody = visible.isEmpty
+        final operatorCatalog = _probe.enabled && !_benchmarkRunning;
+        final catalog = visible.isEmpty
             ? PosEmptyState(
                 context.tr('ບໍ່ພົບເມນູ', 'No products found', 'ไม่พบสินค้า'),
                 context.tr(
@@ -582,6 +785,9 @@ class _LocalSalesWorkspaceState extends State<LocalSalesWorkspace> {
               )
             : list
             ? ListView.builder(
+                key: operatorCatalog
+                    ? const PageStorageKey('sales-list')
+                    : null,
                 primary: false,
                 itemCount: visible.length,
                 itemBuilder: (context, i) => Padding(
@@ -594,6 +800,9 @@ class _LocalSalesWorkspaceState extends State<LocalSalesWorkspace> {
                 ),
               )
             : GridView.builder(
+                key: operatorCatalog
+                    ? const PageStorageKey('sales-grid')
+                    : null,
                 primary: false,
                 itemCount: visible.length,
                 gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
@@ -609,6 +818,9 @@ class _LocalSalesWorkspaceState extends State<LocalSalesWorkspace> {
                   onAdd: () => _add(visible[i]),
                 ),
               );
+        final listBody = operatorCatalog
+            ? PageStorage(bucket: _catalogStorage, child: catalog)
+            : _suspendInput(catalog);
         final header = <Widget>[
           if (_targetLabel(_target) case final target?)
             Text(
@@ -621,23 +833,31 @@ class _LocalSalesWorkspaceState extends State<LocalSalesWorkspace> {
           Row(
             children: [
               Expanded(
-                child: PosSearchBar(
-                  controller: _search,
-                  label: context.tr('ຄົ້ນຫາເມນູ', 'Search menu', 'ค้นหาเมนู'),
-                  onChanged: _query,
+                child: _suspendInput(
+                  PosSearchBar(
+                    controller: _benchmarkRunning ? _qaSearch : _search,
+                    label: context.tr('ຄົ້ນຫາເມນູ', 'Search menu', 'ค้นหาเมนู'),
+                    onChanged: _query,
+                  ),
                 ),
               ),
               PosIconButton(
                 _list ? LucideIcons.layoutGrid : LucideIcons.list,
                 context.tr('ປ່ຽນມຸມມອງ', 'Change view', 'เปลี่ยนมุมมอง'),
-                onPressed: () => setState(() => _list = !_list),
+                onPressed: _benchmarkRunning
+                    ? null
+                    : () => setState(() => _list = !_list),
               ),
-              const MenuCreditsButton(),
+              _suspendInput(const MenuCreditsButton()),
               if (_probe.enabled)
                 PosIconButton(
-                  LucideIcons.timer,
-                  'FND-03 QA timings',
-                  onPressed: _showMetrics,
+                  _benchmarkRunning ? LucideIcons.square : LucideIcons.timer,
+                  _benchmarkRunning
+                      ? 'Stop automated searches'
+                      : 'FND-03 QA timings',
+                  onPressed: _benchmarkRunning
+                      ? _benchmark!.cancel
+                      : _showMetrics,
                 ),
             ],
           ),
@@ -652,7 +872,9 @@ class _LocalSalesWorkspaceState extends State<LocalSalesWorkspace> {
                         : context.label(group.label),
                   ),
                   selected: _group == group,
-                  onSelected: (_) => setState(() => _group = group),
+                  onSelected: _benchmarkRunning
+                      ? null
+                      : (_) => setState(() => _group = group),
                 ),
             ],
           ),
@@ -679,7 +901,7 @@ class _LocalSalesWorkspaceState extends State<LocalSalesWorkspace> {
         final cartBar = PosCartBar(
           count: count,
           total: total,
-          onPressed: count == 0 ? null : _showCart,
+          onPressed: count == 0 || _benchmarkRunning ? null : _showCart,
         );
         if (bounds.maxHeight < 400 ||
             MediaQuery.textScalerOf(context).scale(16) > 24) {
@@ -710,7 +932,7 @@ class _LocalSalesWorkspaceState extends State<LocalSalesWorkspace> {
                 child: ListView(
                   children: [
                     cartBar,
-                    _cart(context, refresh: () {}),
+                    _suspendInput(_cart(context, refresh: () {})),
                   ],
                 ),
               ),
@@ -728,4 +950,8 @@ class _LocalSalesWorkspaceState extends State<LocalSalesWorkspace> {
       },
     );
   }
+
+  Widget _suspendInput(Widget child) => _benchmarkRunning
+      ? ExcludeFocus(child: AbsorbPointer(child: child))
+      : child;
 }
