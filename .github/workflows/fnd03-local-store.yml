@@ -46,32 +46,13 @@ jobs:
       - name: Check formatting and exact committed generated output
         working-directory: packages/local_store
         run: |
-          echo 'TARGETED DRAFT: format changed fixture selection source for review.'
-          dart format lib test
+          dart format --output=none --set-exit-if-changed lib test
           git diff --exit-code -- pubspec.lock lib/src/database.g.dart
       - name: Analyze and run real Drift repository tests
         working-directory: packages/local_store
         run: |
           flutter --suppress-analytics analyze --no-pub
           flutter --suppress-analytics test --no-pub --reporter expanded
-      - name: Test unified native fixture selection
-        working-directory: apps/mobile
-        run: |
-          flutter --suppress-analytics pub get --enforce-lockfile
-          dart format lib test
-          flutter --suppress-analytics analyze --no-pub
-          timeout 300 flutter --suppress-analytics test --no-pub --reporter expanded
-      - name: Capture exact formatted app QA source
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with:
-          name: fnd03-unified-review
-          path: |
-            apps/mobile/pubspec.lock
-            apps/mobile/lib/
-            apps/mobile/test/
-          if-no-files-found: warn
-          retention-days: 7
       - name: Upload locked local-store validation files
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
