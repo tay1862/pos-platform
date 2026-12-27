@@ -18,3 +18,8 @@ Software tests written for exact private address validation, actual loopback TCP
 ## Bootstrap result 13:32 Laos
 
 [Run 52069153498](https://github.com/tay1862/pos-platform/actions/runs/52069153498) FAILURE exact 9ac661fccbe123b901897646dd97c1766b2dae7f. Pinned Flutter/printing lock succeeded; formatter changed diagnostic_transport.dart and diagnostic_transport_test.dart. Analyzer stopped on four unnecessary_underscores infos; no socket/UI tests or app lock resolution/build ran. Artifact 17959193163 SHA256 `cc4fb569c608550fd110cc9b81bbaaa978019566a8f30ee0b5120717c0b66e81` retrieved and verified. Retained actual formatted files and replaced the four reported wildcard lint sites with underscore wildcards. Re-run pending; no test success claimed. No printer hardware results.
+
+
+## Real loopback tests and app bootstrap, 13:37 Laos
+
+[Run 52069655309](https://github.com/tay1862/pos-platform/actions/runs/52069655309) FAILURE overall on exact a3e8ca5753cc0dc842d979748ada097b98ff604d, but actual locked printing package analysis clean, formatter unchanged, eight tests passed including exact byte-for-byte real loopback Socket, local-address-only guard and notSent connect failure, actual raster at all widths. App resolved two dependency changes (printing path and direct existing material_ui), formatted two files; app analyzer stopped on seven curly-braces infos, app tests/native APK not run. Private artifact17959792104 SHA256 `cebaa39fa4c13ab5625a6279f3d71009a5a24d45aaec8485291848df93057ca0` verified retrieved. Retained actual app lock (blob 1e02d7024b52f055471be16eb8657784043b050f), exact formatted test and all seven braces corrections. Strict lock/format enabled. Re-run pending, no physical claim.
