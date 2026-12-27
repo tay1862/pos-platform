@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'local_performance.dart';
@@ -49,6 +50,35 @@ Future<int> runFixtureSearchCases(
     completed++;
   }
   return completed;
+}
+
+/// Cancels a run for good, including when visibility returns before the
+/// pending query or frame finishes. Only one operation is awaited at a time.
+class SearchBenchmarkRun {
+  SearchBenchmarkRun({this.timeout = const Duration(seconds: 3)});
+
+  final Duration timeout;
+  final _cancelled = Completer<void>();
+
+  bool get isCancelled => _cancelled.isCompleted;
+
+  void cancel() {
+    if (!isCancelled) _cancelled.complete();
+  }
+
+  Future<T?> waitFor<T extends Object>(Future<T> operation) async {
+    final result = await Future.any<T?>([
+      operation,
+      _cancelled.future.then<T?>((_) => null),
+    ]).timeout(
+      timeout,
+      onTimeout: () {
+        cancel();
+        return null;
+      },
+    );
+    return isCancelled ? null : result;
+  }
 }
 
 class FixtureSearchReport {

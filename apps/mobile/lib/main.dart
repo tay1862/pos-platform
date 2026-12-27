@@ -5,15 +5,26 @@ import 'local_sales.dart';
 
 void main() => runApp(const App());
 
-class App extends StatelessWidget {
+class App extends StatefulWidget {
   const App({super.key, this.openSalesSession = openFixtureSession});
   final SalesSessionOpener openSalesSession;
 
   @override
+  State<App> createState() => _AppState();
+}
+
+class _AppState extends State<App> {
+  final _qaRoutes = RouteObserver<ModalRoute<dynamic>>();
+
+  @override
   Widget build(BuildContext context) => PosGallery(
+    navigatorObservers: [
+      if (const bool.fromEnvironment('POS_FND03_BENCHMARK')) _qaRoutes,
+    ],
     salesWorkspaceBuilder: (identity, request) => LocalSalesWorkspace(
       identity: identity,
-      openSession: openSalesSession,
+      openSession: widget.openSalesSession,
+      qaRoutes: _qaRoutes,
       request: request,
     ),
   );

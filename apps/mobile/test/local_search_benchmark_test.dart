@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -7,6 +8,34 @@ import 'package:pos_mobile/local_performance.dart';
 import 'package:pos_mobile/local_search_benchmark.dart';
 
 void main() {
+  testWidgets('a stalled query times out and a late result is ignored', (
+    tester,
+  ) async {
+    final run = SearchBenchmarkRun(timeout: const Duration(milliseconds: 10));
+    final query = Completer<String>();
+    final pending = run.waitFor(query.future);
+    await tester.pump(const Duration(milliseconds: 10));
+
+    expect(await pending, isNull);
+    expect(run.isCancelled, isTrue);
+    query.complete('stale results');
+    expect(await run.waitFor(Future.value('another result')), isNull);
+  });
+
+  testWidgets('cancel releases a pending frame and rejects its late result', (
+    tester,
+  ) async {
+    final run = SearchBenchmarkRun();
+    final frame = Completer<Duration>();
+    final pending = run.waitFor(frame.future);
+    run.cancel();
+    await tester.pump();
+
+    expect(await pending, isNull);
+    frame.complete(const Duration(milliseconds: 20));
+    expect(run.isCancelled, isTrue);
+  });
+
   test('120 deterministic cases cover multilingual, exact, empty, miss', () {
     for (final size in [157, 5000]) {
       final cases = fixtureSearchCases(size);

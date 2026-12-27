@@ -130,15 +130,18 @@ class LocalSalesWorkspace extends StatefulWidget {
     required this.identity,
     required this.openSession,
     this.request,
+    this.qaRoutes,
   });
   final GalleryRole identity;
   final SalesSessionOpener openSession;
   final TicketDraftRequest? request;
+  final RouteObserver<ModalRoute<dynamic>>? qaRoutes;
   @override
   State<LocalSalesWorkspace> createState() => _LocalSalesWorkspaceState();
 }
 
-class _LocalSalesWorkspaceState extends State<LocalSalesWorkspace> {
+class _LocalSalesWorkspaceState extends State<LocalSalesWorkspace>
+    with WidgetsBindingObserver, RouteAware {
   final _search = TextEditingController();
   final _probe = LocalPerformanceProbe(
     enabled: const bool.fromEnvironment('POS_FND03_BENCHMARK'),
@@ -156,15 +159,59 @@ class _LocalSalesWorkspaceState extends State<LocalSalesWorkspace> {
   int _pending = 0;
   int _queryVersion = 0;
   int _fixtureSize = 0;
-  bool _benchmarkRunning = false;
+  ModalRoute<dynamic>? _route;
+  ValueListenable<bool>? _tickerEnabled;
+  SearchBenchmarkRun? _benchmark;
+  List<CachedProduct>? _benchmarkProducts;
+  String? _benchmarkQuery;
+  bool get _benchmarkRunning => _benchmark != null;
+  bool get _benchmarkVisible =>
+      WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed &&
+      (_route?.isCurrent ?? false) &&
+      (_tickerEnabled?.value ?? false);
   FixtureSearchReport? _benchmarkReport;
   Future<void> _tail = Future.value();
 
   @override
   void initState() {
     super.initState();
+    if (_probe.enabled) WidgetsBinding.instance.addObserver(this);
     unawaited(_open());
   }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (!_probe.enabled) return;
+    final route = ModalRoute.of(context);
+    if (route != _route) {
+      _benchmark?.cancel();
+      widget.qaRoutes?.unsubscribe(this);
+      _route = route;
+      if (route != null) widget.qaRoutes?.subscribe(this, route);
+    }
+    final ticker = TickerMode.getNotifier(context);
+    if (ticker != _tickerEnabled) {
+      _tickerEnabled?.removeListener(_onTickerModeChanged);
+      _tickerEnabled = ticker..addListener(_onTickerModeChanged);
+    }
+    _onTickerModeChanged();
+  }
+
+  void _onTickerModeChanged() {
+    if (!_benchmarkVisible) _benchmark?.cancel();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed) _benchmark?.cancel();
+  }
+
+  @override
+  void didPushNext() => _benchmark?.cancel();
+
+  @override
+  void didPop() => _benchmark?.cancel();
 
   @override
   void didUpdateWidget(covariant LocalSalesWorkspace oldWidget) {
@@ -212,65 +259,67 @@ class _LocalSalesWorkspaceState extends State<LocalSalesWorkspace> {
     }
   }
 
-  Future<bool> _query(
-    String query, {
-    LocalPerformanceProbe? benchmarkProbe,
-    int? expectedCount,
-  }) async {
+  Future<void> _query(String query) async {
     final session = _session;
-    if (session == null || (_benchmarkRunning && benchmarkProbe == null)) {
-      return false;
-    }
+    if (session == null || _benchmarkRunning) return;
     final version = ++_queryVersion;
     final timer = Stopwatch()..start();
     try {
       final data = await session.store.search(query);
-      if (!mounted || version != _queryVersion) return false;
+      if (!mounted || version != _queryVersion) return;
       setState(() {
         _products = data;
         _searchFailed = false;
       });
-      if (benchmarkProbe == null) {
-        _afterFrame(
-          LocalMetric.searchToFrame,
-          timer,
-          current: () => version == _queryVersion,
-        );
-        return true;
-      }
-      if (data.length != expectedCount) return false;
-      final frame = Completer<bool>();
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (frame.isCompleted) return;
-        final valid =
-            mounted &&
-            TickerMode.valuesOf(context).enabled &&
-            _benchmarkRunning &&
-            version == _queryVersion;
-        if (valid) {
-          benchmarkProbe.record(LocalMetric.searchToFrame, timer.elapsed);
-        }
-        frame.complete(valid);
-      });
-      // A hidden/suspended surface cannot supply valid frame evidence.
-      return await frame.future.timeout(
-        const Duration(seconds: 3),
-        onTimeout: () {
-          if (!frame.isCompleted) frame.complete(false);
-          return false;
-        },
+      _afterFrame(
+        LocalMetric.searchToFrame,
+        timer,
+        current: () => version == _queryVersion && !_benchmarkRunning,
       );
     } catch (_) {
       if (mounted && version == _queryVersion) {
         setState(() => _searchFailed = true);
       }
+    }
+  }
+
+  bool _canSample(SearchBenchmarkRun run) =>
+      mounted &&
+      identical(_benchmark, run) &&
+      !run.isCancelled &&
+      _benchmarkVisible;
+
+  Future<bool> _sampleSearch(
+    SearchBenchmarkRun run,
+    LocalSalesSession session,
+    SearchCase testCase,
+    LocalPerformanceProbe samples,
+  ) async {
+    if (!_canSample(run)) return false;
+    final timer = Stopwatch()..start();
+    final products = await run.waitFor(session.store.search(testCase.query));
+    if (!_canSample(run) || products?.length != testCase.expectedCount) {
       return false;
     }
+    final frame = Completer<Duration>();
+    setState(() {
+      _benchmarkQuery = testCase.query;
+      _benchmarkProducts = products;
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      frame.complete(timer.elapsed);
+    });
+    final elapsed = await run.waitFor(frame.future);
+    if (elapsed == null || !_canSample(run)) return false;
+    samples.record(LocalMetric.searchToFrame, elapsed);
+    return true;
   }
 
   Future<void> _runSearchBenchmark() async {
     final session = _session;
-    if (!_probe.enabled ||
+    if (!mounted ||
+        !_probe.enabled ||
+        !_benchmarkVisible ||
         session == null ||
         _benchmarkRunning ||
         _loading ||
@@ -279,53 +328,36 @@ class _LocalSalesWorkspaceState extends State<LocalSalesWorkspace> {
       return;
     }
     final size = _fixtureSize;
-    final originalQuery = _search.text;
-    final originalGroup = _group;
     final inputs = fixtureSearchCases(size);
     final samples = LocalPerformanceProbe(enabled: true);
-    var completed = 0;
+    final run = SearchBenchmarkRun();
+    FocusScope.of(context).unfocus();
     setState(() {
-      _benchmarkRunning = true;
+      _benchmark = run;
       _benchmarkReport = null;
-      _group = null;
-      ++_queryVersion;
     });
     try {
-      // Let the QA sheet close before measuring only the Sales view.
-      await Future<void>.delayed(const Duration(milliseconds: 400));
-      completed = await runFixtureSearchCases(inputs, (testCase) async {
-        if (!mounted || !TickerMode.valuesOf(context).enabled) return false;
-        _search.text = testCase.query;
-        return _query(
-          testCase.query,
-          benchmarkProbe: samples,
-          expectedCount: testCase.expectedCount,
-        );
-      });
+      await run.waitFor(
+        Future.delayed(const Duration(milliseconds: 400), () => true),
+      );
+      await runFixtureSearchCases(
+        inputs,
+        (testCase) => _sampleSearch(run, session, testCase, samples),
+      );
+    } on Exception {
+      // A failed query ends the run and preserves the already measured prefix.
+      run.cancel();
     } finally {
-      // Restore the user's original search without adding a timing sample.
-      if (mounted) {
-        try {
-          final originalProducts = await session.store.search(originalQuery);
-          if (mounted) {
-            _search.text = originalQuery;
-            setState(() {
-              _products = originalProducts;
-              _searchFailed = false;
-            });
-          }
-        } catch (_) {
-          if (mounted) setState(() => _searchFailed = true);
-        }
-      }
       if (mounted) {
         setState(() {
-          _group = originalGroup;
-          _benchmarkRunning = false;
+          // The user's search, filter and results were never replaced.
+          _benchmark = null;
+          _benchmarkProducts = null;
+          _benchmarkQuery = null;
           _benchmarkReport = FixtureSearchReport(
             fixtureCount: size,
             expectedSamples: inputs.length,
-            completed: completed,
+            completed: samples.summary(LocalMetric.searchToFrame)?.count ?? 0,
             probe: samples,
           );
         });
@@ -392,7 +424,7 @@ class _LocalSalesWorkspaceState extends State<LocalSalesWorkspace> {
     return job;
   }
 
-  Future<void> _showMetrics() => posBottomSheet<void>(
+  Future<void> _showMetrics() => posBottomSheet<bool>(
     context,
     'FND-03 QA timings (synthetic)',
     (sheet) => Column(
@@ -410,6 +442,7 @@ class _LocalSalesWorkspaceState extends State<LocalSalesWorkspace> {
           'Build: ${String.fromEnvironment('POS_BUILD_SHA', defaultValue: 'unrecorded')}',
         ),
         Text('Fixture products: $_fixtureSize'),
+        const Text('Programmatic query to Flutter framework frame.'),
         const Text(
           'Switch fixture size; existing synthetic drafts are retained.',
         ),
@@ -430,8 +463,7 @@ class _LocalSalesWorkspaceState extends State<LocalSalesWorkspace> {
           onPressed: _pending != 0 || _benchmarkRunning
               ? null
               : () {
-                  Navigator.of(sheet).pop();
-                  unawaited(_runSearchBenchmark());
+                  Navigator.of(sheet).pop(true);
                 },
         ),
         if (_benchmarkReport case final report?) ...[
@@ -494,7 +526,9 @@ class _LocalSalesWorkspaceState extends State<LocalSalesWorkspace> {
         ),
       ],
     ),
-  );
+  ).then((shouldRun) async {
+    if (shouldRun == true && mounted) await _runSearchBenchmark();
+  });
 
   Future<void> _enqueue(Future<void> Function(LocalSalesSession) operation) {
     final session = _session;
@@ -678,6 +712,10 @@ class _LocalSalesWorkspaceState extends State<LocalSalesWorkspace> {
 
   @override
   void dispose() {
+    _benchmark?.cancel();
+    _tickerEnabled?.removeListener(_onTickerModeChanged);
+    widget.qaRoutes?.unsubscribe(this);
+    if (_probe.enabled) WidgetsBinding.instance.removeObserver(this);
     _search.dispose();
     final session = _session;
     if (session != null) unawaited(_tail.then((_) => session.close()));
@@ -705,16 +743,18 @@ class _LocalSalesWorkspaceState extends State<LocalSalesWorkspace> {
         ),
       );
     }
-    final visible = _products
-        .where(
-          (p) =>
-              _group == null ||
-              (_isCoffee(p) ? MenuGroup.drinks : MenuGroup.food) == _group,
-        )
-        .toList();
+    final visible =
+        _benchmarkProducts ??
+        _products
+            .where(
+              (p) =>
+                  _group == null ||
+                  (_isCoffee(p) ? MenuGroup.drinks : MenuGroup.food) == _group,
+            )
+            .toList();
     final count = _lines.fold<int>(0, (n, line) => n + line.quantity);
     final total = _lines.fold<int>(0, (n, line) => n + line.totalLak);
-    return AbsorbPointer(
+    final sales = AbsorbPointer(
       absorbing: _benchmarkRunning,
       child: LayoutBuilder(
         builder: (context, bounds) {
@@ -806,8 +846,6 @@ class _LocalSalesWorkspaceState extends State<LocalSalesWorkspace> {
                   ),
               ],
             ),
-            if (_benchmarkRunning)
-              const Text('QA: automated searches running…'),
             if (_searchFailed)
               Text(
                 context.tr(
@@ -879,6 +917,24 @@ class _LocalSalesWorkspaceState extends State<LocalSalesWorkspace> {
           );
         },
       ),
+    );
+    return Column(
+      children: [
+        if (_benchmark case final run?)
+          PosButton(
+            'Stop automated searches',
+            kind: PosButtonKind.secondary,
+            onPressed: run.cancel,
+          ),
+        if (_benchmarkQuery case final query?)
+          Text(query.isEmpty ? 'QA query: (empty)' : 'QA query: $query'),
+        Expanded(
+          child: ExcludeFocus(
+            excluding: _benchmarkRunning,
+            child: sales,
+          ),
+        ),
+      ],
     );
   }
 }

@@ -1,6 +1,7 @@
+import 'dart:async';
 import 'dart:io';
 
-import 'package:flutter/widgets.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pos_design_system/pos_design_system.dart';
 import 'package:pos_local_store/pos_local_store.dart';
@@ -144,4 +145,72 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pumpAndSettle();
   });
+
+  if (const bool.fromEnvironment('POS_FND03_BENCHMARK')) {
+    testWidgets('QA search stops on background, route cover and operator stop', (
+      tester,
+    ) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(390, 844);
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pumpWidget(App(openSalesSession: (_) async => session));
+      await tester.pumpAndSettle();
+
+      final sheetButton = find.byTooltip('FND-03 QA timings');
+      final start = find.text('Run 120 automated searches');
+      final stop = find.text('Stop automated searches');
+      final sales = find.byType(LocalSalesWorkspace);
+      final firstCard = find.byType(PosProductCard).first;
+      final originalCard = tester.widget<PosProductCard>(firstCard).key;
+
+      Future<void> startRun() async {
+        await tester.tap(sheetButton);
+        await tester.pumpAndSettle();
+        await tester.tap(start);
+        await tester.pump();
+        expect(stop, findsOneWidget);
+      }
+
+      Future<void> checkCancelled() async {
+        await tester.pumpAndSettle();
+        await tester.pump(const Duration(milliseconds: 450));
+        expect(stop, findsNothing);
+        expect(tester.widget<PosProductCard>(firstCard).key, originalCard);
+        expect(find.text('2 ລາຍການ'), findsOneWidget);
+        await tester.tap(sheetButton);
+        await tester.pumpAndSettle();
+        expect(
+          find.text('Automated searches: 0/120 INCOMPLETE'),
+          findsOneWidget,
+        );
+        Navigator.of(tester.element(sales)).pop();
+        await tester.pumpAndSettle();
+      }
+
+      await startRun();
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await checkCancelled();
+
+      await startRun();
+      final navigator = Navigator.of(tester.element(sales));
+      unawaited(
+        navigator.push<void>(
+          MaterialPageRoute<void>(
+            builder: (_) => const Text('Covering QA route'),
+          ),
+        ),
+      );
+      navigator.pop();
+      await checkCancelled();
+
+      await startRun();
+      await tester.tap(stop);
+      await checkCancelled();
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpAndSettle();
+    });
+  }
 }
