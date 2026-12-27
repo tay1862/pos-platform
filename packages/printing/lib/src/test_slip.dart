@@ -58,24 +58,28 @@ Future<TestSlipRaster> renderTestSlip({
   try {
     for (var i = 0; i < text.length; i++) {
       final headline = i < 2 || i == text.length - 1;
-      final painter = TextPainter(
-        text: TextSpan(
-          text: text[i],
-          style: TextStyle(
-            color: const ui.Color(0xff000000),
-            fontFamily: 'packages/pos_design_system/NotoSansLao',
-            fontFamilyFallback: const [
-              'packages/pos_design_system/NotoSansThai',
-              'packages/pos_design_system/Inter',
-            ],
-            fontSize: headline ? size + 3 : size,
-            fontWeight: headline ? ui.FontWeight.w700 : ui.FontWeight.w400,
-            height: 1.38,
-          ),
-        ),
-        textDirection: ui.TextDirection.ltr,
-        textAlign: headline ? ui.TextAlign.center : ui.TextAlign.left,
-      )..layout(minWidth: widthDots - 2 * margin, maxWidth: widthDots - 2 * margin);
+      final painter =
+          TextPainter(
+            text: TextSpan(
+              text: text[i],
+              style: TextStyle(
+                color: const ui.Color(0xff000000),
+                fontFamily: 'packages/pos_design_system/NotoSansLao',
+                fontFamilyFallback: const [
+                  'packages/pos_design_system/NotoSansThai',
+                  'packages/pos_design_system/Inter',
+                ],
+                fontSize: headline ? size + 3 : size,
+                fontWeight: headline ? ui.FontWeight.w700 : ui.FontWeight.w400,
+                height: 1.38,
+              ),
+            ),
+            textDirection: ui.TextDirection.ltr,
+            textAlign: headline ? ui.TextAlign.center : ui.TextAlign.left,
+          )..layout(
+            minWidth: widthDots - 2 * margin,
+            maxWidth: widthDots - 2 * margin,
+          );
       painters.add(painter);
       spans.add(height);
       height += painter.height.ceilToDouble() + 8;
@@ -107,13 +111,19 @@ Future<TestSlipRaster> renderTestSlip({
       image = await picture.toImage(widthDots, heightDots);
       final rgba = await image.toByteData(format: ui.ImageByteFormat.rawRgba);
       final png = await image.toByteData(format: ui.ImageByteFormat.png);
-      if (rgba == null || png == null) throw StateError('Raster encoding failed');
+      if (rgba == null || png == null) {
+        throw StateError('Raster encoding failed');
+      }
       return TestSlipRaster(
         testId: id,
         width: widthDots,
         height: heightDots,
-        rgba: Uint8List.fromList(rgba.buffer.asUint8List(rgba.offsetInBytes, rgba.lengthInBytes)),
-        png: Uint8List.fromList(png.buffer.asUint8List(png.offsetInBytes, png.lengthInBytes)),
+        rgba: Uint8List.fromList(
+          rgba.buffer.asUint8List(rgba.offsetInBytes, rgba.lengthInBytes),
+        ),
+        png: Uint8List.fromList(
+          png.buffer.asUint8List(png.offsetInBytes, png.lengthInBytes),
+        ),
       );
     } finally {
       image?.dispose();
