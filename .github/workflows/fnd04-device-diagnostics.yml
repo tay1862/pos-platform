@@ -1,0 +1,98 @@
+name: FND-04 Android Printer Diagnostic
+
+on:
+  pull_request:
+    branches: [foundation/fnd-04]
+    paths:
+      - 'packages/printing/**'
+      - 'apps/mobile/**'
+      - 'tests/integration/Fnd04DiagnosticSocketGuardTest.java'
+      - '.github/workflows/fnd04-device-diagnostics.yml'
+
+permissions:
+  contents: read
+
+env:
+  CI: 'true'
+  FLUTTER_SUPPRESS_ANALYTICS: 'true'
+  DART_SUPPRESS_ANALYTICS: 'true'
+
+jobs:
+  diagnostic:
+    if: github.head_ref == 'foundation/fnd04-device-diagnostics'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Read pinned Flutter version
+        id: sdk
+        run: printf 'version=%s\n' "$(cat .flutter-version)" >> "$GITHUB_OUTPUT"
+      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc
+        with:
+          flutter-version: ${{ steps.sdk.outputs.version }}
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880
+        with:
+          distribution: temurin
+          java-version: '21.0.13.1+2'
+      - name: JVM diagnostic socket lifecycle regressions
+        run: |
+          mkdir -p "$RUNNER_TEMP/fnd04-jvm"
+          javac --release 17 -d "$RUNNER_TEMP/fnd04-jvm" \
+            apps/mobile/android/app/src/main/java/com/kanghanvalley/pos_mobile/DiagnosticSocketGuard.java \
+            tests/integration/Fnd04DiagnosticSocketGuardTest.java
+          timeout 30 java -cp "$RUNNER_TEMP/fnd04-jvm" com.kanghanvalley.pos_mobile.Fnd04DiagnosticSocketGuardTest
+      - name: Locked offline raster and real loopback TCP diagnostic tests
+        working-directory: packages/printing
+        run: |
+          flutter --suppress-analytics config --no-analytics
+          dart --disable-analytics
+          flutter --suppress-analytics pub get --enforce-lockfile
+          dart format --output=none --set-exit-if-changed lib test
+          flutter --suppress-analytics analyze --no-pub
+          POS_PRINTER_FIXTURE_OUTPUT="$RUNNER_TEMP/printer-fixtures" flutter --suppress-analytics test --no-pub --reporter expanded
+      - name: Resolve diagnostic app lock and verify safe UI
+        working-directory: apps/mobile
+        run: |
+          flutter --suppress-analytics pub get --enforce-lockfile
+          dart format --output=none --set-exit-if-changed lib test
+          flutter --suppress-analytics analyze --no-pub
+          timeout 300 flutter --suppress-analytics test --no-pub --reporter expanded
+      - name: Retain exact formatted sources and lock for review
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: fnd04-device-source-review
+          path: |
+            packages/printing/pubspec.lock
+            packages/printing/lib/
+            packages/printing/test/
+            apps/mobile/pubspec.lock
+            apps/mobile/lib/
+            apps/mobile/test/
+            apps/mobile/android/app/src/main/java/com/kanghanvalley/pos_mobile/DiagnosticSocketGuard.java
+            apps/mobile/android/app/src/main/kotlin/com/kanghanvalley/pos_mobile/PrinterDiagnosticChannel.kt
+            tests/integration/Fnd04DiagnosticSocketGuardTest.java
+            ${{ runner.temp }}/printer-fixtures/
+          if-no-files-found: warn
+          retention-days: 7
+      - name: Build distinct test-signed Android printer diagnostic
+        working-directory: apps/mobile
+        run: |
+          flutter --suppress-analytics build apk --release --no-pub --target lib/printer_diagnostic_main.dart
+          SHA="$(git rev-parse HEAD)"
+          mkdir -p "$RUNNER_TEMP/fnd04-device"
+          cp build/app/outputs/flutter-apk/app-release.apk "$RUNNER_TEMP/fnd04-device/FND04-TEST-PRINTER.apk"
+          cd "$RUNNER_TEMP/fnd04-device"
+          printf '%s\n' "$SHA" > tested-source.txt
+          sha256sum FND04-TEST-PRINTER.apk > SHA256SUMS
+          cat SHA256SUMS
+          "$ANDROID_HOME/build-tools/36.1.0/apksigner" verify --print-certs FND04-TEST-PRINTER.apk
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: FND04-TEST-PRINTER-ARTIFACT
+          path: ${{ runner.temp }}/fnd04-device/
+          if-no-files-found: error
+          retention-days: 7
