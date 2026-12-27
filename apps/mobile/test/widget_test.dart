@@ -58,6 +58,49 @@ void main() {
     expect(session.target.newName, 'ທົດລອງ 1');
   });
 
+  test('QA fixture switch survives reopening without losing draft', () async {
+    final temp = await Directory.systemTemp.createTemp('pos-fixture-switch-');
+    final file = File('${temp.path}/fixture.sqlite');
+    final scope = LocalScope(
+      '20000000-0000-4000-8000-000000000011',
+      '20000000-0000-4000-8000-000000000012',
+      '20000000-0000-4000-8000-000000000013',
+    );
+    const draft = '20000000-0000-4000-8000-000000000014';
+    final store = SyntheticLocalStore.open(file, scope);
+    try {
+      await store.ensureCatalog(157);
+      await store.resumeOrCreateDraft(draft);
+      final product = (await store.search('fixture-0001')).single;
+      await store.addLine(
+        draftId: draft,
+        lineId: '20000000-0000-4000-8000-000000000015',
+        productId: product.id,
+        quantity: 2,
+      );
+      await store.setDraftTarget(draft, newName: 'Fixture switch');
+      await store.ensureCatalog(5000);
+      expect(await store.catalogCount(), 5000);
+    } finally {
+      await store.close();
+    }
+    final reopened = await LocalSalesSession.open(
+      SyntheticLocalStore.open(file, scope),
+      draft,
+      157,
+      preserveExistingFixture: true,
+    );
+    try {
+      expect(reopened.products, hasLength(5000));
+      expect(reopened.reusedCache, isTrue);
+      expect(reopened.lines.single.totalLak, 20200);
+      expect(reopened.target.newName, 'Fixture switch');
+    } finally {
+      await reopened.close();
+      await temp.delete(recursive: true);
+    }
+  });
+
   testWidgets('Entry point shows the recovered cached Lao Sales snapshot', (
     tester,
   ) async {
