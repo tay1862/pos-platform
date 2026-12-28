@@ -76,6 +76,7 @@ pub fn sessions(device: Option<PgDeviceAuth>, owner: Option<PgOwnerAuth>) -> Rou
         .route("/v1/auth/select-store", post(select_store))
         .route("/v1/me", get(me))
         .route("/v1/activation-codes", post(issue_activation))
+        .route("/v1/auth/pin/reset", post(reset_employee_pin))
         .route("/v1/devices", get(list_devices))
         .route("/v1/devices/{id}/revoke", post(revoke_device))
         .layer(DefaultBodyLimit::max(4096))
@@ -184,6 +185,13 @@ impl From<OwnerIdentity> for OwnerIdentityData {
 #[serde(deny_unknown_fields)]
 struct ActivationRequest {
     membership_id: Uuid,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ResetPin {
+    membership_id: Uuid,
+    command_id: Uuid,
 }
 
 #[derive(Deserialize)]
@@ -564,6 +572,38 @@ async fn issue_activation(
     ))
 }
 
+async fn reset_employee_pin(
+    State(sessions): State<Sessions>,
+    headers: HeaderMap,
+    input: std::result::Result<Json<ResetPin>, JsonRejection>,
+) -> std::result::Result<Response, Failure> {
+    let owner = sessions.owner.ok_or(AuthError::Rejected)?;
+    check_origin(&headers, &owner, true)?;
+    let access = cookie(&headers, SESSION_COOKIE)?.ok_or(AuthError::Rejected)?;
+    let Json(input) = input.map_err(|_| AuthError::InvalidRequest)?;
+    let mut keys = headers.get_all("idempotency-key").iter();
+    if let Some(key) = keys.next()
+        && (keys.next().is_some()
+            || key
+                .to_str()
+                .ok()
+                .and_then(|value| Uuid::parse_str(value).ok())
+                != Some(input.command_id))
+    {
+        return Err(AuthError::InvalidRequest.into());
+    }
+    let request = Uuid::new_v4();
+    owner
+        .reset_employee_pin(access, input.membership_id, input.command_id, request)
+        .await?;
+    Ok(success(
+        request,
+        Status {
+            status: "pin_reset",
+        },
+    ))
+}
+
 async fn list_devices(
     State(sessions): State<Sessions>,
     headers: HeaderMap,
@@ -702,6 +742,11 @@ impl IntoResponse for Failure {
                 StatusCode::FORBIDDEN,
                 "SCOPE_DENIED",
                 "auth.owner_scope_denied",
+            ),
+            AuthError::Conflict => (
+                StatusCode::CONFLICT,
+                "IDEMPOTENCY_CONFLICT",
+                "auth.owner_command_conflict",
             ),
             AuthError::ReauthenticationRequired => (
                 StatusCode::FORBIDDEN,

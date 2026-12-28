@@ -410,7 +410,8 @@ paths:
   /v1/auth/activate:
     post:
       operationId: activateDevice
-      summary: Consume an assigned activation code and verify the individual PIN
+      summary: Consume an assigned activation code and enroll or verify the individual PIN
+      description: The employee chooses a PIN for the first activation or after an Owner resets the credential. Other activations verify the existing PIN.
       requestBody:
         required: true
         content:
@@ -469,6 +470,53 @@ paths:
           $ref: '#/components/responses/DeviceRateLimited'
         '503':
           $ref: '#/components/responses/DeviceAuthError'
+  /v1/auth/pin/reset:
+    post:
+      operationId: resetEmployeePin
+      summary: Reset a Staff or Kitchen credential for enrollment through a new activation code
+      description: Requires recent Owner MFA and authority in every active store assigned to the employee. The reset makes previous activation codes and device sessions invalid. A matching command replay returns success without repeating the reset.
+      security:
+        - ownerWeb: []
+      parameters:
+        - $ref: '#/components/parameters/OwnerOrigin'
+        - name: Idempotency-Key
+          in: header
+          description: When supplied, this UUID must match the body command_id.
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [membership_id, command_id]
+              properties:
+                membership_id:
+                  type: string
+                  format: uuid
+                command_id:
+                  type: string
+                  format: uuid
+      responses:
+        '200':
+          description: The employee can enroll a new PIN after an Owner issues a fresh activation code.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OwnerAuthStatus'
+        '400':
+          $ref: '#/components/responses/OwnerAuthError'
+        '401':
+          $ref: '#/components/responses/OwnerAuthError'
+        '403':
+          $ref: '#/components/responses/OwnerAuthError'
+        '409':
+          $ref: '#/components/responses/OwnerAuthError'
+        '503':
+          $ref: '#/components/responses/OwnerAuthError'
   /v1/auth/refresh:
     post:
       operationId: rotateCurrentSession
@@ -879,7 +927,7 @@ components:
           required: [status]
           properties:
             status:
-              enum: [passkey_enrolled, signed_in, refreshed, device_revoked]
+              enum: [passkey_enrolled, signed_in, refreshed, device_revoked, pin_reset]
         request_id:
           type: string
           format: uuid
@@ -1012,7 +1060,7 @@ components:
           required: [code, message_key, details]
           properties:
             code:
-              enum: [INVALID_REQUEST, INVALID_CREDENTIAL, SCOPE_DENIED, REAUTHENTICATION_REQUIRED, RATE_LIMITED, TEMPORARY_UNAVAILABLE]
+              enum: [INVALID_REQUEST, INVALID_CREDENTIAL, SCOPE_DENIED, IDEMPOTENCY_CONFLICT, REAUTHENTICATION_REQUIRED, RATE_LIMITED, TEMPORARY_UNAVAILABLE]
             message_key:
               type: string
             details:

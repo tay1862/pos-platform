@@ -4,7 +4,7 @@ use std::{net::IpAddr, sync::Arc, time::Duration};
 
 use pos_application::{
     authentication::{AuthError, OpaqueToken, Result},
-    device_auth::{validate_pin, verify_pin},
+    device_auth::{hash_pin, validate_pin, verify_pin},
 };
 use sha2::{Digest, Sha256};
 use sqlx::{
@@ -37,6 +37,7 @@ pub struct DeviceIdentity {
     pub user_id: Uuid,
     pub role: String,
     pub permission_epoch: i64,
+    pin_version: i64,
 }
 
 pub struct DeviceGrant {
@@ -44,6 +45,11 @@ pub struct DeviceGrant {
     pub access: OpaqueToken,
     pub refresh: OpaqueToken,
     pub expires_in: i32,
+}
+
+enum PinCheck {
+    Verified(bool),
+    Enrolled(Zeroizing<String>),
 }
 
 struct Session {
@@ -68,6 +74,7 @@ impl PgDeviceAuth {
              AND NOT pg_has_role(current_user, 'pos_runtime', 'MEMBER')
              AND NOT pg_has_role(current_user, 'pos_worker', 'MEMBER')
              AND NOT pg_has_role(current_user, 'pos_owner_enrollment', 'MEMBER')
+             AND NOT pg_has_role(current_user, 'pos_owner_auth', 'MEMBER')
              AND NOT has_table_privilege(current_user, 'pos.owner_credentials', 'SELECT')
              AND NOT has_table_privilege(current_user, 'pos.tickets', 'SELECT')
              AND NOT EXISTS (
@@ -110,7 +117,7 @@ impl PgDeviceAuth {
         let mut tx = self.pool.begin().await.map_err(unavailable)?;
         let row = sqlx::query(
             "SELECT c.id AS code_id, c.tenant_id, c.store_id, m.id AS membership_id,
-                    m.user_id, m.role, m.auth_version
+                    m.user_id, m.role, m.auth_version, c.pin_version
              FROM pos.activation_codes c
              JOIN pos.memberships m ON (m.tenant_id, m.id) = (c.tenant_id, c.membership_id)
              JOIN pos.users u ON u.id = m.user_id
@@ -129,7 +136,18 @@ impl PgDeviceAuth {
         .map_err(unavailable)?
         .ok_or(AuthError::Rejected)?;
         let identity = read_identity(&row, Uuid::new_v4())?;
-        if let Err(error) = self.verify_member_pin(&mut tx, &identity, pin).await {
+        if identity.pin_version == 1 {
+            sqlx::query(
+                "INSERT INTO pos.employee_credentials (tenant_id, membership_id)
+                 VALUES ($1, $2) ON CONFLICT DO NOTHING",
+            )
+            .bind(identity.tenant_id)
+            .bind(identity.membership_id)
+            .execute(tx.as_mut())
+            .await
+            .map_err(unavailable)?;
+        }
+        if let Err(error) = self.verify_member_pin(&mut tx, &identity, pin, true).await {
             if matches!(error, AuthError::Rejected | AuthError::RateLimited { .. }) {
                 tx.commit().await.map_err(unavailable)?;
             }
@@ -181,7 +199,7 @@ impl PgDeviceAuth {
         let session = active_session(&mut tx, hash, false).await?;
         require_live_access(&session)?;
         let outcome = self
-            .verify_member_pin(&mut tx, &session.identity, pin)
+            .verify_member_pin(&mut tx, &session.identity, pin, false)
             .await;
         if !matches!(outcome, Err(AuthError::Unavailable)) {
             tx.commit().await.map_err(unavailable)?;
@@ -194,19 +212,25 @@ impl PgDeviceAuth {
         tx: &mut Transaction<'_, Postgres>,
         identity: &DeviceIdentity,
         pin: Zeroizing<String>,
+        allow_enrollment: bool,
     ) -> Result<()> {
-        let (verifier, locked): (String, bool) = sqlx::query_as(
+        let (verifier, locked): (Option<String>, bool) = sqlx::query_as(
             "SELECT pin_verifier, COALESCE(locked_until > now(), false)
              FROM pos.employee_credentials WHERE (tenant_id, membership_id) = ($1, $2)
+                AND credential_version = $3
              FOR UPDATE",
         )
         .bind(identity.tenant_id)
         .bind(identity.membership_id)
+        .bind(identity.pin_version)
         .fetch_optional(tx.as_mut())
         .await
         .map_err(unavailable)?
         .ok_or(AuthError::Rejected)?;
-        let verifier = Zeroizing::new(verifier);
+        let verifier = verifier.map(Zeroizing::new);
+        if verifier.is_none() && !allow_enrollment {
+            return Err(AuthError::Rejected);
+        }
         if locked {
             return Err(AuthError::RateLimited { retry_seconds: 300 });
         }
@@ -216,12 +240,32 @@ impl PgDeviceAuth {
             .try_acquire_owned()
             .map_err(|_| AuthError::Unavailable)?;
         let pepper = self.pin_pepper.clone();
-        let verified = tokio::task::spawn_blocking(move || {
+        let check = tokio::task::spawn_blocking(move || {
             let _slot = slot;
-            verify_pin(&pin, &verifier, &pepper)
+            if let Some(verifier) = verifier {
+                verify_pin(&pin, &verifier, &pepper).map(PinCheck::Verified)
+            } else {
+                hash_pin(&pin, &pepper).map(|value| PinCheck::Enrolled(Zeroizing::new(value)))
+            }
         })
         .await
         .map_err(|_| AuthError::Unavailable)??;
+        let verified = match check {
+            PinCheck::Verified(verified) => verified,
+            PinCheck::Enrolled(verifier) => {
+                sqlx::query(
+                    "UPDATE pos.employee_credentials SET pin_verifier = $3, failed_attempts = 0, locked_until = NULL
+                     WHERE (tenant_id, membership_id) = ($1, $2)",
+                )
+                .bind(identity.tenant_id)
+                .bind(identity.membership_id)
+                .bind(verifier.as_str())
+                .execute(tx.as_mut())
+                .await
+                .map_err(unavailable)?;
+                return Ok(());
+            }
+        };
 
         let locked: bool = sqlx::query_scalar(
             "UPDATE pos.employee_credentials SET
@@ -342,6 +386,7 @@ fn read_identity(row: &PgRow, device_id: Uuid) -> Result<DeviceIdentity> {
         user_id: row.try_get("user_id").map_err(unavailable)?,
         role: row.try_get("role").map_err(unavailable)?,
         permission_epoch: row.try_get("auth_version").map_err(unavailable)?,
+        pin_version: row.try_get("pin_version").map_err(unavailable)?,
     })
 }
 
@@ -372,11 +417,13 @@ async fn active_session(
 ) -> Result<Session> {
     let row = sqlx::query(
         "SELECT ds.id, ds.family_id, ds.tenant_id, ds.store_id, ds.device_id, ds.membership_id,
-                m.user_id, m.auth_version, m.role, ds.rotated_at IS NOT NULL AS rotated,
+                m.user_id, m.auth_version, m.role, ds.pin_version, ds.rotated_at IS NOT NULL AS rotated,
                 COALESCE(ds.access_expires_at > now(), false) AS access_live
          FROM pos.device_sessions ds
          JOIN pos.devices d ON (d.tenant_id, d.store_id, d.id) = (ds.tenant_id, ds.store_id, ds.device_id)
          JOIN pos.memberships m ON (m.tenant_id, m.id) = (ds.tenant_id, ds.membership_id)
+         JOIN pos.employee_credentials pin ON (pin.tenant_id, pin.membership_id) = (ds.tenant_id, ds.membership_id)
+             AND pin.credential_version = ds.pin_version AND pin.pin_verifier IS NOT NULL
          JOIN pos.users u ON u.id = m.user_id
          JOIN pos.tenants t ON t.id = m.tenant_id
          JOIN pos.stores st ON (st.tenant_id, st.id) = (ds.tenant_id, ds.store_id)
@@ -426,9 +473,9 @@ async fn issue(
          )
          INSERT INTO pos.device_sessions (
             tenant_id, store_id, id, device_id, membership_id, refresh_token_hash, family_id,
-            expires_at, access_token_hash, access_expires_at, issued_auth_version
+            expires_at, access_token_hash, access_expires_at, issued_auth_version, pin_version
          )
-         SELECT $1, $2, $3, $4, $5, $6, $7, absolute, $8, LEAST(now() + INTERVAL '15 minutes', absolute), $9
+         SELECT $1, $2, $3, $4, $5, $6, $7, absolute, $8, LEAST(now() + INTERVAL '15 minutes', absolute), $9, $11
          FROM deadline
          RETURNING EXTRACT(epoch FROM (access_expires_at - now()))::int",
     )
@@ -442,6 +489,7 @@ async fn issue(
     .bind(access.hash().as_slice())
     .bind(identity.permission_epoch)
     .bind(prior_id)
+    .bind(identity.pin_version)
     .fetch_one(tx.as_mut())
     .await
     .map_err(unavailable)?;

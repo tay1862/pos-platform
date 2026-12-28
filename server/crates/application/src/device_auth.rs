@@ -3,7 +3,7 @@
 use crate::authentication::{AuthError, Result};
 use argon2::{
     Algorithm, Argon2, Params, Version,
-    password_hash::{PasswordVerifier, phc::PasswordHash},
+    password_hash::{PasswordHasher, PasswordVerifier, phc::PasswordHash},
 };
 
 pub fn validate_pin(pin: &str) -> Result<()> {
@@ -18,16 +18,29 @@ pub fn validate_pin(pin: &str) -> Result<()> {
     Ok(())
 }
 
+pub fn hash_pin(pin: &str, pepper: &[u8; 32]) -> Result<String> {
+    validate_pin(pin)?;
+    pin_argon2(pepper)?
+        .hash_password(pin.as_bytes())
+        .map(|hash| hash.to_string())
+        .map_err(|_| AuthError::Unavailable)
+}
+
 pub fn verify_pin(pin: &str, verifier: &str, pepper: &[u8; 32]) -> Result<bool> {
     let hash = PasswordHash::new(verifier).map_err(|_| AuthError::Unavailable)?;
-    let argon = Argon2::new_with_secret(
+    Ok(pin_argon2(pepper)?
+        .verify_password(pin.as_bytes(), &hash)
+        .is_ok())
+}
+
+fn pin_argon2(pepper: &[u8; 32]) -> Result<Argon2<'_>> {
+    Argon2::new_with_secret(
         pepper,
         Algorithm::Argon2id,
         Version::V0x13,
         Params::default(),
     )
-    .map_err(|_| AuthError::Unavailable)?;
-    Ok(argon.verify_password(pin.as_bytes(), &hash).is_ok())
+    .map_err(|_| AuthError::Unavailable)
 }
 
 #[cfg(test)]

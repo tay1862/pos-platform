@@ -3,7 +3,7 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-use argon2::{Algorithm, Argon2, Params, Version, password_hash::PasswordHasher};
+use argon2::{Argon2, password_hash::PasswordHasher};
 use axum::{
     Router,
     body::{Body, to_bytes},
@@ -12,6 +12,7 @@ use axum::{
 };
 use pos_application::{
     authentication::{OpaqueToken, Result},
+    device_auth::verify_pin,
     owner_factors::{OwnerFactors, PasskeySetupMail, RecoveryMail},
 };
 use pos_infrastructure::{device_auth::PgDeviceAuth, owner_auth::PgOwnerAuth};
@@ -42,6 +43,8 @@ const RECOVERY_START: &str = "/v1/auth/recovery/start";
 const RECOVERY_COMPLETE: &str = "/v1/auth/recovery/complete";
 const REPLACEMENT_PASSWORD: &str = "a separate synthetic replacement phrase";
 const DEVICE_PIN: &str = "516209";
+const REPLACEMENT_PIN: &str = "724916";
+const RESET_PIN: &str = "/v1/auth/pin/reset";
 const DEVICE_PEPPER: [u8; 32] = [12; 32];
 
 #[derive(Clone, Default)]
@@ -216,7 +219,7 @@ fn read_cookie<'a>(reply: &'a Reply, name: &str, age: Option<i32>) -> &'a str {
     header.split(';').next().unwrap()
 }
 
-async fn seed_employee(admin: &PgPool, tenant: Uuid, store: Uuid) -> Uuid {
+async fn seed_employee(admin: &PgPool, tenant: Uuid, store: Uuid, role: &str) -> Uuid {
     let (user, member) = (Uuid::new_v4(), Uuid::new_v4());
     sqlx::query("INSERT INTO pos.users (id, status) VALUES ($1, 'ACTIVE')")
         .bind(user)
@@ -225,28 +228,17 @@ async fn seed_employee(admin: &PgPool, tenant: Uuid, store: Uuid) -> Uuid {
         .unwrap();
     sqlx::query(
         "INSERT INTO pos.memberships (tenant_id, id, user_id, role, display_name, status)
-                VALUES ($1, $2, $3, 'STAFF', 'Synthetic employee', 'ACTIVE')",
+                VALUES ($1, $2, $3, $4, 'Synthetic employee', 'ACTIVE')",
     )
     .bind(tenant)
     .bind(member)
     .bind(user)
+    .bind(role)
     .execute(admin)
     .await
     .unwrap();
     sqlx::query("INSERT INTO pos.store_memberships (tenant_id, store_id, membership_id) VALUES ($1, $2, $3)")
         .bind(tenant).bind(store).bind(member).execute(admin).await.unwrap();
-    let verifier = Argon2::new_with_secret(
-        &DEVICE_PEPPER,
-        Algorithm::Argon2id,
-        Version::V0x13,
-        Params::default(),
-    )
-    .unwrap()
-    .hash_password(DEVICE_PIN.as_bytes())
-    .unwrap()
-    .to_string();
-    sqlx::query("INSERT INTO pos.employee_credentials (tenant_id, membership_id, pin_verifier) VALUES ($1, $2, $3)")
-        .bind(tenant).bind(member).bind(verifier).execute(admin).await.unwrap();
     member
 }
 
@@ -263,16 +255,150 @@ async fn bearer_identity(app: &Router, access: &str) -> StatusCode {
         .status()
 }
 
+async fn exercise_pin_recovery(
+    app: &Router,
+    admin: &PgPool,
+    access: &str,
+    scope: (Uuid, Uuid, Uuid),
+    employee: Uuid,
+    prior: &Reply,
+) -> Reply {
+    let (tenant, _, owner_member) = scope;
+    let issue = || {
+        send(
+            app,
+            Method::POST,
+            ACTIVATION_CODES,
+            Some(ORIGIN),
+            Some(access),
+            json!({"membership_id":employee}),
+        )
+    };
+    let old_invitation = issue().await;
+    assert_eq!(
+        old_invitation.status,
+        StatusCode::CREATED,
+        "{}",
+        old_invitation.body
+    );
+    let old_code = &old_invitation.body["data"]["code"];
+    let activate = |code: &Value, pin| {
+        send(
+            app,
+            Method::POST,
+            ACTIVATE,
+            None,
+            None,
+            json!({"code":code,"pin":pin,"platform":"android","name":"Synthetic second handset"}),
+        )
+    };
+    for failed in 1..=5 {
+        let outcome = activate(old_code, REPLACEMENT_PIN).await;
+        if failed < 5 {
+            assert_eq!(outcome.status, StatusCode::UNAUTHORIZED);
+        } else {
+            assert_eq!(outcome.status, StatusCode::TOO_MANY_REQUESTS);
+        }
+    }
+
+    let other_store = Uuid::new_v4();
+    sqlx::query(
+        "INSERT INTO pos.stores (tenant_id, id, name, timezone, day_cutoff, status)
+                VALUES ($1, $2, 'Second branch', 'Asia/Vientiane', '00:00', 'ACTIVE')",
+    )
+    .bind(tenant)
+    .bind(other_store)
+    .execute(admin)
+    .await
+    .unwrap();
+    sqlx::query("INSERT INTO pos.store_memberships (tenant_id, store_id, membership_id) VALUES ($1, $2, $3)")
+        .bind(tenant).bind(other_store).bind(employee).execute(admin).await.unwrap();
+    let command_id = Uuid::new_v4();
+    let reset = |target, origin| {
+        send(
+            app,
+            Method::POST,
+            RESET_PIN,
+            origin,
+            Some(access),
+            json!({"membership_id":target,"command_id":command_id}),
+        )
+    };
+    assert_eq!(
+        reset(employee, Some(OTHER_ORIGIN)).await.status,
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(
+        reset(employee, Some(ORIGIN)).await.status,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        bearer_identity(app, prior.body["data"]["access_token"].as_str().unwrap()).await,
+        StatusCode::OK
+    );
+    sqlx::query("INSERT INTO pos.store_memberships (tenant_id, store_id, membership_id) VALUES ($1, $2, $3)")
+        .bind(tenant).bind(other_store).bind(owner_member).execute(admin).await.unwrap();
+    let cleared = reset(employee, Some(ORIGIN)).await;
+    assert_eq!(cleared.status, StatusCode::OK, "{}", cleared.body);
+    let credential: (i64, Option<String>, i32, bool) = sqlx::query_as(
+        "SELECT credential_version, pin_verifier, failed_attempts, locked_until IS NULL FROM pos.employee_credentials
+         WHERE (tenant_id, membership_id) = ($1, $2)",
+    ).bind(tenant).bind(employee).fetch_one(admin).await.unwrap();
+    assert_eq!(credential, (2, None, 0, true));
+    assert_eq!(
+        bearer_identity(app, prior.body["data"]["access_token"].as_str().unwrap()).await,
+        StatusCode::UNAUTHORIZED
+    );
+    let refresh = json!({"refresh_token":prior.body["data"]["refresh_token"]});
+    assert_eq!(
+        send(app, Method::POST, REFRESH, None, None, refresh)
+            .await
+            .status,
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(
+        activate(old_code, DEVICE_PIN).await.status,
+        StatusCode::UNAUTHORIZED
+    );
+    let reopened = issue().await;
+    assert_eq!(reopened.status, StatusCode::CREATED, "{}", reopened.body);
+    let replacement = activate(&reopened.body["data"]["code"], REPLACEMENT_PIN).await;
+    assert_eq!(
+        replacement.status,
+        StatusCode::CREATED,
+        "{}",
+        replacement.body
+    );
+    assert_eq!(reset(employee, Some(ORIGIN)).await.status, StatusCode::OK);
+    assert_eq!(
+        reset(Uuid::new_v4(), Some(ORIGIN)).await.status,
+        StatusCode::CONFLICT
+    );
+    assert_eq!(
+        bearer_identity(
+            app,
+            replacement.body["data"]["access_token"].as_str().unwrap()
+        )
+        .await,
+        StatusCode::OK
+    );
+    let resets: i64 = sqlx::query_scalar("SELECT count(*) FROM pos.audit_events WHERE tenant_id = $1 AND target_id = $2 AND action = 'EMPLOYEE_PIN_RESET'")
+        .bind(tenant).bind(employee).fetch_one(admin).await.unwrap();
+    assert_eq!(resets, 1);
+    replacement
+}
+
 async fn exercise_devices(
     app: &Router,
     admin: &PgPool,
     access: &str,
     tenant: Uuid,
     store: Uuid,
+    owner_member: Uuid,
     foreign: (Uuid, Uuid),
 ) -> Uuid {
-    let member = seed_employee(admin, tenant, store).await;
-    let outsider = seed_employee(admin, foreign.0, foreign.1).await;
+    let member = seed_employee(admin, tenant, store, "STAFF").await;
+    let outsider = seed_employee(admin, foreign.0, foreign.1, "STAFF").await;
     let foreign_device = Uuid::new_v4();
     sqlx::query(
         "INSERT INTO pos.devices (tenant_id, store_id, id, membership_id, name, platform, status)
@@ -325,7 +451,23 @@ async fn exercise_devices(
             .status,
         StatusCode::UNAUTHORIZED
     );
-    let device_id = Uuid::parse_str(identity["device_id"].as_str().unwrap()).unwrap();
+    let verifier: String = sqlx::query_scalar("SELECT pin_verifier FROM pos.employee_credentials WHERE (tenant_id, membership_id) = ($1, $2)")
+        .bind(tenant).bind(member).fetch_one(admin).await.unwrap();
+    assert_ne!(verifier, DEVICE_PIN);
+    assert!(verify_pin(DEVICE_PIN, &verifier, &DEVICE_PEPPER).unwrap());
+    let native_db = PgPool::connect(&env::var("CORE02_DEVICE_DSN").unwrap())
+        .await
+        .unwrap();
+    let denied = sqlx::query("UPDATE pos.employee_credentials SET pin_verifier = NULL WHERE (tenant_id, membership_id) = ($1, $2)")
+        .bind(tenant).bind(member).execute(&native_db).await.unwrap_err();
+    assert_eq!(
+        denied
+            .as_database_error()
+            .and_then(|error| error.code())
+            .as_deref(),
+        Some("42501")
+    );
+
     let installation = activated.body["data"]["access_token"].as_str().unwrap();
     assert_eq!(bearer_identity(app, installation).await, StatusCode::OK);
     let list = send(
@@ -356,6 +498,22 @@ async fn exercise_devices(
         .status,
         StatusCode::FORBIDDEN
     );
+    let activated = exercise_pin_recovery(
+        app,
+        admin,
+        access,
+        (tenant, store, owner_member),
+        member,
+        &activated,
+    )
+    .await;
+    let device_id = Uuid::parse_str(
+        activated.body["data"]["identity"]["device_id"]
+            .as_str()
+            .unwrap(),
+    )
+    .unwrap();
+    let installation = activated.body["data"]["access_token"].as_str().unwrap();
     let revoke = format!("{DEVICES}/{device_id}/revoke");
     for _ in 0..2 {
         let reply = send(
@@ -389,9 +547,22 @@ async fn exercise_devices(
     .await
     .unwrap();
     assert_eq!(revoked_sessions, 1);
+    let kitchen = seed_employee(admin, tenant, store, "KITCHEN").await;
+    let kitchen_invite = issue(kitchen, Some(ORIGIN)).await;
+    assert_eq!(
+        kitchen_invite.status,
+        StatusCode::CREATED,
+        "{}",
+        kitchen_invite.body
+    );
+    let kitchen_login = send(app, Method::POST, ACTIVATE, None, None, json!({
+        "code":kitchen_invite.body["data"]["code"], "pin":DEVICE_PIN, "platform":"ios", "name":"Synthetic kitchen device",
+    })).await;
+    assert_eq!(kitchen_login.status, StatusCode::CREATED);
+    assert_eq!(kitchen_login.body["data"]["identity"]["role"], "KITCHEN");
     let events: i64 = sqlx::query_scalar("SELECT count(*) FROM pos.audit_events WHERE tenant_id = $1 AND action IN ('DEVICE_ACTIVATION_ISSUED', 'DEVICE_REVOKED')")
         .bind(tenant).fetch_one(admin).await.unwrap();
-    assert_eq!(events, 2);
+    assert_eq!(events, 5);
     member
 }
 
@@ -454,6 +625,7 @@ async fn exercise_scope_and_rotation(app: &Router, admin: &PgPool, user: Uuid, s
         access,
         tenant,
         store,
+        member,
         (other_tenant, other_store),
     )
     .await;
@@ -869,6 +1041,12 @@ async fn owner_passkey_sessions_devices_and_two_proof_recovery() {
     );
     assert!(
         sqlx::query("UPDATE pos.owner_credentials SET password_verifier = NULL")
+            .execute(&restricted)
+            .await
+            .is_err()
+    );
+    assert!(
+        sqlx::query("SELECT pin_verifier FROM pos.employee_credentials")
             .execute(&restricted)
             .await
             .is_err()

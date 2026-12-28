@@ -12,6 +12,12 @@ After creating the first passkey, complete an Owner sign-in. From that browser s
 
 Mailbox ownership alone cannot replace an Owner's passkey. If both the offline code and normal sign-in are unavailable, escalate through the Owner-approved incident process. Preserve account records and audit history. Tenant-level Owner invitation and last-Owner membership protections have their own implementation and acceptance tasks.
 
+## Recover an employee PIN
+
+Sign in with the Owner password and passkey, then select the employee's store. Reset the employee's PIN while the sign-in is recent. For an employee assigned across active branches, the Owner needs access to each of those branches. Retry an interrupted reset with the original command ID.
+
+Issue a fresh one-time activation code and give it directly to the intended employee. The employee enters the activation code and chooses a new PIN on their device. Previous codes and sessions lose authority at the next online check. Preserve pending work for the application's later supervised recovery procedure.
+
 ## Verify an incident drill
 
 Use a synthetic account and capture the build commit, request IDs, timing, passkey and relay outcome, and the result of repeating a used proof. Verify that old access and refresh credentials fail, the replacement sign-in succeeds, store memberships match the starting account, and the audit includes exactly one recovery-completed record. Keep passwords, codes, cookie values and actual customer data out of the record.

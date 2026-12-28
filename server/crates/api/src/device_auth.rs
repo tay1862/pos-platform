@@ -259,6 +259,11 @@ impl RequestContext {
                 "SCOPE_DENIED",
                 "auth.device_scope_denied",
             ),
+            AuthError::Conflict => (
+                StatusCode::CONFLICT,
+                "IDEMPOTENCY_CONFLICT",
+                "auth.device_command_conflict",
+            ),
             AuthError::ReauthenticationRequired => (
                 StatusCode::FORBIDDEN,
                 "REAUTHENTICATION_REQUIRED",

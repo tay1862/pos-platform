@@ -1,6 +1,7 @@
 //! Owner device administration. Each transaction carries a verified browser session into RLS.
 
 use pos_application::authentication::{AuthError, OpaqueToken, Result};
+use sha2::{Digest, Sha256};
 use sqlx::{Postgres, Transaction};
 use uuid::Uuid;
 
@@ -78,12 +79,13 @@ impl PgOwnerAuth {
         let id = Uuid::new_v4();
         let code = OpaqueToken::generate()?;
         let sent = sqlx::query(
-            "INSERT INTO pos.activation_codes (tenant_id, store_id, id, membership_id, token_hash, expires_at)
-             SELECT a.tenant_id, a.store_id, $4, a.membership_id, $5, now() + make_interval(secs => $6::int)
+            "INSERT INTO pos.activation_codes (tenant_id, store_id, id, membership_id, token_hash, expires_at, pin_version)
+             SELECT a.tenant_id, a.store_id, $4, a.membership_id, $5, now() + make_interval(secs => $6::int),
+                    COALESCE(c.credential_version, 1)
              FROM pos.store_memberships a
              JOIN pos.memberships m ON m.tenant_id = a.tenant_id AND m.id = a.membership_id
              JOIN pos.users u ON u.id = m.user_id AND u.status = 'ACTIVE'
-             JOIN pos.employee_credentials c ON c.tenant_id = a.tenant_id AND c.membership_id = a.membership_id
+             LEFT JOIN pos.employee_credentials c ON c.tenant_id = a.tenant_id AND c.membership_id = a.membership_id
              WHERE a.tenant_id = $1 AND a.store_id = $2 AND a.membership_id = $3
                AND m.status = 'ACTIVE' AND m.role IN ('STAFF', 'KITCHEN')",
         )
@@ -106,6 +108,73 @@ impl PgOwnerAuth {
         .await?;
         tx.commit().await.map_err(unavailable)?;
         Ok((id, code))
+    }
+
+    pub async fn reset_employee_pin(
+        &self,
+        access: &str,
+        employee: Uuid,
+        command: Uuid,
+        request: Uuid,
+    ) -> Result<()> {
+        let (mut tx, scope) = self.device_transaction(access, true).await?;
+        let request_hash = Sha256::digest(employee.as_bytes());
+        let claimed = sqlx::query(
+            "INSERT INTO pos.processed_commands (tenant_id, store_id, actor_id, command_id, action, request_hash, result)
+             VALUES ($1, $2, $3, $4, 'EMPLOYEE_PIN_RESET', $5, '{\"status\":\"pin_reset\"}')
+             ON CONFLICT (tenant_id, command_id) DO NOTHING",
+        )
+        .bind(scope.tenant_id)
+        .bind(scope.store_id)
+        .bind(scope.membership_id)
+        .bind(command)
+        .bind(request_hash.as_slice())
+        .execute(tx.as_mut())
+        .await
+        .map_err(unavailable)?;
+        if claimed.rows_affected() == 0 {
+            let stored: Option<Vec<u8>> = sqlx::query_scalar(
+                "SELECT request_hash FROM pos.processed_commands
+                 WHERE (tenant_id, store_id, actor_id, command_id) = ($1, $2, $3, $4)
+                   AND action = 'EMPLOYEE_PIN_RESET'",
+            )
+            .bind(scope.tenant_id)
+            .bind(scope.store_id)
+            .bind(scope.membership_id)
+            .bind(command)
+            .fetch_optional(tx.as_mut())
+            .await
+            .map_err(unavailable)?;
+            if stored.as_deref() == Some(request_hash.as_slice()) {
+                return tx.commit().await.map_err(unavailable);
+            }
+            return Err(AuthError::Conflict);
+        }
+        let changed = sqlx::query(
+            "UPDATE pos.employee_credentials SET pin_verifier = NULL,
+                credential_version = credential_version + 1, failed_attempts = 0, locked_until = NULL
+             WHERE (tenant_id, membership_id) = ($1, $2)",
+        )
+        .bind(scope.tenant_id)
+        .bind(employee)
+        .execute(tx.as_mut())
+        .await
+        .map_err(unavailable)?;
+        if changed.rows_affected() != 1 {
+            return Err(AuthError::Forbidden);
+        }
+        audit_device(
+            &mut tx,
+            &scope,
+            DeviceAudit {
+                action: "EMPLOYEE_PIN_RESET",
+                target_type: "MEMBERSHIP",
+                target_id: employee,
+                request_id: request,
+            },
+        )
+        .await?;
+        tx.commit().await.map_err(unavailable)
     }
 
     pub async fn revoke_device(&self, access: &str, device: Uuid, request: Uuid) -> Result<()> {
