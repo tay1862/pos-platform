@@ -839,7 +839,7 @@ paths:
     post:
       operationId: requestCancellationApproval
       summary: Request exact approval for cancellation of started units
-      description: Staff submit the current ticket and production job versions. The approved request expires two minutes after creation. Repeat an interrupted submission with its original command ID.
+      description: Staff submit the current ticket and production job versions. Mixed batches require permission for waiting and started units. The two-minute request is bound to the original Staff permission epoch. Repeat an interrupted submission with its original command ID.
       security:
         - nativeDevice: []
       parameters:
@@ -877,7 +877,7 @@ paths:
     post:
       operationId: decideCancellationApproval
       summary: Approve or deny an exact cancellation request
-      description: Requires the exact browser origin and a recent Owner passkey sign-in. The decision applies to the payload hash the Owner reviewed. The cancellation uses the approval once inside the eventual ticket mutation.
+      description: Requires the exact browser origin and a recent Owner passkey sign-in. The decision checks the current session scope and the item details and amount associated with the reviewed payload hash. The cancellation uses the approval once inside the eventual ticket mutation.
       security:
         - ownerWeb: []
       parameters:

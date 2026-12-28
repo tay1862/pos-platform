@@ -1,4 +1,4 @@
-use std::env;
+use std::{env, time::Duration};
 
 use argon2::{Argon2, password_hash::PasswordHasher};
 use axum::{
@@ -18,7 +18,7 @@ use pos_infrastructure::{
     owner_auth::{LoginStep, PgOwnerAuth},
 };
 use serde_json::{Value, json};
-use sqlx::PgPool;
+use sqlx::{PgPool, Postgres, Transaction};
 use tower::ServiceExt;
 use uuid::Uuid;
 use webauthn_authenticator_rs::{WebauthnAuthenticator, softpasskey::SoftPasskey};
@@ -142,6 +142,22 @@ async fn current_staff_grants_kitchen_scope_and_permission_epoch() {
     let local = activate(&admin, &device, tenant, branch_a, staff).await;
     let remote = activate(&admin, &device, tenant, branch_b, staff).await;
     let cook = activate(&admin, &device, tenant, branch_a, kitchen).await;
+    let legacy = OpaqueToken::generate().unwrap();
+    sqlx::query(
+        "INSERT INTO pos.device_sessions (tenant_id,store_id,id,device_id,membership_id,refresh_token_hash,family_id,expires_at)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,now() + INTERVAL '15 minutes')",
+    ).bind(tenant).bind(branch_a).bind(Uuid::new_v4()).bind(local.identity.device_id)
+        .bind(staff).bind(legacy.hash().as_slice()).bind(Uuid::new_v4()).execute(&admin).await.unwrap();
+    assert!(matches!(
+        device
+            .refresh(
+                &legacy.expose_for_delivery(),
+                "192.0.2.30".parse().unwrap(),
+                Uuid::new_v4(),
+            )
+            .await,
+        Err(AuthError::Rejected)
+    ));
     sqlx::query(
         "INSERT INTO pos.printer_bindings (tenant_id,store_id,device_id,printer_id,connection_config,active)
          VALUES ($1,$2,$3,$4,'{}',true)",
@@ -277,6 +293,53 @@ async fn current_staff_grants_kitchen_scope_and_permission_epoch() {
         Decision::PermissionDenied
     );
     a.commit().await.unwrap();
+
+    sqlx::query("UPDATE pos.memberships SET role = 'KITCHEN' WHERE (tenant_id,id) = ($1,$2)")
+        .bind(tenant)
+        .bind(staff)
+        .execute(&admin)
+        .await
+        .unwrap();
+    assert!(matches!(
+        device
+            .identify(&refreshed.access.expose_for_delivery())
+            .await,
+        Err(AuthError::Rejected)
+    ));
+    let reassigned = device
+        .refresh(
+            &refreshed.refresh.expose_for_delivery(),
+            "192.0.2.30".parse().unwrap(),
+            Uuid::new_v4(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(reassigned.identity.role, "KITCHEN");
+    assert_eq!(
+        reassigned.identity.permission_epoch,
+        refreshed.identity.permission_epoch + 1
+    );
+    assert_eq!(reassigned.identity.device_id, refreshed.identity.device_id);
+
+    for status in ["INACTIVE", "ACTIVE"] {
+        sqlx::query("UPDATE pos.memberships SET status = $3 WHERE (tenant_id,id) = ($1,$2)")
+            .bind(tenant)
+            .bind(staff)
+            .bind(status)
+            .execute(&admin)
+            .await
+            .unwrap();
+    }
+    assert!(matches!(
+        device
+            .refresh(
+                &reassigned.refresh.expose_for_delivery(),
+                "192.0.2.30".parse().unwrap(),
+                Uuid::new_v4(),
+            )
+            .await,
+        Err(AuthError::Rejected)
+    ));
 }
 
 const APPROVAL_ORIGIN: &str = "https://pos.example.test";
@@ -332,6 +395,8 @@ async fn approval_http(
 async fn approval_owner_sign_in(
     admin: &PgPool,
     owner: &PgOwnerAuth,
+    account: Uuid,
+    email: &str,
     tenant: Uuid,
     store: Uuid,
 ) -> String {
@@ -340,7 +405,7 @@ async fn approval_owner_sign_in(
         .unwrap()
         .to_string();
     sqlx::query("UPDATE pos.owner_credentials SET password_verifier = $2 WHERE user_id = $1")
-        .bind(approval_fixture(403))
+        .bind(account)
         .bind(verifier)
         .execute(admin)
         .await
@@ -349,7 +414,7 @@ async fn approval_owner_sign_in(
     let peer = "192.0.2.31".parse().unwrap();
     let mut key = SoftPasskey::new(true);
     let LoginStep::Setup { login, code, .. } = owner
-        .login(OWNER_EMAIL, OWNER_PASSWORD.to_owned(), peer)
+        .login(email, OWNER_PASSWORD.to_owned(), peer)
         .await
         .unwrap()
     else {
@@ -374,7 +439,7 @@ async fn approval_owner_sign_in(
         .await
         .unwrap();
     let LoginStep::SignIn { login, options } = owner
-        .login(OWNER_EMAIL, OWNER_PASSWORD.to_owned(), peer)
+        .login(email, OWNER_PASSWORD.to_owned(), peer)
         .await
         .unwrap()
     else {
@@ -427,7 +492,15 @@ async fn exact_started_cancellation_approval_checks_scope_mfa_versions_expiry_an
     let requester_access = requester.access.expose_for_delivery();
     let other_access = other.access.expose_for_delivery();
     let cook_access = cook.access.expose_for_delivery();
-    let owner_access = approval_owner_sign_in(&admin, &owner, tenant, store).await;
+    let owner_access = approval_owner_sign_in(
+        &admin,
+        &owner,
+        approval_fixture(403),
+        OWNER_EMAIL,
+        tenant,
+        store,
+    )
+    .await;
     let app = pos_api::approvals::routes(auth.clone(), Some(device), Some(owner.clone()));
     let employee = Session::Native(&requester_access);
     let peer_employee = Session::Native(&other_access);
@@ -805,4 +878,287 @@ async fn exact_started_cancellation_approval_checks_scope_mfa_versions_expiry_an
             "approval.requested"
         ]
     );
+}
+
+async fn hold_ticket(
+    admin: &PgPool,
+    tenant: Uuid,
+    store: Uuid,
+    ticket: Uuid,
+) -> (Transaction<'static, Postgres>, i32) {
+    let mut tx = admin.begin().await.unwrap();
+    let pid = sqlx::query_scalar(
+        "SELECT pg_backend_pid() FROM pos.tickets WHERE (tenant_id,store_id,id) = ($1,$2,$3) FOR UPDATE",
+    )
+    .bind(tenant).bind(store).bind(ticket).fetch_one(tx.as_mut()).await.unwrap();
+    (tx, pid)
+}
+
+async fn wait_for_ticket_blocker(admin: &PgPool, blocker: i32) {
+    tokio::time::timeout(Duration::from_secs(8), async {
+        loop {
+            let waiting: bool = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid)))",
+            )
+            .bind(blocker).fetch_one(admin).await.unwrap();
+            if waiting {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("the approval reached the ticket lock");
+}
+
+#[tokio::test]
+#[ignore = "requires disposable PostgreSQL roles from core03_authorization_postgres.py"]
+async fn approval_rechecks_locked_amount_details_and_authority_after_waits() {
+    let admin = PgPool::connect(&env::var("CORE03_ADMIN_DSN").unwrap())
+        .await
+        .unwrap();
+    let auth = PgAuthorization::connect(&env::var("CORE03_RUNTIME_DSN").unwrap())
+        .await
+        .unwrap();
+    let device = PgDeviceAuth::connect(&env::var("CORE03_DEVICE_DSN").unwrap(), TEST_PEPPER)
+        .await
+        .unwrap();
+    let owner = PgOwnerAuth::connect(
+        &env::var("CORE03_OWNER_DSN").unwrap(),
+        OwnerFactors::new(APPROVAL_ORIGIN).unwrap(),
+    )
+    .await
+    .unwrap();
+    let (tenant, store, member, ticket) = (
+        approval_fixture(501),
+        approval_fixture(502),
+        approval_fixture(506),
+        approval_fixture(514),
+    );
+    sqlx::query(
+        "INSERT INTO pos.employee_permissions (tenant_id,id,membership_id,store_id,permission_key,allowed,amount_limit)
+         VALUES ($1,$2,$4,$5,'ticket.cancel_started',true,25000),
+                ($1,$3,$4,$5,'ticket.cancel_waiting',false,NULL)",
+    ).bind(tenant).bind(Uuid::new_v4()).bind(Uuid::new_v4()).bind(member).bind(store)
+        .execute(&admin).await.unwrap();
+    let first = activate(&admin, &device, tenant, store, member).await;
+    let first_access = first.access.expose_for_delivery();
+    let owner_access = approval_owner_sign_in(
+        &admin,
+        &owner,
+        approval_fixture(503),
+        "core03-concurrency-owner@example.test",
+        tenant,
+        store,
+    )
+    .await;
+    let app = pos_api::approvals::routes(auth.clone(), Some(device.clone()), Some(owner.clone()));
+    let origin = Some(APPROVAL_ORIGIN);
+    let browser = Session::Owner(&owner_access);
+    let started = json!({
+        "target_id":ticket,"target_version":1,"reason":"Synthetic exact cancellation",
+        "units":[{"unit_id":approval_fixture(518),"job_id":approval_fixture(519),"job_version":1}]
+    });
+    let mut mixed = started.clone();
+    mixed["units"].as_array_mut().unwrap().push(json!({
+        "unit_id":approval_fixture(522),"job_id":approval_fixture(523),"job_version":1
+    }));
+    let request = |command, operation: &Value| json!({"command_id":command,"operation":operation});
+    assert_eq!(
+        approval_http(
+            &app,
+            Method::POST,
+            APPROVALS,
+            Session::Native(&first_access),
+            None,
+            request(Uuid::new_v4(), &started)
+        )
+        .await
+        .0,
+        StatusCode::CREATED
+    );
+    assert_eq!(
+        approval_http(
+            &app,
+            Method::POST,
+            APPROVALS,
+            Session::Native(&first_access),
+            None,
+            request(Uuid::new_v4(), &mixed)
+        )
+        .await
+        .0,
+        StatusCode::FORBIDDEN
+    );
+
+    let set_cap = |cap: i64| {
+        sqlx::query("UPDATE pos.employee_permissions SET amount_limit = $3
+                     WHERE (tenant_id,membership_id) = ($1,$2) AND permission_key = 'ticket.cancel_started'")
+            .bind(tenant).bind(member).bind(cap).execute(&admin)
+    };
+    set_cap(24_999).await.unwrap();
+    let narrowed = device
+        .refresh(
+            &first.refresh.expose_for_delivery(),
+            "192.0.2.30".parse().unwrap(),
+            Uuid::new_v4(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        approval_http(
+            &app,
+            Method::POST,
+            APPROVALS,
+            Session::Native(&narrowed.access.expose_for_delivery()),
+            None,
+            request(Uuid::new_v4(), &started)
+        )
+        .await
+        .0,
+        StatusCode::FORBIDDEN
+    );
+    set_cap(25_000).await.unwrap();
+    sqlx::query("UPDATE pos.employee_permissions SET allowed = true, amount_limit = 15000
+                 WHERE (tenant_id,membership_id) = ($1,$2) AND permission_key = 'ticket.cancel_waiting'")
+        .bind(tenant).bind(member).execute(&admin).await.unwrap();
+    let enabled = device
+        .refresh(
+            &narrowed.refresh.expose_for_delivery(),
+            "192.0.2.30".parse().unwrap(),
+            Uuid::new_v4(),
+        )
+        .await
+        .unwrap();
+    let approval_id = Uuid::new_v4();
+    assert_eq!(
+        approval_http(
+            &app,
+            Method::POST,
+            APPROVALS,
+            Session::Native(&enabled.access.expose_for_delivery()),
+            None,
+            request(approval_id, &mixed)
+        )
+        .await
+        .0,
+        StatusCode::CREATED
+    );
+    let (_, list) = approval_http(&app, Method::GET, APPROVALS, browser, None, Value::Null).await;
+    let row = list["data"]["approvals"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| entry["approval_id"] == json!(approval_id))
+        .unwrap();
+    assert_eq!(row["details"]["affected_gross_lak"], 40_000);
+    let approval_hash = row["payload_hash"].as_str().unwrap();
+    let path = format!("{APPROVALS}/{approval_id}/decision");
+    let decision_id = Uuid::new_v4();
+    let decide = || {
+        approval_http(
+            &app,
+            Method::POST,
+            &path,
+            browser,
+            origin,
+            json!({"command_id":decision_id,"payload_hash":approval_hash,"decision":"approve"}),
+        )
+    };
+
+    let replace_line = |line| {
+        sqlx::query(
+            "UPDATE pos.order_units SET order_line_id = $4
+                                         WHERE (tenant_id,store_id,id) = ($1,$2,$3)",
+        )
+        .bind(tenant)
+        .bind(store)
+        .bind(approval_fixture(518))
+        .bind(line)
+        .execute(&admin)
+    };
+    replace_line(approval_fixture(524)).await.unwrap();
+    let (status, result) = decide().await;
+    assert_eq!(status, StatusCode::CONFLICT, "{result}");
+    assert_eq!(result["error"]["code"], "VERSION_CONFLICT");
+    replace_line(approval_fixture(517)).await.unwrap();
+
+    let (lock, blocker) = hold_ticket(&admin, tenant, store, ticket).await;
+    let move_store = async {
+        wait_for_ticket_blocker(&admin, blocker).await;
+        tokio::time::timeout(
+            Duration::from_secs(5),
+            owner.select_store(&owner_access, tenant, approval_fixture(520), Uuid::new_v4()),
+        )
+        .await
+        .expect("store switch can finish while the approval waits")
+        .unwrap();
+        lock.commit().await.unwrap();
+    };
+    let ((status, result), ()) = tokio::join!(decide(), move_store);
+    assert_eq!(status, StatusCode::UNAUTHORIZED, "{result}");
+    owner
+        .select_store(&owner_access, tenant, store, Uuid::new_v4())
+        .await
+        .unwrap();
+
+    let owner_hash = OpaqueToken::parse(&owner_access).unwrap().hash();
+    let mfa_age = |minutes: i32| {
+        sqlx::query(
+        "UPDATE pos_private.owner_web_families SET created_at = now() - make_interval(mins => $2)
+         WHERE id = (SELECT family_id FROM pos_private.owner_web_sessions WHERE token_hash = $1)",
+    ).bind(owner_hash.as_slice()).bind(minutes).execute(&admin)
+    };
+    let (lock, blocker) = hold_ticket(&admin, tenant, store, ticket).await;
+    let age_session = async {
+        wait_for_ticket_blocker(&admin, blocker).await;
+        mfa_age(6).await.unwrap();
+        lock.commit().await.unwrap();
+    };
+    let ((status, result), ()) = tokio::join!(decide(), age_session);
+    assert_eq!(status, StatusCode::FORBIDDEN, "{result}");
+    assert_eq!(result["error"]["code"], "REAUTHENTICATION_REQUIRED");
+    mfa_age(0).await.unwrap();
+    let (status, result) = decide().await;
+    assert_eq!(status, StatusCode::OK, "{result}");
+
+    let exact = ExactCancellation::new(serde_json::from_value(mixed).unwrap()).unwrap();
+    let consume = || async {
+        let mut tx = auth
+            .begin(StoreActor::from_device(&enabled.identity).unwrap())
+            .await
+            .unwrap();
+        tx.consume_cancellation_approval(approval_id, &exact, Uuid::new_v4())
+            .await
+    };
+    replace_line(approval_fixture(524)).await.unwrap();
+    assert!(matches!(
+        consume().await,
+        Err(ApprovalError::ApprovalUnavailable)
+    ));
+    replace_line(approval_fixture(517)).await.unwrap();
+    let (lock, blocker) = hold_ticket(&admin, tenant, store, ticket).await;
+    let withdraw = async {
+        wait_for_ticket_blocker(&admin, blocker).await;
+        sqlx::query("UPDATE pos.employee_permissions SET allowed = false
+                     WHERE (tenant_id,membership_id) = ($1,$2) AND permission_key = 'ticket.cancel_waiting'")
+            .bind(tenant).bind(member).execute(&admin).await.unwrap();
+        lock.commit().await.unwrap();
+    };
+    let (result, ()) = tokio::join!(consume(), withdraw);
+    assert!(matches!(
+        result,
+        Err(ApprovalError::Auth(AuthError::Rejected))
+    ));
+    let persisted: String =
+        sqlx::query_scalar("SELECT status FROM pos.approval_requests WHERE id = $1")
+            .bind(approval_id)
+            .fetch_one(&admin)
+            .await
+            .unwrap();
+    let writes: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM pos.audit_events WHERE target_id = $1 AND action = 'approval.consumed'",
+    ).bind(approval_id).fetch_one(&admin).await.unwrap();
+    assert_eq!(persisted, "APPROVED");
+    assert_eq!(writes, 0);
 }

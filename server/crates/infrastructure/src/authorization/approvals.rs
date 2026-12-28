@@ -3,7 +3,7 @@
 use pos_application::{
     approval::{APPROVAL_SECONDS, ExactCancellation, OwnerDecision},
     authentication::AuthError,
-    authorization::{Capability, Decision, Role},
+    authorization::{Capability, Decision, Resource, Role, authorize},
 };
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -11,7 +11,7 @@ use sha2::{Digest, Sha256};
 use sqlx::{PgConnection, Row};
 use uuid::Uuid;
 
-use super::{StoreAuthorization, Target};
+use super::StoreAuthorization;
 
 const ACTION: &str = "ticket.cancel_started";
 const MAX_JSON_LAK: i64 = 9_007_199_254_740_991;
@@ -45,6 +45,12 @@ pub struct ApprovalView {
 }
 
 type UnitRow = (Uuid, Uuid, i64, String, String, i64);
+
+struct LockedCancellation {
+    details: Value,
+    started_lak: i64,
+    waiting_lak: Option<i64>,
+}
 
 impl StoreAuthorization<'_> {
     pub async fn list_approvals(
@@ -97,27 +103,63 @@ impl StoreAuthorization<'_> {
         operation: &ExactCancellation,
         request: Uuid,
     ) -> Result<Uuid> {
-        self.require_requester().await?;
+        self.require_staff().await?;
         let action_hash = operation.payload_hash();
         if !self
             .reserve(command, "approval.request", &action_hash, command)
             .await?
         {
+            self.require_staff().await?;
+            let replayable: bool = sqlx::query_scalar(
+                "SELECT EXISTS (
+                     SELECT 1 FROM pos.approval_requests
+                     WHERE (tenant_id,store_id,id) = ($1,$2,$3) AND requester_id = $4
+                       AND requester_epoch = $5 AND payload_hash = $6
+                 )",
+            )
+            .bind(self.actor.tenant_id)
+            .bind(self.actor.store_id)
+            .bind(command)
+            .bind(self.actor.membership_id)
+            .bind(self.actor.permission_epoch)
+            .bind(action_hash.as_slice())
+            .fetch_one(self.tx.as_mut())
+            .await
+            .map_err(db_error)?;
+            if !replayable {
+                return Err(ApprovalError::ApprovalUnavailable);
+            }
             return Ok(command);
         }
-        let details = self.lock_cancellation_target(operation).await?;
+        let locked = self.lock_cancellation_target(operation).await?;
+        self.require_staff().await?;
+        if !self
+            .requester_can_cancel(self.actor.membership_id, &locked)
+            .await?
+        {
+            return Err(AuthError::Forbidden.into());
+        }
         let operation = operation.request();
-        sqlx::query(
+        let inserted = sqlx::query(
             "INSERT INTO pos.approval_requests
                 (tenant_id,store_id,id,requester_id,action,target_id,target_version,payload_hash,status,
                  reason,expires_at,cancellation,requester_epoch)
-             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'PENDING',$9,
-                     clock_timestamp() + make_interval(secs => $10::int),$11,$12)",
+             SELECT $1,$2,$3,$4,$5,$6,$7,$8,'PENDING',$9,
+                    clock_timestamp() + make_interval(secs => $10::int),$11,$12
+             WHERE pos_private.active_approval_member($1,$2,$4,'STAFF',$12)
+               AND EXISTS (
+                   SELECT 1 FROM pos.devices
+                   WHERE (tenant_id,store_id,id,membership_id) = ($1,$2,$13,$4) AND status = 'ACTIVE'
+               )",
         )
         .bind(self.actor.tenant_id).bind(self.actor.store_id).bind(command).bind(self.actor.membership_id)
         .bind(ACTION).bind(operation.target_id).bind(operation.target_version).bind(action_hash.as_slice())
-        .bind(&operation.reason).bind(APPROVAL_SECONDS).bind(details).bind(self.actor.permission_epoch)
+        .bind(&operation.reason).bind(APPROVAL_SECONDS).bind(locked.details).bind(self.actor.permission_epoch)
+        .bind(self.actor.device_id)
         .execute(self.tx.as_mut()).await.map_err(db_error)?;
+        if inserted.rows_affected() != 1 {
+            return Err(AuthError::Rejected.into());
+        }
         self.audit("approval.requested", command, request).await?;
         Ok(command)
     }
@@ -134,7 +176,7 @@ impl StoreAuthorization<'_> {
         if self.actor.role != Role::Owner {
             return Err(AuthError::Forbidden.into());
         }
-        if !self.actor.recent_mfa {
+        if self.actor.approval_authority.is_none() {
             return Err(AuthError::ReauthenticationRequired.into());
         }
         if payload_hash.len() != 64
@@ -170,17 +212,29 @@ impl StoreAuthorization<'_> {
             .reserve(command, "approval.decision", &command_hash, approval)
             .await?
         {
+            self.lock_current_owner().await?;
             return Ok(());
         }
         let operation = serde_json::from_value(details["operation"].clone())
             .map_err(|_| AuthError::Unavailable)?;
         let operation = ExactCancellation::new(operation)?;
-        self.lock_cancellation_target(&operation).await?;
+        let locked = self.lock_cancellation_target(&operation).await?;
+        if locked.details != details {
+            return Err(ApprovalError::VersionConflict);
+        }
+        self.lock_approval_transition(approval, "PENDING").await?;
+        if !self.requester_can_cancel(requester, &locked).await? {
+            return Err(ApprovalError::ApprovalUnavailable);
+        }
+        let (session_deadline_ms, mfa_deadline_ms) = self.lock_current_owner().await?;
         let changed = sqlx::query(
             "UPDATE pos.approval_requests SET status = $4, approver_id = $5
              WHERE (tenant_id,store_id,id) = ($1,$2,$3) AND status = 'PENDING'
                AND expires_at > clock_timestamp()
-               AND pos_private.active_approval_member($1,$2,$6,'STAFF',$7)",
+               AND pos_private.active_approval_member($1,$2,$6,'STAFF',$7)
+               AND pos_private.active_approval_member($1,$2,$5,'OWNER',$8)
+               AND floor(extract(epoch FROM clock_timestamp()) * 1000)::bigint < LEAST($9::bigint,$10::bigint)
+               AND cancellation = $11 AND payload_hash = decode($12,'hex')",
         )
         .bind(self.actor.tenant_id)
         .bind(self.actor.store_id)
@@ -189,10 +243,17 @@ impl StoreAuthorization<'_> {
         .bind(self.actor.membership_id)
         .bind(requester)
         .bind(epoch)
+        .bind(self.actor.permission_epoch)
+        .bind(session_deadline_ms)
+        .bind(mfa_deadline_ms)
+        .bind(details)
+        .bind(payload_hash)
         .execute(self.tx.as_mut())
         .await
         .map_err(db_error)?;
         if changed.rows_affected() != 1 {
+            self.check_owner_deadlines(session_deadline_ms, mfa_deadline_ms)
+                .await?;
             return Err(ApprovalError::ApprovalUnavailable);
         }
         self.audit(audit, approval, request).await
@@ -206,18 +267,32 @@ impl StoreAuthorization<'_> {
         operation: &ExactCancellation,
         request: Uuid,
     ) -> Result<()> {
-        self.require_requester().await?;
-        self.lock_cancellation_target(operation).await?;
+        self.require_staff().await?;
+        let locked = self.lock_cancellation_target(operation).await?;
+        self.lock_approval_transition(approval, "APPROVED").await?;
+        self.require_staff().await?;
+        if !self
+            .requester_can_cancel(self.actor.membership_id, &locked)
+            .await?
+        {
+            return Err(AuthError::Forbidden.into());
+        }
         let changed = sqlx::query(
             "UPDATE pos.approval_requests SET status = 'CONSUMED', consumed_at = clock_timestamp()
              WHERE (tenant_id,store_id,id) = ($1,$2,$3) AND requester_id = $4 AND requester_epoch = $5
                AND action = $6 AND target_id = $7 AND target_version = $8 AND payload_hash = $9
-               AND status = 'APPROVED' AND expires_at > clock_timestamp()
-               AND pos_private.active_approval_member($1,$2,approver_id,'OWNER',NULL)",
+               AND cancellation = $10 AND status = 'APPROVED' AND expires_at > clock_timestamp()
+               AND pos_private.active_approval_member($1,$2,approver_id,'OWNER',NULL)
+               AND pos_private.active_approval_member($1,$2,$4,'STAFF',$5)
+               AND EXISTS (
+                   SELECT 1 FROM pos.devices
+                   WHERE (tenant_id,store_id,id,membership_id) = ($1,$2,$11,$4) AND status = 'ACTIVE'
+               )",
         )
         .bind(self.actor.tenant_id).bind(self.actor.store_id).bind(approval).bind(self.actor.membership_id)
         .bind(self.actor.permission_epoch).bind(ACTION).bind(operation.request().target_id)
         .bind(operation.request().target_version).bind(operation.payload_hash().as_slice())
+        .bind(locked.details).bind(self.actor.device_id)
         .execute(self.tx.as_mut()).await.map_err(db_error)?;
         if changed.rows_affected() != 1 {
             return Err(ApprovalError::ApprovalUnavailable);
@@ -230,18 +305,100 @@ impl StoreAuthorization<'_> {
         self.tx.as_mut()
     }
 
-    async fn require_requester(&mut self) -> Result<()> {
-        if self
-            .check(Capability::TicketCancelStarted, Target::Store, None)
-            .await?
-            != Decision::OwnerApprovalRequired
-        {
+    async fn require_staff(&mut self) -> Result<()> {
+        self.check_current_actor().await?;
+        if self.actor.role != Role::Staff {
             return Err(AuthError::Forbidden.into());
         }
         Ok(())
     }
 
-    async fn lock_cancellation_target(&mut self, exact: &ExactCancellation) -> Result<Value> {
+    async fn requester_can_cancel(
+        &mut self,
+        member: Uuid,
+        target: &LockedCancellation,
+    ) -> Result<bool> {
+        let started = Capability::TicketCancelStarted;
+        let can_start = authorize(
+            Role::Staff,
+            started,
+            self.staff_grant(member, started).await?,
+            Resource::Store,
+            Some(target.started_lak),
+        ) == Decision::OwnerApprovalRequired;
+        let Some(waiting_lak) = target.waiting_lak else {
+            return Ok(can_start);
+        };
+        let waiting = Capability::TicketCancelWaiting;
+        let can_wait = authorize(
+            Role::Staff,
+            waiting,
+            self.staff_grant(member, waiting).await?,
+            Resource::Store,
+            Some(waiting_lak),
+        ) == Decision::Allowed;
+        Ok(can_start && can_wait)
+    }
+
+    async fn lock_current_owner(&mut self) -> Result<(i64, i64)> {
+        if self.owner_guard.is_none() {
+            let authority = self
+                .actor
+                .approval_authority
+                .as_ref()
+                .ok_or(AuthError::ReauthenticationRequired)?;
+            self.owner_guard = Some(authority.lock().await?);
+        }
+        self.check_current_actor().await?;
+        let guard = self
+            .owner_guard
+            .as_ref()
+            .ok_or(AuthError::ReauthenticationRequired)?;
+        let deadlines = (guard.session_deadline_ms, guard.mfa_deadline_ms);
+        self.check_owner_deadlines(deadlines.0, deadlines.1).await?;
+        Ok(deadlines)
+    }
+
+    async fn check_owner_deadlines(
+        &mut self,
+        session_deadline_ms: i64,
+        mfa_deadline_ms: i64,
+    ) -> Result<()> {
+        let now: i64 = sqlx::query_scalar(
+            "SELECT floor(extract(epoch FROM clock_timestamp()) * 1000)::bigint",
+        )
+        .fetch_one(self.tx.as_mut())
+        .await
+        .map_err(db_error)?;
+        if now >= session_deadline_ms {
+            return Err(AuthError::Rejected.into());
+        }
+        if now >= mfa_deadline_ms {
+            return Err(AuthError::ReauthenticationRequired.into());
+        }
+        Ok(())
+    }
+
+    async fn lock_approval_transition(&mut self, approval: Uuid, status: &str) -> Result<()> {
+        sqlx::query_scalar::<_, Uuid>(
+            "SELECT id FROM pos.approval_requests
+             WHERE (tenant_id,store_id,id) = ($1,$2,$3) AND status = $4 FOR UPDATE",
+        )
+        .bind(self.actor.tenant_id)
+        .bind(self.actor.store_id)
+        .bind(approval)
+        .bind(status)
+        .fetch_optional(self.tx.as_mut())
+        .await
+        .map_err(db_error)?
+        .ok_or(ApprovalError::ApprovalUnavailable)?;
+        Ok(())
+    }
+
+    async fn lock_cancellation_target(
+        &mut self,
+        exact: &ExactCancellation,
+    ) -> Result<LockedCancellation> {
         let operation = exact.request();
         let ticket: Option<(i64, String)> = sqlx::query_as(
             "SELECT version, status FROM pos.tickets
@@ -278,6 +435,8 @@ impl StoreAuthorization<'_> {
         }
         let mut units = Vec::with_capacity(rows.len());
         let mut gross_lak = 0i64;
+        let mut started_lak = 0i64;
+        let mut waiting_lak = None;
         for ((unit, job, version, status, name, price), expected) in
             rows.into_iter().zip(&operation.units)
         {
@@ -290,11 +449,18 @@ impl StoreAuthorization<'_> {
                 .checked_add(price)
                 .filter(|total| *total <= MAX_JSON_LAK)
                 .ok_or(AuthError::InvalidRequest)?;
+            if status == "WAITING" {
+                *waiting_lak.get_or_insert(0) += price;
+            } else {
+                started_lak += price;
+            }
             units.push(json!({"unit_id": unit, "product_name": name, "unit_price_lak": price}));
         }
-        Ok(
-            json!({"operation": operation, "affected_units": units, "affected_gross_lak": gross_lak}),
-        )
+        Ok(LockedCancellation {
+            details: json!({"operation": operation, "affected_units": units, "affected_gross_lak": gross_lak}),
+            started_lak,
+            waiting_lak,
+        })
     }
 
     async fn reserve(

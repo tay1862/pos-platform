@@ -176,7 +176,7 @@ async fn decide(
     check_origin(&headers, owner, true)?;
     let access = cookie(&headers, SESSION_COOKIE)?.ok_or(AuthError::Rejected)?;
     let identity = owner.recent_store_owner(access).await?;
-    let actor = StoreActor::from_recent_owner(&identity)?;
+    let actor = StoreActor::from_recent_owner(identity)?;
     let Path(approval_id) = path.map_err(|_| AuthError::InvalidRequest)?;
     let Json(input) = input.map_err(|_| AuthError::InvalidRequest)?;
     check_command_id(&headers, input.command_id)?;

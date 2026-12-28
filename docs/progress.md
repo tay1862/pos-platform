@@ -20,7 +20,7 @@ The [Master Blueprint v1.0](blueprint/POS_Master_Blueprint_v1.0.md) is the appro
 | FND-04 | REVIEW | Multilingual offline raster and diagnostic test build. Five Flutter raster regression tests passed on Linux. Actual M804 protocol, Android/iPhone transport, and physical slip tests or an approved validated fallback remain pending. [Evidence](qa/FND-04.md) |
 | CORE-01 | VERIFIED | Seven SQLx migrations, 69 tables, and PostgreSQL evidence for clean install, upgrade, composite scope, RLS, history, rollback and restore. [Evidence](qa/CORE-01.md) |
 | CORE-02 | VERIFIED | Independent review accepted the revised device PIN limits, auth-login privilege checks and current-scope PIN reset replays. PostgreSQL, Chromium, Caddy and hosted CI evidence passed. [Evidence](qa/CORE-02.md) |
-| CORE-03 | REVIEW | Role and station scope, individual grants, epoch changes, last-Owner protection and exact approvals passed local PostgreSQL tests. An acceptance reviewer must review the candidate. [Evidence](qa/CORE-03.md) |
+| CORE-03 | REVIEW | Independent review requested stronger post-lock authority, mixed-state cancellation and role epoch controls. The revised candidate is under follow-up review. [Evidence](qa/CORE-03.md) |
 | CORE-04 onward | TODO | CORE-04 depends on CORE-03 acceptance. Catalog, operations, finance, management and release follow the dependency graph in the backlog. |
 
 The combined app currently demonstrates the Lao-first gallery and synthetic local drafts, and the backend serves operational health probes over the verified database foundation. Operational tickets, payments, reports, and printer dispatch still require their designated implementation and acceptance tasks.

@@ -11,7 +11,7 @@ use uuid::Uuid;
 
 use crate::{
     device_auth::DeviceIdentity,
-    owner_auth::{OwnerIdentity, RecentOwner},
+    owner_auth::{OwnerApprovalGuard, OwnerIdentity, RecentOwner},
 };
 
 pub mod approvals;
@@ -24,7 +24,7 @@ pub struct StoreActor {
     device_id: Option<Uuid>,
     permission_epoch: i64,
     role: Role,
-    recent_mfa: bool,
+    approval_authority: Option<RecentOwner>,
 }
 
 impl StoreActor {
@@ -38,13 +38,13 @@ impl StoreActor {
             device_id: None,
             permission_epoch: scope.permission_epoch,
             role: Role::Owner,
-            recent_mfa: false,
+            approval_authority: None,
         })
     }
 
-    pub fn from_recent_owner(identity: &RecentOwner) -> Result<Self> {
-        let mut actor = Self::from_owner(identity.identity())?;
-        actor.recent_mfa = true;
+    pub fn from_recent_owner(authority: RecentOwner) -> Result<Self> {
+        let mut actor = Self::from_owner(authority.identity())?;
+        actor.approval_authority = Some(authority);
         Ok(actor)
     }
 
@@ -61,7 +61,7 @@ impl StoreActor {
             device_id: Some(identity.device_id),
             permission_epoch: identity.permission_epoch,
             role,
-            recent_mfa: false,
+            approval_authority: None,
         })
     }
 }
@@ -81,6 +81,7 @@ pub struct PgAuthorization {
 pub struct StoreAuthorization<'a> {
     tx: Transaction<'a, Postgres>,
     actor: StoreActor,
+    owner_guard: Option<OwnerApprovalGuard>,
 }
 
 impl PgAuthorization {
@@ -130,7 +131,11 @@ impl PgAuthorization {
         .execute(tx.as_mut())
         .await
         .map_err(unavailable)?;
-        let mut scoped = StoreAuthorization { tx, actor };
+        let mut scoped = StoreAuthorization {
+            tx,
+            actor,
+            owner_guard: None,
+        };
         scoped.check_current_actor().await?;
         Ok(scoped)
     }
@@ -172,7 +177,8 @@ impl StoreAuthorization<'_> {
     ) -> Result<Decision> {
         self.check_current_actor().await?;
         let grant = if self.actor.role == Role::Staff {
-            self.staff_grant(capability).await?
+            self.staff_grant(self.actor.membership_id, capability)
+                .await?
         } else {
             None
         };
@@ -190,7 +196,7 @@ impl StoreAuthorization<'_> {
         ))
     }
 
-    async fn staff_grant(&mut self, capability: Capability) -> Result<Option<Grant>> {
+    async fn staff_grant(&mut self, member: Uuid, capability: Capability) -> Result<Option<Grant>> {
         let row: Option<(bool, Option<i64>)> = sqlx::query_as(
             "SELECT allowed, amount_limit FROM pos.employee_permissions
              WHERE (tenant_id, membership_id, permission_key) = ($1, $3, $4)
@@ -199,7 +205,7 @@ impl StoreAuthorization<'_> {
         )
         .bind(self.actor.tenant_id)
         .bind(self.actor.store_id)
-        .bind(self.actor.membership_id)
+        .bind(member)
         .bind(capability.key())
         .fetch_optional(self.tx.as_mut())
         .await
@@ -253,7 +259,9 @@ impl StoreAuthorization<'_> {
     }
 
     pub async fn commit(self) -> Result<()> {
-        self.tx.commit().await.map_err(unavailable)
+        let result = self.tx.commit().await.map_err(unavailable);
+        drop(self.owner_guard);
+        result
     }
 }
 

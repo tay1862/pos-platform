@@ -69,10 +69,11 @@ def owner_guard(db):
           "shared user accounts and concurrent removal at two isolation levels")
 
 
-def approval_fixture(db):
+def approval_fixture(db, first, email):
     (tenant, store, owner_user, owner, staff_user, staff, other_user, other, kitchen_user, kitchen,
-     station, category, product, ticket, command, order_round, line, unit, job, other_store) = map(
-        core.id_, range(401, 421)
+     station, category, product, ticket, command, order_round, line, unit, job, other_store,
+     waiting_line, waiting_unit, waiting_job, alternate_line) = map(
+        core.id_, range(first, first + 24)
     )
     core.sql(db, f"""
         INSERT INTO pos.tenants (id,name,status) VALUES ({tenant},'Approval fixture','ACTIVE');
@@ -80,11 +81,11 @@ def approval_fixture(db):
           ({tenant},{store},'Approval branch','Asia/Vientiane','00:00','ACTIVE'),
           ({tenant},{other_store},'Other branch','Asia/Vientiane','00:00','ACTIVE');
         INSERT INTO pos.users (id,normalized_email,status) VALUES
-          ({owner_user},'core03-owner@example.test','ACTIVE'),
+          ({owner_user},'{email}','ACTIVE'),
           ({staff_user},NULL,'ACTIVE'),({other_user},NULL,'ACTIVE'),({kitchen_user},NULL,'ACTIVE');
         INSERT INTO pos.owner_credentials (user_id) VALUES ({owner_user});
         INSERT INTO pos_private.verified_owner_emails (user_id,delivery_email)
-          VALUES ({owner_user},'core03-owner@example.test');
+          VALUES ({owner_user},'{email}');
         INSERT INTO pos.memberships (tenant_id,id,user_id,role,display_name,status) VALUES
           ({tenant},{owner},{owner_user},'OWNER','Synthetic Owner','ACTIVE'),
           ({tenant},{staff},{staff_user},'STAFF','Synthetic requester','ACTIVE'),
@@ -106,11 +107,16 @@ def approval_fixture(db):
           VALUES ({tenant},{store},{order_round},{ticket},1,{staff},{command});
         INSERT INTO pos.order_lines (tenant_id,store_id,id,round_id,product_id,product_name,sku_snapshot,
             quantity,unit_price,station_id,tax_snapshot,modifiers_snapshot)
-          VALUES ({tenant},{store},{line},{order_round},{product},'Synthetic soup','qa-soup',1,25000,{station},'{{}}','[]');
+          VALUES ({tenant},{store},{line},{order_round},{product},'Synthetic soup','qa-soup',1,25000,{station},'{{}}','[]'),
+                 ({tenant},{store},{waiting_line},{order_round},{product},'Waiting soup','qa-soup',1,15000,{station},'{{}}','[]'),
+                 ({tenant},{store},{alternate_line},{order_round},{product},'Other soup','qa-soup',1,20000,{station},'{{}}','[]');
         INSERT INTO pos.order_units (tenant_id,store_id,id,order_line_id,unit_no,current_ticket_id)
-          VALUES ({tenant},{store},{unit},{line},1,{ticket});
+          VALUES ({tenant},{store},{unit},{line},1,{ticket}),
+                 ({tenant},{store},{waiting_unit},{waiting_line},1,{ticket});
         INSERT INTO pos.production_jobs (tenant_id,store_id,id,order_unit_id,station_id,status,target_seconds,started_at)
           VALUES ({tenant},{store},{job},{unit},{station},'PREPARING',600,now());
+        INSERT INTO pos.production_jobs (tenant_id,store_id,id,order_unit_id,station_id,target_seconds)
+          VALUES ({tenant},{store},{waiting_job},{waiting_unit},{station},600);
     """)
 
 
@@ -123,7 +129,8 @@ def main():
     core.migrate(core.UPGRADE, core.ROOT / "server/migrations")
     core.value(core.UPGRADE, "SELECT id FROM public.fnd01_upgrade_marker;", 17)
     owner_guard(core.UPGRADE)
-    approval_fixture(core.UPGRADE)
+    approval_fixture(core.UPGRADE, 401, "core03-owner@example.test")
+    approval_fixture(core.UPGRADE, 501, "core03-concurrency-owner@example.test")
     device_login = f"core03_device_{core.SUFFIX}"
     owner_login = f"core03_owner_{core.SUFFIX}"
     core.sql("postgres", f"""
