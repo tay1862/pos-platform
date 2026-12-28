@@ -13,6 +13,7 @@ Use the Kanidm `webauthn-rs` 0.6.3 passkey API for browser ceremonies. The publi
 | Threat | Control |
 |---|---|
 | Account enumeration or password guessing | Common public errors, dummy Argon2id work for unknown accounts, persisted address and peer limits, bounded hash workers. |
+| Client address forwarding | Use the TCP peer by default. Take one canonical client address from an exact configured edge only. The edge overwrites the header on the private connection. |
 | Password disclosure before the first passkey | First enrollment also requires a short-lived proof sent to the previously verified email. Enrollment fails when an existing passkey is present. |
 | Cross-origin requests and phishing | Explicit HTTPS origin and host-only RP ID, exact Origin on browser mutations, WebAuthn user verification and no permissive CORS. |
 | Replay and competing enrollment | Random hashed flow handles, server-side expiring challenge state, atomic consumption and an account transaction lock. Claim challenge before verification and persist the updated credential before a session can be issued. |

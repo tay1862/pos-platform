@@ -1,4 +1,7 @@
-use std::{env, io, net::SocketAddr};
+use std::{
+    env, io,
+    net::{IpAddr, SocketAddr},
+};
 
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use pos_application::{owner_enrollment::OwnerEnrollment, owner_factors::OwnerFactors};
@@ -99,6 +102,21 @@ async fn main() -> io::Result<()> {
     }
     if device.is_some() || owner.is_some() {
         app = app.merge(pos_api::owner_auth::sessions(device, owner));
+    }
+
+    if let Some(value) = env::var_os("POS_AUTH_TRUSTED_PROXY_IP") {
+        let proxy = value
+            .to_str()
+            .and_then(|value| value.parse::<IpAddr>().ok())
+            .map(|ip| ip.to_canonical())
+            .filter(|ip| !ip.is_unspecified() && !ip.is_multicast())
+            .ok_or_else(|| {
+                io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "POS_AUTH_TRUSTED_PROXY_IP must be an exact proxy IP",
+                )
+            })?;
+        app = pos_api::with_trusted_auth_proxy(app, proxy);
     }
 
     let listener = TcpListener::bind(address).await?;

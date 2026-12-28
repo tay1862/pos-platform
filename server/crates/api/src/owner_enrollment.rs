@@ -1,10 +1,8 @@
 //! Two unauthenticated operations for proof of email and an initial password verifier.
 
-use std::net::SocketAddr;
-
 use axum::{
     Json, Router,
-    extract::{ConnectInfo, DefaultBodyLimit, State, rejection::JsonRejection},
+    extract::{DefaultBodyLimit, State, rejection::JsonRejection},
     http::{StatusCode, header},
     response::{IntoResponse, Response},
     routing::post,
@@ -15,7 +13,7 @@ use pos_application::owner_enrollment::{
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::{ErrorData, ErrorResponse};
+use crate::{ErrorData, ErrorResponse, auth_peer::AuthClientIp};
 
 pub fn routes<Store, Mail>(enrollment: OwnerEnrollment<Store, Mail>) -> Router
 where
@@ -55,22 +53,22 @@ struct EnrollmentStatus {
 
 async fn register<Store: EnrollmentStore, Mail: VerificationMail>(
     State(enrollment): State<OwnerEnrollment<Store, Mail>>,
-    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    AuthClientIp(peer): AuthClientIp,
     input: Result<Json<Register>, JsonRejection>,
 ) -> Result<Response, Failure> {
     let Json(command) = input.map_err(|_| EnrollmentError::InvalidInput)?;
-    enrollment.register(command.email, peer.ip()).await?;
+    enrollment.register(command.email, peer).await?;
     Ok(success(StatusCode::ACCEPTED, "verification_required"))
 }
 
 async fn verify<Store: EnrollmentStore, Mail: VerificationMail>(
     State(enrollment): State<OwnerEnrollment<Store, Mail>>,
-    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    AuthClientIp(peer): AuthClientIp,
     input: Result<Json<Verify>, JsonRejection>,
 ) -> Result<Response, Failure> {
     let Json(command) = input.map_err(|_| EnrollmentError::InvalidInput)?;
     enrollment
-        .verify_email(command.code, command.password, peer.ip())
+        .verify_email(command.code, command.password, peer)
         .await?;
     Ok(success(StatusCode::OK, "email_verified"))
 }

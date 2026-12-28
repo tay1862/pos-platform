@@ -13,7 +13,7 @@
 
 Run `server/db/bootstrap-core-01.sql` followed by `server/db/bootstrap-owner-enrollment.sql` as the database administrator before running the latest SQLx migrations. Provision a dedicated login inheriting `pos_owner_enrollment`. Leave its credentials out of Git and separate from the probe, migration, runtime and worker logins.
 
-The two routes are enabled when `POS_OWNER_ENROLLMENT_DATABASE_URL` and the authenticated `POS_ENROLLMENT_SMTP_RELAY`, `POS_ENROLLMENT_SMTP_FROM`, `POS_ENROLLMENT_SMTP_USERNAME` and `POS_ENROLLMENT_SMTP_PASSWORD` settings are supplied. Without the enrollment DB setting the API continues to serve its Foundation probes. Rate limiting uses the TCP peer and does not trust an arbitrary forwarded address. Before enabling enrollment behind Caddy, configure the edge limiter and trusted client-address boundary. Use a verified sender and test delivery before staging. Establish expiry cleanup before live traffic.
+The two routes are enabled when `POS_OWNER_ENROLLMENT_DATABASE_URL` and the authenticated `POS_ENROLLMENT_SMTP_RELAY`, `POS_ENROLLMENT_SMTP_FROM`, `POS_ENROLLMENT_SMTP_USERNAME` and `POS_ENROLLMENT_SMTP_PASSWORD` settings are supplied. Without the enrollment DB setting the API continues to serve its Foundation probes. Direct connections use the TCP peer for the network limit. Configure the proxy boundary below if Caddy forwards inbound traffic. Use a verified sender and test delivery before staging. Establish expiry cleanup before live traffic.
 
 ## Native device authentication checkpoint
 
@@ -52,6 +52,20 @@ Apply `server/db/bootstrap-device-auth.sql` as the provisioning administrator be
 - Migration 014 preserves existing version-one verifiers and grants. The upgrade test seeds rows before applying migration 014 and confirms the verifier, unused activation code and active session survive. RLS and the credential transition trigger preserve actor scope and prevent native overwrite of an enrolled verifier or Owner rollback of the credential version. [Runbook](../runbooks/owner-recovery.md)
 - The final route tests used real PostgreSQL for Staff and Kitchen enrollment, attempt lockout, cross-store denial, idempotent Owner reset, stale activation and session rejection, re-enrollment and device revocation. An earlier upgrade rehearsal populated the database used for email-enrollment assertions that require zero users at the start. The upgrade fixture now runs in its own database. [Console evidence](CORE-02-validation.txt)
 
+## Single-hop Caddy boundary
+
+The API trusts `X-POS-Client-IP` only when the TCP peer exactly matches `POS_AUTH_TRUSTED_PROXY_IP`. Without that setting, all auth network limits use the TCP peer. For a known edge, rate-limited auth routes reject missing, malformed or repeated client-address headers and keep the response in the API error envelope.
+
+Set `POS_AUTH_TRUSTED_PROXY_IP` to Caddy's address as seen from the API. Keep the API listener private to that edge. When Caddy terminates the client connection directly, overwrite the inbound header using the socket address.
+
+```caddyfile
+reverse_proxy 127.0.0.1:3001 {
+    header_up X-POS-Client-IP {http.request.remote.host}
+}
+```
+
+The loopback backend is an example for services on one host. Verify the actual private address, client-address forwarding and edge limits in staging. The API does not use client-supplied `X-Forwarded-For` to determine the limiter key. [Authentication decision](../adr/core-02-owner-auth.md)
+
 ## Actual validation
 
 - `cargo fmt --manifest-path server/Cargo.toml --all -- --check`, locked workspace Clippy, tests and build passed. The unit suite tested mailbox validation, proof format and existing liveness behavior.
@@ -59,11 +73,12 @@ Apply `server/db/bootstrap-device-auth.sql` as the provisioning administrator be
 - The native tests covered expired and concurrent one-time activation, PIN lockout and unlock-time behavior, direct login grants, native PIN re-verification, store and role scope, old-access rejection, same-family expiry, replay-triggered revocation, logout, and rejection of a revoked device. CORE-01's seven-migration acceptance suite was rerun independently. [Console evidence](CORE-02-validation.txt)
 - The WebAuthn test used Kanidm’s software authenticator and a synthetic HTTPS origin. It verified missing and mismatched Origin, an assertion signed for a sibling origin, first-passkey enrollment, concurrent use of enrollment and sign-in handles, expiration, authenticated cookie flags, owner identity before scope selection, cross-origin logout rejection, revocation and an append-only audit stream. The test ran against the scoped PostgreSQL login. [Console evidence](CORE-02-validation.txt)
 - Web session tests also passed for cross-tenant and Staff scope denial, current permission epoch, inactive-store downscoping, cookie CSRF, refresh after access expiry, preserved absolute expiry, concurrent refresh reuse and family revocation. [Console evidence](CORE-02-validation.txt)
+- `python3 tests/integration/core02_enrollment_postgres.py --browser` passed on Chromium 156.0.8078.79 and Node 24.22.3 with real PostgreSQL. It used a loopback HTTPS proxy, an isolated virtual platform authenticator and captured synthetic mail. Chromium enrolled a passkey, signed an assertion, accepted and rotated Secure HttpOnly Strict cookies, rejected logout from a sibling HTTPS origin, and cleared its cookies on same-origin logout. PostgreSQL recorded separate peer buckets for two client addresses behind one trusted proxy. The browser path can be rerun with `chromium`, Node 24 and OpenSSL available. `POS_TEST_CHROMIUM` selects a different Chromium executable. [Console evidence](CORE-02-validation.txt)
 - OpenAPI 3.1, event validation and `actionlint` passed. The unmodified Blueprint hash is recorded in the progress report. [Progress](../progress.md)
 - OSV reports one informational maintenance advisory for the optional Chrono lockfile entry. The resolved graph over all workspace targets and features includes no Chrono build or test dependency. The temporary advisory triage applies only to that advisory through January 31, 2027. CI rejects any activated Chrono dependency and continues testing the remaining lockfiles. [RustSec advisory](https://rustsec.org/advisories/RUSTSEC-2026-0543.html)
 
 ## Acceptance remaining
 
-- Independent CORE-02 security review remains open. Validate the least-privilege roles, recovery protocol, rate limits, concurrent transitions and contract on the exact review commit. CORE-03 depends on CORE-02 acceptance. [Review criteria](https://github.com/tay1862/pos-platform/issues/7)
-- Mail in the route suite was captured in-process. Real relay delivery, browser and platform authenticator checks on the approved origin, and the live credential-incident drill remain pending for staging and field acceptance. [Recovery runbook](../runbooks/owner-recovery.md)
+- Independent CORE-02 security review remains open. CodeRabbit skipped automatic review on the stacked base. Validate the least-privilege roles, recovery protocol, rate limits, concurrent transitions and contract on the exact review commit. CORE-03 depends on CORE-02 acceptance. [Review criteria](https://github.com/tay1862/pos-platform/issues/7)
+- Mail in the route suite was captured in-process. Real relay delivery, platform authenticator checks on the approved origin, and the live credential-incident drill remain pending for staging and field acceptance. [Recovery runbook](../runbooks/owner-recovery.md)
 - Exact operation-bound approvals, last-owner membership protection, WSS disconnection, cache quarantine and native secure storage have their own downstream acceptance tests. No production deploy or real account changes occurred.

@@ -1,10 +1,8 @@
 //! Native device activation and opaque access/refresh credentials.
 
-use std::net::SocketAddr;
-
 use axum::{
     Json, Router,
-    extract::{ConnectInfo, DefaultBodyLimit, State, rejection::JsonRejection},
+    extract::{DefaultBodyLimit, State, rejection::JsonRejection},
     http::{HeaderMap, HeaderValue, StatusCode, header},
     response::{IntoResponse, Response},
     routing::post,
@@ -14,7 +12,7 @@ use pos_infrastructure::device_auth::{Activation, DeviceGrant, DeviceIdentity, P
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::{ErrorData, ErrorResponse};
+use crate::{ErrorData, ErrorResponse, auth_peer::AuthClientIp};
 
 pub fn routes(auth: PgDeviceAuth) -> Router {
     native_routes(auth.clone()).merge(crate::owner_auth::sessions(Some(auth), None))
@@ -95,7 +93,7 @@ struct DeviceStatus {
 
 async fn activate(
     State(auth): State<PgDeviceAuth>,
-    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    AuthClientIp(peer): AuthClientIp,
     headers: HeaderMap,
     input: Result<Json<Activate>, JsonRejection>,
 ) -> Response {
@@ -111,7 +109,7 @@ async fn activate(
                     name: input.name,
                     platform: input.platform,
                 },
-                peer.ip(),
+                peer,
                 request.id,
             )
             .await?;
@@ -123,7 +121,7 @@ async fn activate(
 
 pub(crate) async fn refresh(
     State(auth): State<PgDeviceAuth>,
-    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    AuthClientIp(peer): AuthClientIp,
     headers: HeaderMap,
     input: Result<Json<Refresh>, JsonRejection>,
 ) -> Response {
@@ -132,7 +130,7 @@ pub(crate) async fn refresh(
         request.native(&headers)?;
         let Json(input) = input.map_err(|_| AuthError::InvalidRequest)?;
         let token = zeroize::Zeroizing::new(input.refresh_token);
-        let grant = auth.refresh(&token, peer.ip(), request.id).await?;
+        let grant = auth.refresh(&token, peer, request.id).await?;
         Ok(request.grant(StatusCode::OK, grant))
     }
     .await;
@@ -141,7 +139,7 @@ pub(crate) async fn refresh(
 
 async fn verify_pin(
     State(auth): State<PgDeviceAuth>,
-    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    AuthClientIp(peer): AuthClientIp,
     headers: HeaderMap,
     input: Result<Json<VerifyPin>, JsonRejection>,
 ) -> Response {
@@ -149,7 +147,7 @@ async fn verify_pin(
     let result = async {
         request.native(&headers)?;
         let Json(command) = input.map_err(|_| AuthError::InvalidRequest)?;
-        auth.verify_device_pin(bearer(&headers)?, command.pin, peer.ip())
+        auth.verify_device_pin(bearer(&headers)?, command.pin, peer)
             .await?;
         Ok(request.success(
             StatusCode::OK,

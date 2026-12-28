@@ -5,9 +5,12 @@ use pos_infrastructure::Postgres;
 use serde::Serialize;
 use uuid::Uuid;
 
+mod auth_peer;
 pub mod device_auth;
 pub mod owner_auth;
 pub mod owner_enrollment;
+
+pub use auth_peer::with_trusted_auth_proxy;
 
 pub fn router(postgres: Postgres) -> Router {
     Router::new()

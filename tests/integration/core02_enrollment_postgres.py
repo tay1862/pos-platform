@@ -1,5 +1,6 @@
 """Exercise CORE-02 authentication against a fresh, disposable PostgreSQL 17.12 cluster."""
 
+import argparse
 import os
 from pathlib import Path
 import shutil
@@ -54,6 +55,9 @@ def upgrade_existing_pin(db, migrations):
     print("PASS CORE-02 upgrade retains prior PIN verifier, unused activation and active device session")
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--browser", action="store_true", help="also run the Chromium and WebAuthn compatibility test")
+    args = parser.parse_args()
     assert core.HOST == "127.0.0.1", "Use a disposable loopback PostgreSQL cluster"
     core.value("postgres", "SHOW server_version_num;", 170012)
     admin_password = os.environ["PGPASSWORD"]
@@ -125,6 +129,18 @@ def main():
         env=env,
     ))
     print("PASS CORE-02 Owner passkey, web scope and rotation, CSRF and step-up, device issue and revoke, employee PIN enrollment and reset, and two-proof recovery")
+
+    if args.browser:
+        with tempfile.TemporaryDirectory(prefix="core02-browser-") as temporary:
+            env["CORE02_BROWSER_TEMP"] = temporary
+            print(core.run(
+                [
+                    "cargo", "test", "--manifest-path", str(core.ROOT / "server/Cargo.toml"),
+                    "--locked", "-p", "pos-api", "--test", "owner_browser", "--", "--ignored", "--nocapture",
+                ],
+                env=env,
+            ))
+        print("PASS CORE-02 real Chromium WebAuthn and browser session boundary")
 
 
 if __name__ == "__main__":

@@ -1,11 +1,9 @@
 //! Same-origin Owner sign-in and an unscoped browser session.
 
-use std::net::SocketAddr;
-
 use axum::{
     Json, Router,
     extract::{
-        ConnectInfo, DefaultBodyLimit, Path, Query, State,
+        DefaultBodyLimit, Path, Query, State,
         rejection::{JsonRejection, PathRejection, QueryRejection},
     },
     http::{HeaderMap, HeaderValue, StatusCode, header},
@@ -30,7 +28,7 @@ use webauthn_rs::prelude::{
     RequestChallengeResponse,
 };
 
-use crate::{ErrorData, ErrorResponse};
+use crate::{ErrorData, ErrorResponse, auth_peer::AuthClientIp};
 
 const SESSION_COOKIE: &str = "__Host-pos-owner";
 const REFRESH_COOKIE: &str = "__Host-pos-owner-refresh";
@@ -270,16 +268,13 @@ struct RecoveryCode<'a> {
 
 async fn login<Mail: PasskeySetupMail>(
     State(state): State<OwnerRoutes<Mail>>,
-    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    AuthClientIp(peer): AuthClientIp,
     headers: HeaderMap,
     input: std::result::Result<Json<Login>, JsonRejection>,
 ) -> std::result::Result<Response, Failure> {
     check_origin(&headers, &state.auth, true)?;
     let Json(input) = input.map_err(|_| AuthError::InvalidRequest)?;
-    let step = state
-        .auth
-        .login(&input.email, input.password, peer.ip())
-        .await?;
+    let step = state.auth.login(&input.email, input.password, peer).await?;
     let request = Uuid::new_v4();
     let response = match step {
         LoginStep::Setup {
@@ -311,7 +306,7 @@ async fn login<Mail: PasskeySetupMail>(
 
 async fn start_enrollment<Mail: PasskeySetupMail>(
     State(state): State<OwnerRoutes<Mail>>,
-    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    AuthClientIp(peer): AuthClientIp,
     headers: HeaderMap,
     input: std::result::Result<Json<Setup>, JsonRejection>,
 ) -> std::result::Result<Response, Failure> {
@@ -319,7 +314,7 @@ async fn start_enrollment<Mail: PasskeySetupMail>(
     let Json(input) = input.map_err(|_| AuthError::InvalidRequest)?;
     let (registration, options) = state
         .auth
-        .start_enrollment(&input.login, &input.code, peer.ip())
+        .start_enrollment(&input.login, &input.code, peer)
         .await?;
     Ok(success(
         Uuid::new_v4(),
@@ -332,7 +327,7 @@ async fn start_enrollment<Mail: PasskeySetupMail>(
 
 async fn finish_enrollment<Mail: PasskeySetupMail>(
     State(state): State<OwnerRoutes<Mail>>,
-    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    AuthClientIp(peer): AuthClientIp,
     headers: HeaderMap,
     input: std::result::Result<Json<Registration>, JsonRejection>,
 ) -> std::result::Result<Response, Failure> {
@@ -341,7 +336,7 @@ async fn finish_enrollment<Mail: PasskeySetupMail>(
     let request = Uuid::new_v4();
     state
         .auth
-        .finish_enrollment(&input.registration, &input.credential, peer.ip(), request)
+        .finish_enrollment(&input.registration, &input.credential, peer, request)
         .await?;
     Ok(success(
         request,
@@ -353,7 +348,7 @@ async fn finish_enrollment<Mail: PasskeySetupMail>(
 
 async fn verify<Mail: PasskeySetupMail>(
     State(state): State<OwnerRoutes<Mail>>,
-    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    AuthClientIp(peer): AuthClientIp,
     headers: HeaderMap,
     input: std::result::Result<Json<Verify>, JsonRejection>,
 ) -> std::result::Result<Response, Failure> {
@@ -362,7 +357,7 @@ async fn verify<Mail: PasskeySetupMail>(
     let request = Uuid::new_v4();
     let grant = state
         .auth
-        .verify(&input.login, &input.credential, peer.ip(), request)
+        .verify(&input.login, &input.credential, peer, request)
         .await?;
     Ok(browser_grant(request, "signed_in", grant)?)
 }
@@ -386,7 +381,7 @@ async fn issue_recovery_code<Mail>(
 
 async fn start_recovery<Mail: RecoveryMail + 'static>(
     State(state): State<OwnerRoutes<Mail>>,
-    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    AuthClientIp(peer): AuthClientIp,
     headers: HeaderMap,
     input: std::result::Result<Json<RecoveryRequest>, JsonRejection>,
 ) -> std::result::Result<(StatusCode, Response), Failure> {
@@ -395,7 +390,7 @@ async fn start_recovery<Mail: RecoveryMail + 'static>(
     let request = Uuid::new_v4();
     let start = state
         .auth
-        .start_recovery(&input.email, &input.recovery_code, peer.ip())
+        .start_recovery(&input.email, &input.recovery_code, peer)
         .await?;
     if let Some((address, code)) = start.mail {
         tokio::spawn(async move {
@@ -423,7 +418,7 @@ async fn start_recovery<Mail: RecoveryMail + 'static>(
 
 async fn complete_recovery<Mail>(
     State(state): State<OwnerRoutes<Mail>>,
-    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    AuthClientIp(peer): AuthClientIp,
     headers: HeaderMap,
     input: std::result::Result<Json<RecoveryAction>, JsonRejection>,
 ) -> std::result::Result<Response, Failure> {
@@ -437,7 +432,7 @@ async fn complete_recovery<Mail>(
         } => {
             let (registration, options) = state
                 .auth
-                .prepare_recovery(&recovery, &email_code, peer.ip())
+                .prepare_recovery(&recovery, &email_code, peer)
                 .await?;
             success(
                 request,
@@ -454,7 +449,7 @@ async fn complete_recovery<Mail>(
         } => {
             let code = state
                 .auth
-                .finish_recovery(&registration, password, &credential, peer.ip(), request)
+                .finish_recovery(&registration, password, &credential, peer, request)
                 .await?;
             let mut response = success(
                 request,
@@ -503,7 +498,7 @@ async fn select_store(
 
 async fn refresh(
     State(sessions): State<Sessions>,
-    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    AuthClientIp(peer): AuthClientIp,
     headers: HeaderMap,
     input: std::result::Result<Json<crate::device_auth::Refresh>, JsonRejection>,
 ) -> std::result::Result<Response, Failure> {
@@ -511,11 +506,11 @@ async fn refresh(
         let owner = sessions.owner.ok_or(AuthError::Rejected)?;
         check_origin(&headers, &owner, true)?;
         let request = Uuid::new_v4();
-        let grant = owner.refresh(token, peer.ip(), request).await?;
+        let grant = owner.refresh(token, peer, request).await?;
         return Ok(browser_grant(request, "refreshed", grant)?);
     }
     let device = sessions.device.ok_or(AuthError::Rejected)?;
-    Ok(crate::device_auth::refresh(State(device), ConnectInfo(peer), headers, input).await)
+    Ok(crate::device_auth::refresh(State(device), AuthClientIp(peer), headers, input).await)
 }
 
 async fn logout(
