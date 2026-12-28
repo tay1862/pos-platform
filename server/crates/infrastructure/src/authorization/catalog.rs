@@ -10,6 +10,9 @@ use uuid::Uuid;
 
 use super::{StoreAuthorization, Target, unavailable};
 
+pub mod editing;
+pub mod inspection;
+
 impl StoreAuthorization<'_> {
     pub async fn sales_catalog(&mut self) -> CatalogResult<SalesCatalog> {
         self.read_sales_catalog(None).await

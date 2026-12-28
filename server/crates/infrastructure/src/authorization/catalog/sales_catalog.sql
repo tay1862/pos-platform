@@ -1,6 +1,9 @@
 WITH scoped_store AS (
-    SELECT s.tenant_id, s.id, s.catalog_version, s.routing_version, s.currency
+    SELECT s.tenant_id, s.id, s.catalog_version, s.routing_version, s.currency,
+           COALESCE(counter.last_cursor, 0) AS cursor
     FROM pos.stores s
+    LEFT JOIN pos.store_stream_counters counter
+      ON (counter.tenant_id, counter.store_id) = (s.tenant_id, s.id)
     WHERE (s.tenant_id, s.id) = ($1, $2) AND s.status = 'ACTIVE'
       AND EXISTS (
           SELECT 1 FROM pos.memberships m
@@ -69,7 +72,8 @@ WITH scoped_store AS (
 )
 SELECT jsonb_build_object(
     'tenant_id', s.tenant_id, 'store_id', s.id, 'catalog_version', s.catalog_version,
-    'routing_version', s.routing_version, 'permission_epoch', $4::bigint, 'currency', s.currency::text,
+    'routing_version', s.routing_version, 'cursor', s.cursor,
+    'permission_epoch', $4::bigint, 'currency', s.currency::text,
     'categories', COALESCE((
         SELECT jsonb_agg(jsonb_build_object(
             'id', c.id, 'name', c.name, 'sort_order', c.sort_order, 'version', c.version

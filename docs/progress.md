@@ -10,7 +10,7 @@ The [Master Blueprint v1.0](blueprint/POS_Master_Blueprint_v1.0.md) is the appro
 | Combined development source reviewed | `b0b9ec0c64e5b91ee79cefe0f3d6fe9c2eb07749`, on the CORE-01 draft branch. It includes both Foundation software candidates and the migration layer. The original local FND-01 checkout was 10 commits behind GitHub main and is preserved. [CORE-01 PR](https://github.com/tay1862/pos-platform/pull/8) |
 | Verified development source | The independent reviewer approved CORE-02 at `ce4756dc3413d707df3e8cf50333a8ebb5f6c544`. All four Foundation CI jobs passed on that source, stacked on verified CORE-01. [CORE-02 PR](https://github.com/tay1862/pos-platform/pull/9) · [Foundation CI](https://github.com/tay1862/pos-platform/actions/runs/52210881555) |
 | Verified authorization | The independent reviewer approved CORE-03 at `360bf6d7b610df9ae7b516b3ec8c27d0c4b64946`. All four Foundation CI jobs passed. [CORE-03 PR](https://github.com/tay1862/pos-platform/pull/10) · [Foundation CI](https://github.com/tay1862/pos-platform/actions/runs/52258447381) |
-| Development task counts at this checkpoint | 5 VERIFIED, 2 REVIEW, 1 IN_PROGRESS and 24 TODO. Pending physical evidence keeps Gate A open. |
+| Development task counts at this checkpoint | 5 VERIFIED, 3 REVIEW and 24 TODO. Pending physical evidence keeps Gate A open. |
 
 | Task | Development status | What has been demonstrated |
 |---|---|---|
@@ -21,7 +21,7 @@ The [Master Blueprint v1.0](blueprint/POS_Master_Blueprint_v1.0.md) is the appro
 | CORE-01 | VERIFIED | Seven SQLx migrations, 69 tables, and PostgreSQL evidence for clean install, upgrade, composite scope, RLS, history, rollback and restore. [Evidence](qa/CORE-01.md) |
 | CORE-02 | VERIFIED | Independent review accepted the revised device PIN limits, auth-login privilege checks and current-scope PIN reset replays. PostgreSQL, Chromium, Caddy and hosted CI evidence passed. [Evidence](qa/CORE-02.md) |
 | CORE-03 | VERIFIED | Independent review accepted current authority after lock waits, per-state mixed cancellation amounts, exact payload binding, membership epoch changes and native refresh corrections. [Evidence](qa/CORE-03.md) |
-| CORE-04 | IN_PROGRESS | The branch sales snapshot and historical-price regression passed on PostgreSQL. Versioned catalog commands are in progress. [Evidence](qa/CORE-04.md) |
+| CORE-04 | REVIEW | Branch sales and Owner catalog management passed disposable PostgreSQL checks for historical snapshots, concurrent edits, permission boundaries and scoped catalog events. Independent review and the candidate's hosted CI are pending. [Evidence](qa/CORE-04.md) |
 | CORE-05 onward | TODO | Client, operations, finance, management and release follow the dependency graph in the backlog. |
 
 The combined app currently demonstrates the Lao-first gallery and synthetic local drafts, and the backend serves operational health probes over the verified database foundation. Operational tickets, payments, reports, and printer dispatch still require their designated implementation and acceptance tasks.

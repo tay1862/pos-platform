@@ -11,7 +11,7 @@ use pos_application::{authentication::AuthError, catalog::CatalogError};
 use pos_infrastructure::{
     authorization::{PgAuthorization, StoreActor},
     device_auth::PgDeviceAuth,
-    owner_auth::PgOwnerAuth,
+    owner_auth::{OwnerIdentity, OwnerStoreGuard, PgOwnerAuth},
 };
 use serde::Serialize;
 use uuid::Uuid;
@@ -22,11 +22,27 @@ use crate::{
     owner_auth::{SESSION_COOKIE, check_origin, cookie},
 };
 
+mod editing;
+
 #[derive(Clone)]
 struct Routes {
     auth: PgAuthorization,
     device: Option<PgDeviceAuth>,
     owner: Option<PgOwnerAuth>,
+}
+
+struct OwnerCommand<'a> {
+    auth: &'a PgOwnerAuth,
+    access: &'a str,
+    identity: OwnerIdentity,
+}
+
+impl OwnerCommand<'_> {
+    async fn lock(self) -> Result<OwnerStoreGuard, AuthError> {
+        self.auth
+            .lock_store_scope(self.access, &self.identity)
+            .await
+    }
 }
 
 pub fn routes(
@@ -36,6 +52,7 @@ pub fn routes(
 ) -> Router {
     Router::new()
         .route("/v1/catalog/snapshot", get(snapshot))
+        .merge(editing::routes())
         .with_state(Routes {
             auth,
             device,
@@ -56,6 +73,27 @@ impl Routes {
         let device = self.device.as_ref().ok_or(AuthError::Rejected)?;
         StoreActor::from_device(&device.identify(bearer(headers)?).await?)
     }
+
+    async fn command_actor<'a>(
+        &'a self,
+        headers: &'a HeaderMap,
+    ) -> Result<(StoreActor, Option<OwnerCommand<'a>>), AuthError> {
+        if let Some(access) = cookie(headers, SESSION_COOKIE)? {
+            let owner = self.owner.as_ref().ok_or(AuthError::Rejected)?;
+            check_origin(headers, owner, true)?;
+            let identity = owner.identify(access).await?;
+            let actor = StoreActor::from_owner(&identity)?;
+            return Ok((
+                actor,
+                Some(OwnerCommand {
+                    auth: owner,
+                    access,
+                    identity,
+                }),
+            ));
+        }
+        Ok((self.read_actor(headers).await?, None))
+    }
 }
 
 async fn snapshot(State(state): State<Routes>, headers: HeaderMap) -> Result<Response, Failure> {
@@ -63,7 +101,7 @@ async fn snapshot(State(state): State<Routes>, headers: HeaderMap) -> Result<Res
     let mut scope = state.auth.begin(actor).await?;
     let catalog = scope.sales_catalog().await?;
     scope.commit().await?;
-    Ok(success(StatusCode::OK, catalog))
+    Ok(success(StatusCode::OK, Uuid::new_v4(), catalog))
 }
 
 #[derive(Serialize)]
@@ -72,14 +110,11 @@ struct Envelope<T> {
     request_id: Uuid,
 }
 
-fn success<T: Serialize>(status: StatusCode, data: T) -> Response {
+fn success<T: Serialize>(status: StatusCode, request_id: Uuid, data: T) -> Response {
     (
         status,
         [(header::CACHE_CONTROL, "no-store")],
-        Json(Envelope {
-            data,
-            request_id: Uuid::new_v4(),
-        }),
+        Json(Envelope { data, request_id }),
     )
         .into_response()
 }
@@ -156,6 +191,11 @@ impl IntoResponse for Failure {
                 StatusCode::UNPROCESSABLE_ENTITY,
                 "BUSINESS_RULE_VIOLATION",
                 "catalog.modifier_selection",
+            ),
+            CatalogRuleViolation => (
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "BUSINESS_RULE_VIOLATION",
+                "catalog.business_rule",
             ),
             Auth(AuthError::Unavailable | AuthError::RateLimited { .. }) => (
                 StatusCode::SERVICE_UNAVAILABLE,

@@ -5,6 +5,8 @@ use uuid::Uuid;
 
 use crate::authentication::AuthError;
 
+pub mod editing;
+
 pub const MAX_LAK: i64 = 9_007_199_254_740_991;
 const MAX_UNITS_PER_LINE: u32 = 100;
 
@@ -17,6 +19,7 @@ pub enum CatalogError {
     RouteChanged,
     ProductUnavailable,
     ModifierSelectionInvalid,
+    CatalogRuleViolation,
 }
 
 impl From<AuthError> for CatalogError {
@@ -33,6 +36,7 @@ pub struct SalesCatalog {
     pub store_id: Uuid,
     pub catalog_version: i64,
     pub routing_version: i64,
+    pub cursor: i64,
     pub permission_epoch: i64,
     pub currency: String,
     pub categories: Vec<Category>,

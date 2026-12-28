@@ -1,16 +1,22 @@
 """Exercise the sales catalog with real scoped roles on disposable PostgreSQL."""
 
 import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
 
 import core01_postgres as core
 from core02_enrollment_postgres import dsn
 
 
-def setup_catalog(db):
+def setup_catalog(db, offset, email):
     (tenant, foreign, first, second, outside, seller_user, seller, kitchen_user, kitchen,
      owner_user, owner, station_a, station_b, foreign_station, category, archived_category, tax,
      wings, sold_out, counter, archived, foreign_product, modifier_group, modifier, hidden_modifier,
-     other_modifier, ticket, command, round_id, line, foreign_category) = map(core.id_, range(601, 632))
+     other_modifier, ticket, command, round_id, line, foreign_category) = map(
+        core.id_, range(offset, offset + 31)
+    )
     core.sql(db, f"""
         INSERT INTO pos.tenants (id,name,status) VALUES
           ({tenant},'Synthetic restaurant','ACTIVE'),({foreign},'Another restaurant','ACTIVE');
@@ -20,10 +26,10 @@ def setup_catalog(db):
           ({foreign},{outside},'Foreign branch','Asia/Vientiane','00:00','ACTIVE');
         INSERT INTO pos.users (id,normalized_email,status) VALUES
           ({seller_user},NULL,'ACTIVE'),({kitchen_user},NULL,'ACTIVE'),
-          ({owner_user},'catalog-owner@example.test','ACTIVE');
+          ({owner_user},'{email}','ACTIVE');
         INSERT INTO pos.owner_credentials (user_id) VALUES ({owner_user});
         INSERT INTO pos_private.verified_owner_emails (user_id,delivery_email)
-          VALUES ({owner_user},'catalog-owner@example.test');
+          VALUES ({owner_user},'{email}');
         INSERT INTO pos.memberships (tenant_id,id,user_id,role,display_name,status) VALUES
           ({tenant},{seller},{seller_user},'STAFF','Synthetic Staff','ACTIVE'),
           ({tenant},{kitchen},{kitchen_user},'KITCHEN','Synthetic Kitchen','ACTIVE'),
@@ -80,9 +86,27 @@ def main():
     core.prepare_roles()
     for adapter in ("owner-enrollment", "device-auth", "owner-auth"):
         core.sql(core.UPGRADE, (core.ROOT / f"server/db/bootstrap-{adapter}.sql").read_text())
-    core.migrate(core.UPGRADE, core.ROOT / "server/migrations")
+    migrations = core.ROOT / "server/migrations"
+    with tempfile.TemporaryDirectory(prefix="core04-retained-") as old:
+        for migration in sorted(migrations.glob("*.sql"))[:19]:
+            shutil.copyfile(migration, Path(old) / migration.name)
+        core.migrate(core.UPGRADE, Path(old))
+        setup_catalog(core.UPGRADE, 601, "catalog-read@example.test")
+    core.migrate(core.UPGRADE, migrations)
     core.value(core.UPGRADE, "SELECT id FROM public.fnd01_upgrade_marker;", 17)
-    setup_catalog(core.UPGRADE)
+    core.value(core.UPGRADE, f"""
+        SELECT catalog_version || ':' || routing_version
+        FROM pos.stores WHERE (tenant_id,id) = ({core.id_(601)},{core.id_(603)});
+    """, "1:1")
+    core.value(core.UPGRADE, f"""
+        SELECT production_required OR inherit_category FROM pos.product_station_routes
+        WHERE (tenant_id,store_id,product_id) = ({core.id_(601)},{core.id_(603)},{core.id_(620)});
+    """, "f")
+    core.value(core.UPGRADE, f"""
+        SELECT unit_price FROM pos.order_lines WHERE (tenant_id,id) = ({core.id_(601)},{core.id_(630)});
+    """, 37000)
+    print("PASS migration from 019 with retained branch pricing, explicit no-production routing and order line", flush=True)
+    setup_catalog(core.UPGRADE, 701, "catalog-owner@example.test")
     device_login = f"core04_device_{core.SUFFIX}"
     owner_login = f"core04_owner_{core.SUFFIX}"
     core.sql("postgres", f"""
@@ -98,11 +122,11 @@ def main():
         CORE04_DEVICE_DSN=dsn(device_login, core.PASSWORD, core.UPGRADE),
         CORE04_OWNER_DSN=dsn(owner_login, core.PASSWORD, core.UPGRADE),
     )
-    print(core.run([
+    subprocess.run([
         "cargo", "test", "--manifest-path", str(core.ROOT / "server/Cargo.toml"),
         "--locked", "-p", "pos-api", "--test", "core04_catalog", "--", "--ignored",
-    ], env=env))
-    print("PASS CORE-04 scoped PostgreSQL catalog, modifiers, price and route revisions, and retained order snapshot")
+    ], env=env, check=True)
+    print("PASS CORE-04 scoped PostgreSQL catalog reads, versioned management writes and historical order snapshots")
 
 
 if __name__ == "__main__":

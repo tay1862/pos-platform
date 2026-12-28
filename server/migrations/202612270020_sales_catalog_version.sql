@@ -43,7 +43,9 @@ BEGIN
         WHERE (s.tenant_id = old_tenant AND (old_store IS NULL OR s.id = old_store))
            OR (s.tenant_id = new_tenant AND (new_store IS NULL OR s.id = new_store))
         ORDER BY s.tenant_id, s.id
-        FOR UPDATE
+        -- Revisions do not change the referenced branch key. Command/FK
+        -- checks may already hold compatible KEY SHARE locks on this row.
+        FOR NO KEY UPDATE
     LOOP
         UPDATE pos.stores SET catalog_version = catalog_version + 1,
             routing_version = routing_version + CASE WHEN route_change THEN 1 ELSE 0 END

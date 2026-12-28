@@ -60,15 +60,30 @@ def check_contracts(openapi):
         "payload": {},
     }
     validator.validate(example)
+    catalog = {
+        **example,
+        "type": "catalog.updated",
+        "aggregate_version": 2,
+        "audience": {"roles": ["OWNER", "STAFF"], "capability": "catalog.read"},
+        "payload": {
+            "resource_id": "09f2b60f-8aae-4d72-8406-47595b6b57a8",
+            "change": "catalog.branch_price_saved",
+            "catalog_version": 2,
+            "routing_version": 1,
+        },
+    }
+    validator.validate(catalog)
     for invalid in (
         {key: value for key, value in example.items() if key != "cursor"},
         {**example, "event_id": "invalid"},
         {**example, "cursor": 0},
         {**example, "schema_version": 2},
+        {**catalog, "audience": {"roles": ["KITCHEN"], "capability": "catalog.read"}},
+        {**catalog, "payload": {**catalog["payload"], "price_lak": 1000}},
     ):
         if validator.is_valid(invalid):
             raise AssertionError("The event schema accepted an invalid example")
-    print("PASS event envelope schema, valid fixture and 4 invalid fixtures", flush=True)
+    print("PASS event envelope schema, 2 valid fixtures and 6 invalid fixtures", flush=True)
 
 
 def check_http(openapi, address, path, expected_status, expected_value):
