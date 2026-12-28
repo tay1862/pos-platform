@@ -318,20 +318,18 @@ impl StoreAuthorization<'_> {
     ) -> CatalogResult<i64> {
         let station = match route {
             RouteInput::Station { station_id } => {
-                let active: bool = sqlx::query_scalar(
-                    "SELECT EXISTS (SELECT 1 FROM pos.stations
-                     WHERE (tenant_id,store_id,id) = ($1,$2,$3) AND active)",
+                let active: Option<Uuid> = sqlx::query_scalar(
+                    "SELECT id FROM pos.stations
+                     WHERE (tenant_id,store_id,id) = ($1,$2,$3) AND active
+                     FOR SHARE",
                 )
                 .bind(self.actor.tenant_id)
                 .bind(self.actor.store_id)
                 .bind(station_id)
-                .fetch_one(self.tx.as_mut())
+                .fetch_optional(self.tx.as_mut())
                 .await
                 .map_err(unavailable)?;
-                if !active {
-                    return Err(CatalogError::NotFound);
-                }
-                Some(station_id)
+                Some(active.ok_or(CatalogError::NotFound)?)
             }
             _ => None,
         };

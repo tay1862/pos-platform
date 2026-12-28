@@ -80,18 +80,52 @@ def setup_catalog(db, offset, email):
     """)
 
 
+def verify_catalog_amount_bounds(migrations):
+    db = core.CLEAN
+    tenant, first, wings, option = map(core.id_, (801, 803, 818, 824))
+    unsafe_price = 9007199254740992
+    product_filter = f"WHERE (tenant_id,id) = ({tenant},{wings})"
+    core.sql(db, f"UPDATE pos.products SET base_price = {unsafe_price} {product_filter};")
+    try:
+        core.migrate(db, migrations)
+    except AssertionError as error:
+        assert "products_catalog_price_safe" in str(error), error
+    else:
+        raise AssertionError("The catalog bounds migration accepted an unsafe retained price")
+    core.value(db, f"SELECT base_price FROM pos.products {product_filter};", unsafe_price)
+    core.value(db, """
+        SELECT count(*) FROM pos_migrations._sqlx_migrations WHERE version = 202612270022;
+    """, 0)
+    core.sql(db, f"UPDATE pos.products SET base_price = 30000 {product_filter};")
+    core.migrate(db, migrations)
+    for statement in (
+        f"UPDATE pos.products SET base_price = {unsafe_price} {product_filter};",
+        f"""UPDATE pos.store_products SET price_override = {unsafe_price}
+            WHERE (tenant_id,store_id,product_id) = ({tenant},{first},{wings});""",
+        f"""UPDATE pos.modifier_options SET price_delta = {-unsafe_price}
+            WHERE (tenant_id,id) = ({tenant},{option});""",
+    ):
+        core.sql(db, statement, error="23514")
+    print("PASS retained unsafe catalog price blocks migration without altering data and all catalog money columns reject unsafe values", flush=True)
+
+
 def main():
     assert core.HOST == "127.0.0.1", "Use a disposable loopback PostgreSQL cluster"
     core.value("postgres", "SHOW server_version_num;", 170012)
     core.prepare_roles()
     for adapter in ("owner-enrollment", "device-auth", "owner-auth"):
-        core.sql(core.UPGRADE, (core.ROOT / f"server/db/bootstrap-{adapter}.sql").read_text())
+        bootstrap = (core.ROOT / f"server/db/bootstrap-{adapter}.sql").read_text()
+        for db in (core.UPGRADE, core.CLEAN):
+            core.sql(db, bootstrap)
     migrations = core.ROOT / "server/migrations"
     with tempfile.TemporaryDirectory(prefix="core04-retained-") as old:
         for migration in sorted(migrations.glob("*.sql"))[:19]:
             shutil.copyfile(migration, Path(old) / migration.name)
         core.migrate(core.UPGRADE, Path(old))
         setup_catalog(core.UPGRADE, 601, "catalog-read@example.test")
+        core.migrate(core.CLEAN, Path(old))
+        setup_catalog(core.CLEAN, 801, "catalog-amounts@example.test")
+    verify_catalog_amount_bounds(migrations)
     core.migrate(core.UPGRADE, migrations)
     core.value(core.UPGRADE, "SELECT id FROM public.fnd01_upgrade_marker;", 17)
     core.value(core.UPGRADE, f"""

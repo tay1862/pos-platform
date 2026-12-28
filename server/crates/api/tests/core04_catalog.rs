@@ -210,6 +210,27 @@ fn expect_status(response: (StatusCode, Value), expected: StatusCode) -> Value {
     response.1
 }
 
+async fn wait_for_catalog_lock(admin: &PgPool, query_prefix: &str) {
+    tokio::time::timeout(Duration::from_secs(4), async {
+        loop {
+            let waiting: bool = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE datname = current_database()
+                 AND wait_event_type = 'Lock' AND starts_with(query, $1))",
+            )
+            .bind(query_prefix)
+            .fetch_one(admin)
+            .await
+            .unwrap();
+            if waiting {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("catalog command should wait for the expected database lock");
+}
+
 #[tokio::test]
 #[ignore = "requires disposable PostgreSQL from core04_catalog_postgres.py"]
 async fn owner_catalog_commands_conflict_replay_scope_and_availability_controls() {
@@ -672,18 +693,7 @@ async fn owner_catalog_commands_conflict_replay_scope_and_availability_controls(
             Some(&waiting_edit)
         ),
         async {
-            tokio::time::timeout(Duration::from_secs(4), async {
-                loop {
-                    let is_waiting: bool = sqlx::query_scalar(
-                        "SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE datname = current_database()
-                         AND wait_event = 'advisory' AND query LIKE 'SELECT pg_advisory_xact_lock%')",
-                    ).fetch_one(&admin).await.unwrap();
-                    if is_waiting {
-                        break;
-                    }
-                    tokio::time::sleep(Duration::from_millis(20)).await;
-                }
-            }).await.unwrap();
+            wait_for_catalog_lock(&admin, "SELECT pg_advisory_xact_lock").await;
             owner_auth
                 .select_store(&owner_access, tenant, other_store, Uuid::new_v4())
                 .await
@@ -696,6 +706,46 @@ async fn owner_catalog_commands_conflict_replay_scope_and_availability_controls(
         "SELECT price_override FROM pos.store_products WHERE (tenant_id,store_id,product_id) = ($1,$2,$3)",
     ).bind(tenant).bind(store).bind(fixture(718)).fetch_one(&admin).await.unwrap();
     assert_eq!(unchanged_price, 35000);
+    assert_eq!(snapshot(&app, &staff).await.cursor, final_first.cursor);
+
+    owner_auth
+        .select_store(&owner_access, tenant, store, Uuid::new_v4())
+        .await
+        .unwrap();
+    let station = fixture(750);
+    sqlx::query(
+        "INSERT INTO pos.stations (tenant_id,store_id,id,name,icon_key,target_seconds,kds_enabled,active)
+         VALUES ($1,$2,$3,'Synthetic archiving station','kitchen',120,true,true)",
+    ).bind(tenant).bind(store).bind(station).execute(&admin).await.unwrap();
+    let mut archive_station = admin.begin().await.unwrap();
+    sqlx::query(
+        "UPDATE pos.stations SET active = false WHERE (tenant_id,store_id,id) = ($1,$2,$3)",
+    )
+    .bind(tenant)
+    .bind(store)
+    .bind(station)
+    .execute(archive_station.as_mut())
+    .await
+    .unwrap();
+    let route_command = Uuid::new_v4();
+    let pending_route = json!({
+        "target":"product","target_id":fixture(718),"command_id":route_command,
+        "expected_version":0,"route":{"kind":"station","station_id":station}
+    });
+    let (rejected_route, ()) = tokio::join!(
+        catalog_request(&app, &owner, Method::PUT, route_path, Some(&pending_route)),
+        async {
+            wait_for_catalog_lock(&admin, "SELECT id FROM pos.stations").await;
+            archive_station.commit().await.unwrap();
+        },
+    );
+    expect_status(rejected_route, StatusCode::NOT_FOUND);
+    let uncommitted: (bool, bool) = sqlx::query_as(
+        "SELECT EXISTS (SELECT 1 FROM pos.processed_commands WHERE (tenant_id,command_id) = ($1,$2)),
+                EXISTS (SELECT 1 FROM pos.product_station_routes WHERE
+                    (tenant_id,store_id,product_id) = ($1,$3,$4))",
+    ).bind(tenant).bind(route_command).bind(store).bind(fixture(718)).fetch_one(&admin).await.unwrap();
+    assert_eq!(uncommitted, (false, false));
     assert_eq!(snapshot(&app, &staff).await.cursor, final_first.cursor);
 
     let final_sibling = snapshot(&app, &sibling).await;
@@ -817,6 +867,7 @@ async fn authorized_sales_catalog_and_historical_price_snapshot() {
         .resolve_sale_item(a.catalog_version, &item)
         .await
         .unwrap();
+    assert_eq!(line.base_unit_price_lak, 35_000);
     assert_eq!(line.unit_price_lak, 37_000);
     assert_eq!(line.quantity, 2);
     assert_eq!(line.modifiers[0].option.price_delta_lak, 2_000);
