@@ -21,7 +21,7 @@ The [Master Blueprint v1.0](blueprint/POS_Master_Blueprint_v1.0.md) is the appro
 | CORE-01 | VERIFIED | Seven SQLx migrations, 69 tables, and PostgreSQL evidence for clean install, upgrade, composite scope, RLS, history, rollback and restore. [Evidence](qa/CORE-01.md) |
 | CORE-02 | VERIFIED | Independent review accepted the revised device PIN limits, auth-login privilege checks and current-scope PIN reset replays. PostgreSQL, Chromium, Caddy and hosted CI evidence passed. [Evidence](qa/CORE-02.md) |
 | CORE-03 | VERIFIED | Independent review accepted current authority after lock waits, per-state mixed cancellation amounts, exact payload binding, membership epoch changes and native refresh corrections. [Evidence](qa/CORE-03.md) |
-| CORE-04 | REVIEW | Branch sales and Owner catalog management passed disposable PostgreSQL checks for historical snapshots, concurrent edits, permission boundaries and scoped catalog events. Independent review and the candidate's hosted CI are pending. [Evidence](qa/CORE-04.md) |
+| CORE-04 | REVIEW | Branch sales and Owner catalog management passed PostgreSQL and independent review. Three hosted jobs passed. GitHub canceled the iOS simulator job because a macOS runner was unavailable, and the same job was requested again. [Evidence](qa/CORE-04.md) |
 | CORE-05 onward | TODO | Client, operations, finance, management and release follow the dependency graph in the backlog. |
 
 The combined app currently demonstrates the Lao-first gallery and synthetic local drafts, and the backend serves operational health probes over the verified database foundation. Operational tickets, payments, reports, and printer dispatch still require their designated implementation and acceptance tasks.
