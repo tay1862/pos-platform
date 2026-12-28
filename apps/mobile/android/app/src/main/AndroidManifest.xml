@@ -1,7 +1,11 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-permission android:name="android.permission.INTERNET" />
     <application
         android:label="Kanghan Valley POS"
         android:name="${applicationName}"
+        android:usesCleartextTraffic="false"
+        android:fullBackupContent="@xml/pos_backup_rules"
+        android:dataExtractionRules="@xml/pos_data_extraction_rules"
         android:icon="@mipmap/ic_launcher">
         <activity
             android:name=".MainActivity"
