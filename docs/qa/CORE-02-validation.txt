@@ -1,0 +1,248 @@
+CORE-02 local verification excerpt
+Native device authentication checkpoint. Synthetic PostgreSQL clusters and captured email only.
+
+$ cargo fmt --manifest-path server/Cargo.toml --all -- --check
+$ cargo clippy --manifest-path server/Cargo.toml --locked --workspace --all-targets -- -D warnings
+$ cargo test --manifest-path server/Cargo.toml --locked --workspace
+$ cargo build --manifest-path server/Cargo.toml --locked --workspace
+
+    Finished `dev` profile [unoptimized] target(s) in 0.23s
+    Finished `test` profile [unoptimized] target(s) in 3.76s
+test tests::liveness_does_not_require_a_database_connection ... ok
+test device_auth::tests::rejects_common_pin_sequences_and_non_ascii_digits ... ok
+test device_auth::tests::opaque_token_roundtrip_keeps_only_a_stable_digest ... ok
+test owner_enrollment::tests::canonicalizes_a_single_address_and_rejects_header_injection ... ok
+test owner_enrollment::tests::proof_accepts_only_canonical_256_bit_url_safe_tokens ... ok
+    Finished `dev` profile [unoptimized] target(s) in 0.10s
+postgres (PostgreSQL) 17.12 (Debian 17.12-1.pgdg13+1)
+sqlx-cli 0.9.1
+$ python3 tests/integration/core01_postgres.py
+PASS exact 69-table clean and FND-01 upgrade; SQLx migrations and repeat no-op; health preserved
+PASS modified checksum rejection and failed migration rollback
+PASS direct-login roles, scope, pooled-connection reset, composite constraints and immutable history
+PASS synthetic dump/restore, scoped data and SQLx ledger
+$ python3 tests/integration/core02_enrollment_postgres.py
+test owner_email_proof_is_expiring_one_time_and_never_grants_a_session ... ok
+PASS CORE-02 enrollment on clean and retained FND-01 schema; real PostgreSQL auth-route tests
+test native_device_pin_activation_rotation_and_revocation ... ok
+PASS CORE-02 native activation, PIN limits, scope, rotation and revocation
+
+Owner passkey and unscoped web session checkpoint.
+Sun Dec 27 18:14:45 UTC 2026
+$ cargo fmt --manifest-path server/Cargo.toml --all -- --check
+$ cargo clippy --manifest-path server/Cargo.toml --workspace --all-targets --locked -- -D warnings
+    Finished `dev` profile [unoptimized] target(s) in 0.30s
+$ cargo test --manifest-path server/Cargo.toml --workspace --locked
+    Finished `test` profile [unoptimized] target(s) in 2.50s
+test tests::liveness_does_not_require_a_database_connection ... ok
+test device_auth::tests::rejects_common_pin_sequences_and_non_ascii_digits ... ok
+test owner_enrollment::tests::canonicalizes_a_single_address_and_rejects_header_injection ... ok
+test authentication::tests::opaque_token_roundtrip_keeps_only_a_stable_digest ... ok
+test owner_enrollment::tests::proof_accepts_only_canonical_256_bit_url_safe_tokens ... ok
+$ cargo build --manifest-path server/Cargo.toml --workspace --locked
+    Finished `dev` profile [unoptimized] target(s) in 29.82s
+pg_ctl (PostgreSQL) 17.12 (Debian 17.12-1.pgdg13+1)
+sqlx-cli 0.9.1
+$ python3 tests/integration/core02_enrollment_postgres.py
+test owner_email_proof_is_expiring_one_time_and_never_grants_a_session ... ok
+PASS CORE-02 enrollment on clean and retained FND-01 schema; real PostgreSQL auth-route tests
+test native_device_pin_activation_rotation_and_revocation ... ok
+PASS CORE-02 native activation, PIN limits, scope, rotation and revocation
+test passkey_requires_mail_then_user_verification_and_issues_only_a_web_cookie ... ok
+PASS CORE-02 password, passkey, web session authorization, CSRF, and logout
+
+$ python3 tests/integration/core01_postgres.py
+PASS exact 69-table clean and FND-01 upgrade; SQLx migrations and repeat no-op; health preserved
+PASS modified checksum rejection and failed migration rollback
+PASS direct-login roles, scope, pooled-connection reset, composite constraints and immutable history
+PASS synthetic dump/restore, scoped data and SQLx ledger
+
+Owner store selection and rotating browser session checkpoint.
+Sun Dec 27 18:22:24 UTC 2026
+$ cargo fmt --manifest-path server/Cargo.toml --all -- --check
+$ cargo clippy --manifest-path server/Cargo.toml --workspace --all-targets --locked -- -D warnings
+    Finished `dev` profile [unoptimized] target(s) in 0.24s
+$ cargo test --manifest-path server/Cargo.toml --workspace --locked
+    Finished `test` profile [unoptimized] target(s) in 7.17s
+test tests::liveness_does_not_require_a_database_connection ... ok
+test device_auth::tests::rejects_common_pin_sequences_and_non_ascii_digits ... ok
+test authentication::tests::opaque_token_roundtrip_keeps_only_a_stable_digest ... ok
+test owner_enrollment::tests::canonicalizes_a_single_address_and_rejects_header_injection ... ok
+test owner_enrollment::tests::proof_accepts_only_canonical_256_bit_url_safe_tokens ... ok
+$ cargo build --manifest-path server/Cargo.toml --workspace --locked
+    Finished `dev` profile [unoptimized] target(s) in 5.21s
+pg_ctl (PostgreSQL) 17.12 (Debian 17.12-1.pgdg13+1)
+sqlx-cli 0.9.1
+$ python3 tests/integration/core02_enrollment_postgres.py
+test owner_email_proof_is_expiring_one_time_and_never_grants_a_session ... ok
+PASS CORE-02 enrollment on clean and retained FND-01 schema; real PostgreSQL auth-route tests
+test native_device_pin_activation_rotation_and_revocation ... ok
+PASS CORE-02 native activation, PIN limits, scope, rotation and revocation
+test owner_passkey_cookie_scope_rotation_and_csrf ... ok
+PASS CORE-02 password, passkey, web scope, refresh rotation, CSRF, and logout
+
+Owner device administration and recent-MFA checkpoint.
+Sun Dec 27 18:27:41 UTC 2026
+$ cargo fmt --manifest-path server/Cargo.toml --all -- --check
+$ cargo clippy --manifest-path server/Cargo.toml --workspace --all-targets --locked -- -D warnings
+    Finished `dev` profile [unoptimized] target(s) in 0.79s
+$ cargo test --manifest-path server/Cargo.toml --workspace --locked
+    Finished `test` profile [unoptimized] target(s) in 7.53s
+test tests::liveness_does_not_require_a_database_connection ... ok
+test device_auth::tests::rejects_common_pin_sequences_and_non_ascii_digits ... ok
+test authentication::tests::opaque_token_roundtrip_keeps_only_a_stable_digest ... ok
+test owner_enrollment::tests::proof_accepts_only_canonical_256_bit_url_safe_tokens ... ok
+test owner_enrollment::tests::canonicalizes_a_single_address_and_rejects_header_injection ... ok
+$ cargo build --manifest-path server/Cargo.toml --workspace --locked
+    Finished `dev` profile [unoptimized] target(s) in 4.70s
+pg_ctl (PostgreSQL) 17.12 (Debian 17.12-1.pgdg13+1)
+sqlx-cli 0.9.1
+$ python3 tests/integration/core02_enrollment_postgres.py
+test owner_email_proof_is_expiring_one_time_and_never_grants_a_session ... ok
+PASS CORE-02 enrollment on clean and retained FND-01 schema; real PostgreSQL auth-route tests
+test native_device_pin_activation_rotation_and_revocation ... ok
+PASS CORE-02 native activation, PIN limits, scope, rotation and revocation
+test owner_passkey_web_sessions_and_scoped_device_management ... ok
+PASS CORE-02 Owner passkey, web scope and rotation, CSRF and step-up, device issue and revoke
+
+Owner dual-proof account recovery checkpoint.
+Sun Dec 27 18:35:29 UTC 2026
+$ cargo fmt --manifest-path server/Cargo.toml --all -- --check
+$ cargo clippy --manifest-path server/Cargo.toml --workspace --all-targets --locked -- -D warnings
+    Finished `dev` profile [unoptimized] target(s) in 0.87s
+$ cargo test --manifest-path server/Cargo.toml --workspace --locked
+    Finished `test` profile [unoptimized] target(s) in 3.91s
+test tests::liveness_does_not_require_a_database_connection ... ok
+test device_auth::tests::rejects_common_pin_sequences_and_non_ascii_digits ... ok
+test authentication::tests::opaque_token_roundtrip_keeps_only_a_stable_digest ... ok
+test owner_enrollment::tests::canonicalizes_a_single_address_and_rejects_header_injection ... ok
+test owner_enrollment::tests::proof_accepts_only_canonical_256_bit_url_safe_tokens ... ok
+$ cargo build --manifest-path server/Cargo.toml --workspace --locked
+    Finished `dev` profile [unoptimized] target(s) in 0.42s
+pg_ctl (PostgreSQL) 17.12 (Debian 17.12-1.pgdg13+1)
+sqlx-cli 0.9.1
+$ python3 tests/integration/core02_enrollment_postgres.py
+test owner_email_proof_is_expiring_one_time_and_never_grants_a_session ... ok
+PASS CORE-02 enrollment on clean and retained FND-01 schema; real PostgreSQL auth-route tests
+test native_device_pin_activation_rotation_and_revocation ... ok
+PASS CORE-02 native activation, PIN limits, scope, rotation and revocation
+test owner_passkey_sessions_devices_and_two_proof_recovery ... ok
+PASS CORE-02 Owner passkey, web scope and rotation, CSRF and step-up, device issue and revoke, and two-proof recovery
+
+Employee PIN enrollment and recovery checkpoint.
+Mon Dec 28 01:22:39 UTC 2026
+$ cargo fmt --manifest-path server/Cargo.toml --all -- --check
+$ cargo clippy --manifest-path server/Cargo.toml --workspace --all-targets --locked -- -D warnings
+    Finished `dev` profile [unoptimized] target(s) in 0.32s
+$ cargo test --manifest-path server/Cargo.toml --workspace --locked
+    Finished `test` profile [unoptimized] target(s) in 0.13s
+test tests::liveness_does_not_require_a_database_connection ... ok
+test device_auth::tests::rejects_common_pin_sequences_and_non_ascii_digits ... ok
+test authentication::tests::opaque_token_roundtrip_keeps_only_a_stable_digest ... ok
+test owner_enrollment::tests::canonicalizes_a_single_address_and_rejects_header_injection ... ok
+test owner_enrollment::tests::proof_accepts_only_canonical_256_bit_url_safe_tokens ... ok
+$ cargo build --manifest-path server/Cargo.toml --workspace --locked
+    Finished `dev` profile [unoptimized] target(s) in 0.12s
+pg_ctl (PostgreSQL) 17.12 (Debian 17.12-1.pgdg13+1)
+sqlx-cli 0.9.1
+$ python3 tests/integration/core02_enrollment_postgres.py
+PASS CORE-02 upgrade retains prior PIN verifier, unused activation and active device session
+test owner_email_proof_is_expiring_one_time_and_never_grants_a_session ... ok
+PASS CORE-02 enrollment on clean and retained FND-01 schema; real PostgreSQL auth-route tests
+test native_device_pin_activation_rotation_and_revocation ... ok
+PASS CORE-02 native activation, PIN limits, scope, rotation and revocation
+test owner_passkey_sessions_devices_and_two_proof_recovery ... ok
+PASS CORE-02 Owner passkey, web scope and rotation, CSRF and step-up, device issue and revoke, employee PIN enrollment and reset, and two-proof recovery
+
+Chromium WebAuthn and trusted auth proxy checkpoint.
+Chromium 156.0.8078.79 and Node v24.22.3.
+Mon Dec 28 01:49:18 UTC 2026
+$ cargo fmt --manifest-path server/Cargo.toml --all -- --check
+$ cargo clippy --manifest-path server/Cargo.toml --workspace --all-targets --locked -- -D warnings
+    Finished `dev` profile [unoptimized] target(s) in 0.59s
+$ cargo test --manifest-path server/Cargo.toml --workspace --locked
+    Finished `test` profile [unoptimized] target(s) in 2.98s
+test auth_peer::tests::a_trusted_proxy_supplies_a_single_canonical_client_address ... ok
+test auth_peer::tests::a_trusted_proxy_cannot_fall_back_to_a_shared_or_ambiguous_address ... ok
+test auth_peer::tests::forwarding_headers_do_not_change_an_untrusted_peer_address ... ok
+test tests::liveness_does_not_require_a_database_connection ... ok
+test device_auth::tests::rejects_common_pin_sequences_and_non_ascii_digits ... ok
+test owner_enrollment::tests::canonicalizes_a_single_address_and_rejects_header_injection ... ok
+test authentication::tests::opaque_token_roundtrip_keeps_only_a_stable_digest ... ok
+test owner_enrollment::tests::proof_accepts_only_canonical_256_bit_url_safe_tokens ... ok
+$ cargo build --manifest-path server/Cargo.toml --workspace --locked
+    Finished `dev` profile [unoptimized] target(s) in 0.15s
+pg_ctl (PostgreSQL) 17.12 (Debian 17.12-1.pgdg13+1)
+sqlx-cli 0.9.1
+$ python3 tests/integration/core02_enrollment_postgres.py --browser
+PASS CORE-02 upgrade retains prior PIN verifier, unused activation and active device session
+test owner_email_proof_is_expiring_one_time_and_never_grants_a_session ... ok
+PASS CORE-02 enrollment on clean and retained FND-01 schema; real PostgreSQL auth-route tests
+test native_device_pin_activation_rotation_and_revocation ... ok
+PASS CORE-02 native activation, PIN limits, scope, rotation and revocation
+test owner_passkey_sessions_devices_and_two_proof_recovery ... ok
+PASS CORE-02 Owner passkey, web scope and rotation, CSRF and step-up, device issue and revoke, employee PIN enrollment and reset, and two-proof recovery
+PASS actual Chromium WebAuthn registration and assertion over loopback HTTPS
+PASS actual Chromium HttpOnly Secure Strict cookies, refresh rotation and identity lookup
+PASS in-browser same-site cross-origin denial and same-origin logout
+PASS real PostgreSQL records separate login rate buckets behind the trusted proxy
+test owner_passkeys_and_session_cookies_work_in_chromium ... ok
+PASS CORE-02 real Chromium WebAuthn and browser session boundary
+
+Independent review correction checkpoint.
+Mon Dec 28 02:35:46 UTC 2026
+$ cargo fmt --manifest-path server/Cargo.toml --all -- --check
+$ cargo clippy --manifest-path server/Cargo.toml --workspace --all-targets --locked -- -D warnings
+    Finished `dev` profile [unoptimized] target(s) in 2.66s
+$ cargo test --manifest-path server/Cargo.toml --workspace --locked
+    Finished `test` profile [unoptimized] target(s) in 8.68s
+test auth_peer::tests::a_trusted_proxy_supplies_a_single_canonical_client_address ... ok
+test auth_peer::tests::a_trusted_proxy_cannot_fall_back_to_a_shared_or_ambiguous_address ... ok
+test auth_peer::tests::forwarding_headers_do_not_change_an_untrusted_peer_address ... ok
+test tests::liveness_does_not_require_a_database_connection ... ok
+test device_auth::tests::rejects_common_pin_sequences_and_non_ascii_digits ... ok
+test owner_enrollment::tests::canonicalizes_a_single_address_and_rejects_header_injection ... ok
+test authentication::tests::opaque_token_roundtrip_keeps_only_a_stable_digest ... ok
+test owner_enrollment::tests::proof_accepts_only_canonical_256_bit_url_safe_tokens ... ok
+$ cargo build --manifest-path server/Cargo.toml --workspace --locked
+    Finished `dev` profile [unoptimized] target(s) in 4.59s
+pg_ctl (PostgreSQL) 17.12 (Debian 17.12-1.pgdg13+1)
+sqlx-cli 0.9.1
+$ python3 tests/integration/core02_enrollment_postgres.py --browser
+PASS CORE-02 upgrade retains prior PIN verifier, unused activation and active device session
+test owner_email_proof_is_expiring_one_time_and_never_grants_a_session ... ok
+PASS CORE-02 enrollment on clean and retained FND-01 schema; real PostgreSQL auth-route tests
+test native_device_pin_activation_rotation_and_revocation ... ok
+test pin_verification_limits_are_independent_by_device_and_peer_and_shared_by_membership ... ok
+PASS CORE-02 native activation, PIN limits, scope, rotation and revocation
+test auth_startup_rejects_mixed_roles_and_direct_sensitive_column_grants ... ok
+test owner_passkey_sessions_devices_and_two_proof_recovery ... ok
+PASS CORE-02 auth login privilege checks, Owner passkey, web scope and rotation, CSRF and step-up, device issue and revoke, employee PIN enrollment and reset, and two-proof recovery
+PASS actual Chromium WebAuthn registration and assertion over loopback HTTPS
+PASS actual Chromium HttpOnly Secure Strict cookies, refresh rotation and identity lookup
+PASS in-browser same-site cross-origin denial and same-origin logout
+PASS real PostgreSQL records separate login rate buckets behind the trusted proxy
+test owner_passkeys_and_session_cookies_work_in_chromium ... ok
+PASS CORE-02 real Chromium WebAuthn and browser session boundary
+PASS OpenAPI 3.1 and 3 response examples
+PASS event envelope schema, valid fixture and 4 invalid fixtures
+PASS actionlint, Node browser script syntax and Python integration syntax
+
+Independent acceptance and hosted CI checkpoint.
+Reviewed source ce4756dc3413d707df3e8cf50333a8ebb5f6c544
+Source and GitHub test merge tree fe0d41e37f26330cbbd8f5829ae61a50a8ee6be9
+Independent follow-up review approved the three corrections on the reviewed source.
+$ gh run view 52210881555 --repo tay1862/pos-platform
+PASS Foundation CI server-and-contracts job 161454270460
+PASS Foundation CI flutter-linux job 161454270230
+PASS Foundation CI ios-simulator job 161454270505
+PASS Foundation CI security job 161454270598
+$ python3 tests/integration/core01_postgres.py
+PASS exact 69-table clean and FND-01 upgrade; SQLx migrations and repeat no-op; health preserved
+PASS modified checksum rejection and failed migration rollback
+PASS direct-login roles, scope, pooled-connection reset, composite constraints and immutable history
+PASS synthetic dump/restore, scoped data and SQLx ledger
+Local smoke with the built pos-api, Caddy 2.11.9 and PostgreSQL 17.12.
+PASS configured edge rejects missing client address and leaves health probes working
+PASS Caddy overwrites the client-address header and preserves separate PostgreSQL rate buckets
+PASS actual pos-api entry point with Owner enrollment, web auth and native device auth enabled

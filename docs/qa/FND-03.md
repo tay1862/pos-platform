@@ -1,6 +1,12 @@
 # FND-03 — Local speed and durable draft prototype
 
-**Status:** IN_PROGRESS. Dependency [FND-02](FND-02.md) VERIFIED for gallery scope at main `950fd0b528f6699bacf250fd42e870c3f83dc883`. This task runs on isolated `foundation/fnd-03`; nothing deployed or merged. Initial implementation source including CI: `0383cd2b41286f4dedb5ddd09cb72b132c233270`.
+**Status REVIEW.** Device performance and force-stop/reopen evidence remain NOT_RUN. The software candidate is in [PR #1](https://github.com/tay1862/pos-platform/pull/1), with physical diagnostics in [PR #3](https://github.com/tay1862/pos-platform/pull/3). FND-02 is VERIFIED. [FND-02 QA](FND-02.md)
+
+On the combined source `093cc3d2e4b660e81e5634036e666ad5569967bc`, the SQLite schema suite passed 10/10 and the native Drift tests passed 4/4 on Linux using Flutter 3.50.4. The locked dependency file and regenerated Drift source matched Git. Analyzer and format checks passed. Gate A still requires real device p95 and app force-stop/reopen evidence. [Device procedure](FND-03-device-check.md) · [Project progress](../progress.md)
+
+## Historical validation
+
+The entries below follow the original draft from `0383cd2b41286f4dedb5ddd09cb72b132c233270` through software review.
 
 ## Implemented in this iteration
 - Canonical `packages/local_store/lib/src/schema.drift`: six strict SQLite tables, composite tenant/store/user scope, FK constraints, product SKU/category indexes, product-specific modifier group/option tables, durable draft and immutable snapshot line fields. Draft lines deliberately have no FK to current catalog; cache replacement cannot remove existing draft snapshots. No financial/confirmed business records.
