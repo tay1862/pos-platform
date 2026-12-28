@@ -39,6 +39,17 @@ PASS OpenAPI 3.1 and 3 response examples
 PASS event envelope schema, valid fixture and 4 invalid fixtures
 PASS actionlint
 
+Independent acceptance and exact hosted CI.
+Reviewed source 360bf6d7b610df9ae7b516b3ec8c27d0c4b64946
+Test merge 28211ce7d0fe8fd6d8eadea2f0e8f75d33da15c1
+Identical source and test merge tree 2fefaf2a2cad003daeef9f813d9ab63e2ef42f1c
+Independent follow-up reviewer approved the corrected source.
+$ gh run view 52258447381 --repo tay1862/pos-platform
+PASS Foundation CI server-and-contracts job 161606164502
+PASS Foundation CI flutter-linux job 161606164492
+PASS Foundation CI ios-simulator job 161606164486
+PASS Foundation CI security job 161606164096
+
 CORE-03 exact approval review candidate.
 The first role and last-Owner checkpoint d077bf04cad8f2f2670a766d81e2599e044a09a9 passed all four hosted jobs in run 52246829746.
     Finished `dev` profile [unoptimized] target(s) in 3.63s
