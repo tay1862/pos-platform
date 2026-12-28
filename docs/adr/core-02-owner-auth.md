@@ -13,11 +13,13 @@ Use the Kanidm `webauthn-rs` 0.6.3 passkey API for browser ceremonies. The publi
 | Threat | Control |
 |---|---|
 | Account enumeration or password guessing | Common public errors, dummy Argon2id work for unknown accounts, persisted address and peer limits, bounded hash workers. |
+| Repeated PIN verification | Persist separate budgets for the peer and the authenticated device. Share the five-failure employee lock across activation and all verified devices on the membership. |
 | Client address forwarding | Use the TCP peer by default. Take one canonical client address from an exact configured edge only. The edge overwrites the header on the private connection. |
 | Password disclosure before the first passkey | First enrollment also requires a short-lived proof sent to the previously verified email. Enrollment fails when an existing passkey is present. |
 | Cross-origin requests and phishing | Explicit HTTPS origin and host-only RP ID, exact Origin on browser mutations, WebAuthn user verification and no permissive CORS. |
 | Replay and competing enrollment | Random hashed flow handles, server-side expiring challenge state, atomic consumption and an account transaction lock. Claim challenge before verification and persist the updated credential before a session can be issued. |
 | Credential database exposure | Separate scoped login, Argon2id verifiers, public passkey metadata, hashes for email proofs and session credentials. Redact proof, credential and session data from response diagnostics and telemetry. |
+| Overprivileged auth service login | Startup rejects overlapping application-role membership and unauthorized grants on sensitive columns. The database provisioning roles establish the required grants before the API starts. |
 | Loss of passkey or mailbox | Recovery pairs a pre-issued high-entropy offline secret with a fresh proof from the verified mailbox, then replaces both sign-in factors and revokes existing sessions in one audited transaction. |
 | Web session misuse | HTTPS-only HttpOnly host cookies, strict same-site policy, exact Origin on cookie-backed mutations and server-side expiry and credential-version checks. Store authority is derived from current membership separately. |
 

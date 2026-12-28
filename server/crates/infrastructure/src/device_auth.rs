@@ -15,6 +15,9 @@ use tokio::sync::Semaphore;
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
+const DEVICE_PIN_ATTEMPTS: i32 = 20;
+const DEVICE_PIN_WINDOW_SECONDS: u16 = 300;
+
 #[derive(Clone)]
 pub struct PgDeviceAuth {
     pool: PgPool,
@@ -73,15 +76,17 @@ impl PgDeviceAuth {
              AND NOT pg_has_role(current_user, 'pos_migrator', 'MEMBER')
              AND NOT pg_has_role(current_user, 'pos_runtime', 'MEMBER')
              AND NOT pg_has_role(current_user, 'pos_worker', 'MEMBER')
+             AND NOT pg_has_role(current_user, 'pos_scope_reader', 'MEMBER')
              AND NOT pg_has_role(current_user, 'pos_owner_enrollment', 'MEMBER')
              AND NOT pg_has_role(current_user, 'pos_owner_auth', 'MEMBER')
-             AND NOT has_table_privilege(current_user, 'pos.owner_credentials', 'SELECT')
-             AND NOT has_table_privilege(current_user, 'pos.tickets', 'SELECT')
+             AND NOT has_any_column_privilege(current_user, 'pos.owner_credentials', 'SELECT, INSERT, UPDATE')
+             AND NOT has_any_column_privilege(current_user, 'pos.tickets', 'SELECT, INSERT, UPDATE')
              AND NOT EXISTS (
                  SELECT FROM pg_catalog.pg_roles WHERE rolname = current_user
                  AND (rolsuper OR rolbypassrls OR rolcreatedb OR rolcreaterole OR rolreplication)
              )
-             AND has_column_privilege(current_user,'pos.device_sessions','access_token_hash','SELECT')",
+             AND has_column_privilege(current_user, 'pos.device_sessions', 'access_token_hash', 'SELECT')
+             AND has_table_privilege(current_user, 'pos_private.device_pin_limits', 'SELECT')",
         )
         .fetch_one(&pool)
         .await
@@ -198,6 +203,7 @@ impl PgDeviceAuth {
         lock_device(&mut tx, hash, false).await?;
         let session = active_session(&mut tx, hash, false).await?;
         require_live_access(&session)?;
+        charge_device_pin(&mut tx, &session.identity).await?;
         let outcome = self
             .verify_member_pin(&mut tx, &session.identity, pin, false)
             .await;
@@ -375,6 +381,36 @@ impl PgDeviceAuth {
         }
         Ok(())
     }
+}
+
+async fn charge_device_pin(
+    tx: &mut Transaction<'_, Postgres>,
+    device: &DeviceIdentity,
+) -> Result<()> {
+    let charged = sqlx::query(
+        "INSERT INTO pos_private.device_pin_limits AS limits
+            (tenant_id, store_id, device_id, attempts, window_end)
+         VALUES ($1, $2, $3, 1, statement_timestamp() + make_interval(secs => $5::int))
+         ON CONFLICT (tenant_id, store_id, device_id) DO UPDATE SET
+            attempts = CASE WHEN limits.window_end <= statement_timestamp() THEN 1 ELSE limits.attempts + 1 END,
+            window_end = CASE WHEN limits.window_end <= statement_timestamp()
+                THEN EXCLUDED.window_end ELSE limits.window_end END
+         WHERE limits.window_end <= statement_timestamp() OR limits.attempts < $4",
+    )
+    .bind(device.tenant_id)
+    .bind(device.store_id)
+    .bind(device.device_id)
+    .bind(DEVICE_PIN_ATTEMPTS)
+    .bind(i32::from(DEVICE_PIN_WINDOW_SECONDS))
+    .execute(tx.as_mut())
+    .await
+    .map_err(unavailable)?;
+    if charged.rows_affected() == 0 {
+        return Err(AuthError::RateLimited {
+            retry_seconds: DEVICE_PIN_WINDOW_SECONDS,
+        });
+    }
+    Ok(())
 }
 
 fn read_identity(row: &PgRow, device_id: Uuid) -> Result<DeviceIdentity> {

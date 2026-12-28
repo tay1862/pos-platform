@@ -15,7 +15,9 @@ use pos_application::{
     device_auth::verify_pin,
     owner_factors::{OwnerFactors, PasskeySetupMail, RecoveryMail},
 };
-use pos_infrastructure::{device_auth::PgDeviceAuth, owner_auth::PgOwnerAuth};
+use pos_infrastructure::{
+    device_auth::PgDeviceAuth, owner_auth::PgOwnerAuth, owner_enrollment::PgEnrollment,
+};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use tower::ServiceExt;
@@ -263,7 +265,7 @@ async fn exercise_pin_recovery(
     employee: Uuid,
     prior: &Reply,
 ) -> Reply {
-    let (tenant, _, owner_member) = scope;
+    let (tenant, store, owner_member) = scope;
     let issue = || {
         send(
             app,
@@ -370,9 +372,23 @@ async fn exercise_pin_recovery(
         replacement.body
     );
     assert_eq!(reset(employee, Some(ORIGIN)).await.status, StatusCode::OK);
+    let other_employee = seed_employee(admin, tenant, store, "STAFF").await;
     assert_eq!(
-        reset(Uuid::new_v4(), Some(ORIGIN)).await.status,
+        reset(other_employee, Some(ORIGIN)).await.status,
         StatusCode::CONFLICT
+    );
+    sqlx::query(
+        "DELETE FROM pos.store_memberships WHERE (tenant_id, store_id, membership_id) = ($1, $2, $3)",
+    )
+    .bind(tenant)
+    .bind(other_store)
+    .bind(owner_member)
+    .execute(admin)
+    .await
+    .unwrap();
+    assert_eq!(
+        reset(employee, Some(ORIGIN)).await.status,
+        StatusCode::FORBIDDEN
     );
     assert_eq!(
         bearer_identity(
@@ -1016,6 +1032,42 @@ async fn exercise_recovery(
     let recovered: i64 = sqlx::query_scalar("SELECT count(*) FROM pos_private.owner_auth_events WHERE user_id = $1 AND action = 'RECOVERY_COMPLETED'")
         .bind(owner).fetch_one(admin).await.unwrap();
     assert_eq!(recovered, 1);
+}
+
+#[tokio::test]
+#[ignore = "requires disposable real PostgreSQL roles from core02_enrollment_postgres.py"]
+async fn auth_startup_rejects_mixed_roles_and_direct_sensitive_column_grants() {
+    let [
+        mixed_enrollment,
+        enrollment_column,
+        device_column,
+        owner_column,
+    ] = [
+        "CORE02_MIXED_ENROLLMENT_DSN",
+        "CORE02_ENROLLMENT_COLUMN_DSN",
+        "CORE02_DEVICE_COLUMN_DSN",
+        "CORE02_OWNER_COLUMN_DSN",
+    ]
+    .map(|key| env::var(key).expect("misconfigured test DSN must be provisioned"));
+    for login in [
+        &mixed_enrollment,
+        &enrollment_column,
+        &device_column,
+        &owner_column,
+    ] {
+        PgPool::connect(login)
+            .await
+            .expect("the misconfigured login still connects to PostgreSQL");
+    }
+    assert!(PgEnrollment::connect(&mixed_enrollment).await.is_err());
+    assert!(PgEnrollment::connect(&enrollment_column).await.is_err());
+    assert!(
+        PgDeviceAuth::connect(&device_column, DEVICE_PEPPER)
+            .await
+            .is_err()
+    );
+    let factors = OwnerFactors::new(ORIGIN).unwrap();
+    assert!(PgOwnerAuth::connect(&owner_column, factors).await.is_err());
 }
 
 #[tokio::test]

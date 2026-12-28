@@ -107,7 +107,18 @@ async fn request(
     body: Value,
     access: Option<&str>,
 ) -> (StatusCode, Value) {
-    let peer: SocketAddr = "192.0.2.13:48002".parse().unwrap();
+    request_from(router, "192.0.2.13:48002", method, path, body, access).await
+}
+
+async fn request_from(
+    router: &Router,
+    peer: &str,
+    method: Method,
+    path: &str,
+    body: Value,
+    access: Option<&str>,
+) -> (StatusCode, Value) {
+    let peer: SocketAddr = peer.parse().unwrap();
     let mut builder = Request::builder()
         .method(method)
         .uri(path)
@@ -123,6 +134,9 @@ async fn request(
         .unwrap();
     assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
     let status = response.status();
+    if status == StatusCode::TOO_MANY_REQUESTS {
+        assert!(response.headers().contains_key(header::RETRY_AFTER));
+    }
     let payload = to_bytes(response.into_body(), 16_384).await.unwrap();
     let json: Value = serde_json::from_slice(&payload).unwrap();
     assert!(Uuid::parse_str(json["request_id"].as_str().unwrap()).is_ok());
@@ -155,7 +169,7 @@ async fn native_device_pin_activation_rotation_and_revocation() {
     let scoped = PgPoolOptions::new().connect(&device_url).await.unwrap();
     for relation in ["pos.tickets", "pos.owner_credentials"] {
         let can_read: bool =
-            sqlx::query_scalar("SELECT has_table_privilege(current_user, $1, 'SELECT')")
+            sqlx::query_scalar("SELECT has_any_column_privilege(current_user, $1, 'SELECT')")
                 .bind(relation)
                 .fetch_one(&scoped)
                 .await
@@ -382,4 +396,119 @@ async fn native_device_pin_activation_rotation_and_revocation() {
          WHERE actor_id = $1 AND action IN ('device.activated', 'device.refresh_reused', 'device.logout')",
     ).bind(fixture.member).fetch_one(&db).await.unwrap();
     assert_eq!(audit, 5);
+}
+
+#[tokio::test]
+#[ignore = "requires a disposable PostgreSQL database from core02_enrollment_postgres.py"]
+async fn pin_verification_limits_are_independent_by_device_and_peer_and_shared_by_membership() {
+    let db = PgPool::connect(&env::var("CORE02_ADMIN_DSN").unwrap())
+        .await
+        .unwrap();
+    let auth = PgDeviceAuth::connect(&env::var("CORE02_DEVICE_DSN").unwrap(), TEST_PEPPER)
+        .await
+        .unwrap();
+    let routes = pos_api::device_auth::routes(auth);
+    let fixture = Fixture::create(&db).await;
+    let (first, handset) = activate(&routes, &fixture.invite(&db, true).await, TEST_PIN).await;
+    let (second, other) = activate(&routes, &fixture.invite(&db, true).await, TEST_PIN).await;
+    assert_eq!((first, second), (StatusCode::CREATED, StatusCode::CREATED));
+    let other_access = other["data"]["access_token"].as_str().unwrap();
+    let first_access = handset["data"]["access_token"].as_str().unwrap();
+    let peer_a = "198.51.100.14:48002";
+    let peer_b = "198.51.100.15:48002";
+    let verify = |peer, access, pin| {
+        request_from(
+            &routes,
+            peer,
+            Method::POST,
+            "/v1/auth/pin/verify",
+            json!({"pin":pin}),
+            Some(access),
+        )
+    };
+
+    for _ in 0..20 {
+        assert_eq!(
+            verify(peer_a, first_access, TEST_PIN).await.0,
+            StatusCode::OK
+        );
+    }
+    let (status, rotated) = request_from(
+        &routes,
+        peer_b,
+        Method::POST,
+        "/v1/auth/refresh",
+        json!({"refresh_token":handset["data"]["refresh_token"]}),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let current_access = rotated["data"]["access_token"].as_str().unwrap();
+    assert_eq!(
+        verify(peer_b, current_access, TEST_PIN).await.0,
+        StatusCode::TOO_MANY_REQUESTS
+    );
+    assert_eq!(
+        verify(peer_b, other_access, TEST_PIN).await.0,
+        StatusCode::OK
+    );
+
+    let device_id =
+        Uuid::parse_str(handset["data"]["identity"]["device_id"].as_str().unwrap()).unwrap();
+    sqlx::query(
+        "UPDATE pos_private.device_pin_limits SET window_end = now() - INTERVAL '1 second'
+                 WHERE (tenant_id, store_id, device_id) = ($1, $2, $3)",
+    )
+    .bind(fixture.tenant)
+    .bind(fixture.store)
+    .bind(device_id)
+    .execute(&db)
+    .await
+    .unwrap();
+    assert_eq!(
+        verify(peer_b, current_access, TEST_PIN).await.0,
+        StatusCode::OK
+    );
+
+    // Exercise the peer boundary without depleting unrelated users' test counters.
+    let changed = sqlx::query(
+        "UPDATE pos_private.device_auth_peer_limits SET attempts = 59
+                 WHERE subject_hash = sha256(convert_to('198.51.100.15', 'UTF8'))",
+    )
+    .execute(&db)
+    .await
+    .unwrap();
+    assert_eq!(changed.rows_affected(), 1);
+    assert_eq!(
+        verify(peer_b, other_access, TEST_PIN).await.0,
+        StatusCode::OK
+    );
+    assert_eq!(
+        verify(peer_b, other_access, TEST_PIN).await.0,
+        StatusCode::TOO_MANY_REQUESTS
+    );
+    let peer_c = "198.51.100.16:48002";
+    assert_eq!(
+        verify(peer_c, other_access, TEST_PIN).await.0,
+        StatusCode::OK
+    );
+
+    for (peer, access) in [(peer_a, current_access), (peer_c, other_access)]
+        .into_iter()
+        .cycle()
+        .take(4)
+    {
+        assert_eq!(
+            verify(peer, access, "716209").await.0,
+            StatusCode::UNAUTHORIZED
+        );
+    }
+    assert_eq!(
+        verify(peer_a, current_access, "716209").await.0,
+        StatusCode::TOO_MANY_REQUESTS
+    );
+    assert_eq!(
+        verify(peer_c, other_access, TEST_PIN).await.0,
+        StatusCode::TOO_MANY_REQUESTS
+    );
 }

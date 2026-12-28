@@ -188,3 +188,42 @@ PASS in-browser same-site cross-origin denial and same-origin logout
 PASS real PostgreSQL records separate login rate buckets behind the trusted proxy
 test owner_passkeys_and_session_cookies_work_in_chromium ... ok
 PASS CORE-02 real Chromium WebAuthn and browser session boundary
+
+Independent review correction checkpoint.
+Mon Dec 28 02:35:46 UTC 2026
+$ cargo fmt --manifest-path server/Cargo.toml --all -- --check
+$ cargo clippy --manifest-path server/Cargo.toml --workspace --all-targets --locked -- -D warnings
+    Finished `dev` profile [unoptimized] target(s) in 2.66s
+$ cargo test --manifest-path server/Cargo.toml --workspace --locked
+    Finished `test` profile [unoptimized] target(s) in 8.68s
+test auth_peer::tests::a_trusted_proxy_supplies_a_single_canonical_client_address ... ok
+test auth_peer::tests::a_trusted_proxy_cannot_fall_back_to_a_shared_or_ambiguous_address ... ok
+test auth_peer::tests::forwarding_headers_do_not_change_an_untrusted_peer_address ... ok
+test tests::liveness_does_not_require_a_database_connection ... ok
+test device_auth::tests::rejects_common_pin_sequences_and_non_ascii_digits ... ok
+test owner_enrollment::tests::canonicalizes_a_single_address_and_rejects_header_injection ... ok
+test authentication::tests::opaque_token_roundtrip_keeps_only_a_stable_digest ... ok
+test owner_enrollment::tests::proof_accepts_only_canonical_256_bit_url_safe_tokens ... ok
+$ cargo build --manifest-path server/Cargo.toml --workspace --locked
+    Finished `dev` profile [unoptimized] target(s) in 4.59s
+pg_ctl (PostgreSQL) 17.12 (Debian 17.12-1.pgdg13+1)
+sqlx-cli 0.9.1
+$ python3 tests/integration/core02_enrollment_postgres.py --browser
+PASS CORE-02 upgrade retains prior PIN verifier, unused activation and active device session
+test owner_email_proof_is_expiring_one_time_and_never_grants_a_session ... ok
+PASS CORE-02 enrollment on clean and retained FND-01 schema; real PostgreSQL auth-route tests
+test native_device_pin_activation_rotation_and_revocation ... ok
+test pin_verification_limits_are_independent_by_device_and_peer_and_shared_by_membership ... ok
+PASS CORE-02 native activation, PIN limits, scope, rotation and revocation
+test auth_startup_rejects_mixed_roles_and_direct_sensitive_column_grants ... ok
+test owner_passkey_sessions_devices_and_two_proof_recovery ... ok
+PASS CORE-02 auth login privilege checks, Owner passkey, web scope and rotation, CSRF and step-up, device issue and revoke, employee PIN enrollment and reset, and two-proof recovery
+PASS actual Chromium WebAuthn registration and assertion over loopback HTTPS
+PASS actual Chromium HttpOnly Secure Strict cookies, refresh rotation and identity lookup
+PASS in-browser same-site cross-origin denial and same-origin logout
+PASS real PostgreSQL records separate login rate buckets behind the trusted proxy
+test owner_passkeys_and_session_cookies_work_in_chromium ... ok
+PASS CORE-02 real Chromium WebAuthn and browser session boundary
+PASS OpenAPI 3.1 and 3 response examples
+PASS event envelope schema, valid fixture and 4 invalid fixtures
+PASS actionlint, Node browser script syntax and Python integration syntax

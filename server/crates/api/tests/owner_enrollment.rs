@@ -101,7 +101,7 @@ async fn owner_email_proof_is_expiring_one_time_and_never_grants_a_session() {
         "pos.tickets",
     ] {
         let can_read: bool =
-            sqlx::query_scalar("SELECT has_table_privilege(current_user, $1, 'SELECT')")
+            sqlx::query_scalar("SELECT has_any_column_privilege(current_user, $1, 'SELECT')")
                 .bind(table)
                 .fetch_one(&scoped_db)
                 .await

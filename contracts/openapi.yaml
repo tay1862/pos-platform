@@ -446,6 +446,7 @@ paths:
     post:
       operationId: verifyDevicePin
       summary: Verify the current native device user's PIN
+      description: The server limits attempts by network address and verified device. Failed PINs also count toward the employee's shared lockout.
       security:
         - nativeDevice: []
       requestBody:
@@ -474,7 +475,7 @@ paths:
     post:
       operationId: resetEmployeePin
       summary: Reset a Staff or Kitchen credential for enrollment through a new activation code
-      description: Requires recent Owner MFA and authority in every active store assigned to the employee. The reset makes previous activation codes and device sessions invalid. A matching command replay returns success without repeating the reset.
+      description: Requires recent Owner MFA and authority in every active store assigned to the employee, including for a matching command replay. The reset makes previous activation codes and device sessions invalid. An authorized replay returns success without repeating the reset.
       security:
         - ownerWeb: []
       parameters:

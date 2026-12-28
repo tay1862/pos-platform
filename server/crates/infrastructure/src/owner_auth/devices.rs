@@ -118,6 +118,18 @@ impl PgOwnerAuth {
         request: Uuid,
     ) -> Result<()> {
         let (mut tx, scope) = self.device_transaction(access, true).await?;
+        let authorized: bool =
+            sqlx::query_scalar("SELECT pos_private.owner_can_reset_employee_pin($1, $2, $3, $4)")
+                .bind(scope.tenant_id)
+                .bind(scope.store_id)
+                .bind(scope.membership_id)
+                .bind(employee)
+                .fetch_one(tx.as_mut())
+                .await
+                .map_err(unavailable)?;
+        if !authorized {
+            return Err(AuthError::Forbidden);
+        }
         let request_hash = Sha256::digest(employee.as_bytes());
         let claimed = sqlx::query(
             "INSERT INTO pos.processed_commands (tenant_id, store_id, actor_id, command_id, action, request_hash, result)

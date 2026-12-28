@@ -84,10 +84,12 @@ impl PgOwnerAuth {
              AND NOT pg_has_role(current_user, 'pos_migrator', 'MEMBER')
              AND NOT pg_has_role(current_user, 'pos_runtime', 'MEMBER')
              AND NOT pg_has_role(current_user, 'pos_worker', 'MEMBER')
+             AND NOT pg_has_role(current_user, 'pos_scope_reader', 'MEMBER')
              AND NOT pg_has_role(current_user, 'pos_owner_enrollment', 'MEMBER')
              AND NOT pg_has_role(current_user, 'pos_device_auth', 'MEMBER')
-             AND NOT has_table_privilege(current_user, 'pos.tickets', 'SELECT')
-             AND NOT has_column_privilege(current_user, 'pos.owner_credentials', 'password_verifier', 'UPDATE')
+             AND NOT has_any_column_privilege(current_user, 'pos.tickets', 'SELECT, INSERT, UPDATE')
+             AND NOT has_any_column_privilege(current_user, 'pos.owner_credentials', 'INSERT, UPDATE')
+             AND NOT has_column_privilege(current_user, 'pos.employee_credentials', 'pin_verifier', 'SELECT')
              AND NOT EXISTS (
                  SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = current_user
                  AND (rolsuper OR rolbypassrls OR rolcreatedb OR rolcreaterole OR rolreplication)

@@ -52,7 +52,26 @@ def upgrade_existing_pin(db, migrations):
     core.value(db, f"SELECT pin_verifier FROM pos.employee_credentials WHERE membership_id = {member};", "synthetic retained verifier")
     core.value(db, f"SELECT pin_version FROM pos.activation_codes WHERE id = {code} AND used_at IS NULL;", 1)
     core.value(db, f"SELECT pin_version FROM pos.device_sessions WHERE id = {session} AND revoked_at IS NULL;", 1)
+    core.value(db, f"SELECT count(*) FROM pos_private.device_pin_limits WHERE device_id = {device};", 0)
     print("PASS CORE-02 upgrade retains prior PIN verifier, unused activation and active device session")
+
+
+def invalid_auth_logins(database):
+    cases = (
+        ("mixed_enrollment", "pos_owner_enrollment", "GRANT pos_owner_auth TO {login} WITH INHERIT FALSE, SET FALSE;"),
+        ("enrollment_column", "pos_owner_enrollment", "GRANT SELECT (password_verifier) ON pos.owner_credentials TO {login};"),
+        ("device_column", "pos_device_auth", "GRANT SELECT (password_verifier) ON pos.owner_credentials TO {login};"),
+        ("owner_column", "pos_owner_auth", "GRANT SELECT (id) ON pos.tickets TO {login};"),
+    )
+    logins = {}
+    for label, role, extra_grant in cases:
+        login = f"core02_{label}_{core.SUFFIX}"
+        core.sql(database, f"CREATE ROLE {login} LOGIN PASSWORD '{core.PASSWORD}'; "
+                 f"GRANT {role} TO {login} WITH INHERIT TRUE, SET FALSE; "
+                 + extra_grant.format(login=login))
+        logins[f"CORE02_{label.upper()}_DSN"] = dsn(login, core.PASSWORD, database)
+    return logins
+
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
@@ -121,6 +140,7 @@ def main():
         f"GRANT pos_owner_auth TO {owner_runtime} WITH INHERIT TRUE, SET FALSE;",
     )
     env["CORE02_OWNER_DSN"] = dsn(owner_runtime, core.PASSWORD, core.UPGRADE)
+    env.update(invalid_auth_logins(core.UPGRADE))
     print(core.run(
         [
             "cargo", "test", "--manifest-path", str(core.ROOT / "server/Cargo.toml"),
@@ -128,7 +148,7 @@ def main():
         ],
         env=env,
     ))
-    print("PASS CORE-02 Owner passkey, web scope and rotation, CSRF and step-up, device issue and revoke, employee PIN enrollment and reset, and two-proof recovery")
+    print("PASS CORE-02 auth login privilege checks, Owner passkey, web scope and rotation, CSRF and step-up, device issue and revoke, employee PIN enrollment and reset, and two-proof recovery")
 
     if args.browser:
         with tempfile.TemporaryDirectory(prefix="core02-browser-") as temporary:
