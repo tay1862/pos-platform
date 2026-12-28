@@ -30,7 +30,7 @@ use webauthn_rs::prelude::{
 
 use crate::{ErrorData, ErrorResponse, auth_peer::AuthClientIp};
 
-const SESSION_COOKIE: &str = "__Host-pos-owner";
+pub(crate) const SESSION_COOKIE: &str = "__Host-pos-owner";
 const REFRESH_COOKIE: &str = "__Host-pos-owner-refresh";
 
 #[derive(Clone)]
@@ -576,17 +576,7 @@ async fn reset_employee_pin(
     check_origin(&headers, &owner, true)?;
     let access = cookie(&headers, SESSION_COOKIE)?.ok_or(AuthError::Rejected)?;
     let Json(input) = input.map_err(|_| AuthError::InvalidRequest)?;
-    let mut keys = headers.get_all("idempotency-key").iter();
-    if let Some(key) = keys.next()
-        && (keys.next().is_some()
-            || key
-                .to_str()
-                .ok()
-                .and_then(|value| Uuid::parse_str(value).ok())
-                != Some(input.command_id))
-    {
-        return Err(AuthError::InvalidRequest.into());
-    }
+    check_command_id(&headers, input.command_id)?;
     let request = Uuid::new_v4();
     owner
         .reset_employee_pin(access, input.membership_id, input.command_id, request)
@@ -597,6 +587,21 @@ async fn reset_employee_pin(
             status: "pin_reset",
         },
     ))
+}
+
+pub(crate) fn check_command_id(headers: &HeaderMap, command: Uuid) -> Result<()> {
+    let mut keys = headers.get_all("idempotency-key").iter();
+    if let Some(key) = keys.next()
+        && (keys.next().is_some()
+            || key
+                .to_str()
+                .ok()
+                .and_then(|value| Uuid::parse_str(value).ok())
+                != Some(command))
+    {
+        return Err(AuthError::InvalidRequest);
+    }
+    Ok(())
 }
 
 async fn list_devices(
@@ -661,7 +666,7 @@ fn browser_grant(request: Uuid, status: &'static str, grant: BrowserGrant) -> Re
     Ok(response)
 }
 
-fn check_origin(headers: &HeaderMap, auth: &PgOwnerAuth, required: bool) -> Result<()> {
+pub(crate) fn check_origin(headers: &HeaderMap, auth: &PgOwnerAuth, required: bool) -> Result<()> {
     let mut origins = headers.get_all(header::ORIGIN).iter();
     let valid = match origins.next() {
         Some(first) => first.as_bytes() == auth.origin().as_bytes() && origins.next().is_none(),
@@ -673,7 +678,7 @@ fn check_origin(headers: &HeaderMap, auth: &PgOwnerAuth, required: bool) -> Resu
     Ok(())
 }
 
-fn cookie<'a>(headers: &'a HeaderMap, expected: &str) -> Result<Option<&'a str>> {
+pub(crate) fn cookie<'a>(headers: &'a HeaderMap, expected: &str) -> Result<Option<&'a str>> {
     let mut found = None;
     for line in headers.get_all(header::COOKIE) {
         let value = line.to_str().map_err(|_| AuthError::InvalidRequest)?;

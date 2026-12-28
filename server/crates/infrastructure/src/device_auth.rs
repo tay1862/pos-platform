@@ -467,7 +467,8 @@ async fn active_session(
             (ds.tenant_id, ds.store_id, ds.membership_id)
          WHERE (($2 AND ds.refresh_token_hash = $1) OR (NOT $2 AND ds.access_token_hash = $1))
              AND ds.revoked_at IS NULL AND ds.expires_at > now()
-             AND ds.issued_auth_version = m.auth_version AND d.status = 'ACTIVE'
+             AND ds.issued_auth_version >= m.session_epoch_floor
+             AND ($2 OR ds.issued_auth_version = m.auth_version) AND d.status = 'ACTIVE'
              AND u.status = 'ACTIVE' AND t.status = 'ACTIVE' AND st.status = 'ACTIVE'
              AND m.status = 'ACTIVE' AND m.role IN ('STAFF', 'KITCHEN')",
     )

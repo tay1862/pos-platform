@@ -26,11 +26,40 @@ pub struct BrowserGrant {
     pub refresh_seconds: i32,
 }
 
+#[derive(PartialEq, Eq)]
 pub struct OwnerIdentity {
     pub user_id: Uuid,
     pub scope: Option<OwnerScope>,
 }
 
+pub struct RecentOwner {
+    identity: OwnerIdentity,
+    pool: PgPool,
+    access_hash: [u8; 32],
+}
+
+pub(crate) struct OwnerApprovalGuard {
+    // The family stays locked until the store transaction commits or rolls back.
+    family: Transaction<'static, Postgres>,
+    pub(crate) session_deadline_ms: i64,
+    pub(crate) mfa_deadline_ms: i64,
+}
+
+impl RecentOwner {
+    pub(crate) fn identity(&self) -> &OwnerIdentity {
+        &self.identity
+    }
+
+    pub(crate) async fn lock(&self) -> Result<OwnerApprovalGuard> {
+        let (current, guard) = lock_recent_store_owner(&self.pool, &self.access_hash).await?;
+        if current != self.identity {
+            return Err(AuthError::Rejected);
+        }
+        Ok(guard)
+    }
+}
+
+#[derive(PartialEq, Eq)]
 pub struct OwnerScope {
     pub tenant_id: Uuid,
     pub store_id: Uuid,
@@ -342,6 +371,17 @@ impl PgOwnerAuth {
         Ok(OwnerIdentity { user_id, scope })
     }
 
+    pub async fn recent_store_owner(&self, token: &str) -> Result<RecentOwner> {
+        let access_hash = OpaqueToken::parse(token)?.hash();
+        let (identity, guard) = lock_recent_store_owner(&self.pool, &access_hash).await?;
+        guard.family.commit().await.map_err(unavailable)?;
+        Ok(RecentOwner {
+            identity,
+            pool: self.pool.clone(),
+            access_hash,
+        })
+    }
+
     pub async fn select_store(
         &self,
         token: &str,
@@ -521,6 +561,62 @@ impl PgOwnerAuth {
         }
         Ok(())
     }
+}
+
+async fn lock_recent_store_owner(
+    pool: &PgPool,
+    access_hash: &[u8; 32],
+) -> Result<(OwnerIdentity, OwnerApprovalGuard)> {
+    let mut family = pool.begin().await.map_err(unavailable)?;
+    lock_family(&mut family, access_hash, false)
+        .await?
+        .ok_or(AuthError::Rejected)?;
+    type AuthorityRow = (Uuid, Uuid, Uuid, Uuid, i64, bool, i64, i64);
+    let row: AuthorityRow = sqlx::query_as(
+        "SELECT s.user_id, scope.tenant_id, scope.store_id, scope.membership_id,
+                member.permission_epoch, scope.recent_mfa,
+                floor(extract(epoch FROM LEAST(s.expires_at, f.expires_at)) * 1000)::bigint,
+                floor(extract(epoch FROM (f.created_at + INTERVAL '5 minutes')) * 1000)::bigint
+         FROM pos_private.owner_device_scope($1) scope
+         JOIN pos_private.owner_web_sessions s ON s.token_hash = $1
+         JOIN pos_private.owner_web_families f ON f.id = s.family_id
+         JOIN LATERAL pos_private.owner_store_scope(s.user_id, scope.tenant_id, scope.store_id) member ON true",
+    )
+    .bind(access_hash.as_slice())
+    .fetch_optional(family.as_mut())
+    .await
+    .map_err(unavailable)?
+    .ok_or(AuthError::Rejected)?;
+    let (
+        user_id,
+        tenant_id,
+        store_id,
+        membership_id,
+        permission_epoch,
+        recent,
+        session_deadline_ms,
+        mfa_deadline_ms,
+    ) = row;
+    if !recent {
+        return Err(AuthError::ReauthenticationRequired);
+    }
+    let identity = OwnerIdentity {
+        user_id,
+        scope: Some(OwnerScope {
+            tenant_id,
+            store_id,
+            membership_id,
+            permission_epoch,
+        }),
+    };
+    Ok((
+        identity,
+        OwnerApprovalGuard {
+            family,
+            session_deadline_ms,
+            mfa_deadline_ms,
+        },
+    ))
 }
 
 async fn lock_family(

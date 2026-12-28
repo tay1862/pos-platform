@@ -182,7 +182,7 @@ pub(crate) async fn me(State(auth): State<PgDeviceAuth>, headers: HeaderMap) -> 
     request.finish(result)
 }
 
-fn bearer(headers: &HeaderMap) -> Result<&str, AuthError> {
+pub(crate) fn bearer(headers: &HeaderMap) -> Result<&str, AuthError> {
     let value = headers
         .get(header::AUTHORIZATION)
         .and_then(|value| value.to_str().ok())

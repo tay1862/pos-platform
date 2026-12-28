@@ -2,7 +2,7 @@ openapi: 3.1.0
 info:
   title: POS Platform API
   version: 1.0.0
-  description: Operational probes, Owner authentication and native device authentication under Blueprint §12.
+  description: Operational probes, authentication, and exact cancellation approvals under Blueprint §12.
 servers:
   - url: /
 paths:
@@ -800,6 +800,126 @@ paths:
           $ref: '#/components/responses/OwnerAuthError'
         '503':
           $ref: '#/components/responses/OwnerAuthError'
+  /v1/approvals:
+    get:
+      operationId: listApprovals
+      summary: List visible approvals for the signed-in store
+      description: Owners see requests in the selected store. Staff see their own requests. Kitchen cannot read approvals.
+      security:
+        - ownerWeb: []
+        - nativeDevice: []
+      parameters:
+        - name: after
+          in: query
+          schema:
+            type: string
+            format: uuid
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 50
+            default: 20
+      responses:
+        '200':
+          description: The authorized store's page and next page cursor.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApprovalPage'
+        '400':
+          $ref: '#/components/responses/ApprovalError'
+        '401':
+          $ref: '#/components/responses/ApprovalError'
+        '403':
+          $ref: '#/components/responses/ApprovalError'
+        '503':
+          $ref: '#/components/responses/ApprovalError'
+    post:
+      operationId: requestCancellationApproval
+      summary: Request exact approval for cancellation of started units
+      description: Staff submit the current ticket and production job versions. Mixed batches require permission for waiting and started units. The two-minute request is bound to the original Staff permission epoch. Repeat an interrupted submission with its original command ID.
+      security:
+        - nativeDevice: []
+      parameters:
+        - $ref: '#/components/parameters/ApprovalIdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [command_id, operation]
+              properties:
+                command_id:
+                  type: string
+                  format: uuid
+                operation:
+                  $ref: '#/components/schemas/CancellationApprovalOperation'
+      responses:
+        '201':
+          $ref: '#/components/responses/ApprovalReceipt'
+        '400':
+          $ref: '#/components/responses/ApprovalError'
+        '401':
+          $ref: '#/components/responses/ApprovalError'
+        '403':
+          $ref: '#/components/responses/ApprovalError'
+        '404':
+          $ref: '#/components/responses/ApprovalError'
+        '409':
+          $ref: '#/components/responses/ApprovalError'
+        '503':
+          $ref: '#/components/responses/ApprovalError'
+  /v1/approvals/{id}/decision:
+    post:
+      operationId: decideCancellationApproval
+      summary: Approve or deny an exact cancellation request
+      description: Requires the exact browser origin and a recent Owner passkey sign-in. The decision checks the current session scope and the item details and amount associated with the reviewed payload hash. The cancellation uses the approval once inside the eventual ticket mutation.
+      security:
+        - ownerWeb: []
+      parameters:
+        - $ref: '#/components/parameters/OwnerOrigin'
+        - $ref: '#/components/parameters/ApprovalIdempotencyKey'
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [command_id, payload_hash, decision]
+              properties:
+                command_id:
+                  type: string
+                  format: uuid
+                payload_hash:
+                  $ref: '#/components/schemas/ApprovalPayloadHash'
+                decision:
+                  enum: [approve, deny]
+      responses:
+        '200':
+          $ref: '#/components/responses/ApprovalReceipt'
+        '400':
+          $ref: '#/components/responses/ApprovalError'
+        '401':
+          $ref: '#/components/responses/ApprovalError'
+        '403':
+          $ref: '#/components/responses/ApprovalError'
+        '404':
+          $ref: '#/components/responses/ApprovalError'
+        '409':
+          $ref: '#/components/responses/ApprovalError'
+        '503':
+          $ref: '#/components/responses/ApprovalError'
 components:
   securitySchemes:
     nativeDevice:
@@ -814,6 +934,13 @@ components:
       in: cookie
       name: __Host-pos-owner-refresh
   parameters:
+    ApprovalIdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      description: When present, this UUID matches the body command_id.
+      schema:
+        type: string
+        format: uuid
     OwnerOrigin:
       name: Origin
       in: header
@@ -823,6 +950,109 @@ components:
         type: string
         format: uri
   schemas:
+    ApprovalPayloadHash:
+      type: string
+      pattern: '^[0-9a-f]{64}$'
+    CancellationApprovalOperation:
+      type: object
+      additionalProperties: false
+      required: [target_id, target_version, reason, units]
+      properties:
+        target_id:
+          type: string
+          format: uuid
+        target_version:
+          type: integer
+          minimum: 1
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 400
+        units:
+          type: array
+          minItems: 1
+          maxItems: 50
+          items:
+            type: object
+            additionalProperties: false
+            required: [unit_id, job_id, job_version]
+            properties:
+              unit_id:
+                type: string
+                format: uuid
+              job_id:
+                type: string
+                format: uuid
+              job_version:
+                type: integer
+                minimum: 1
+    ApprovalPage:
+      type: object
+      required: [data, request_id]
+      properties:
+        request_id:
+          type: string
+          format: uuid
+        data:
+          type: object
+          required: [approvals, next]
+          properties:
+            next:
+              type: [string, 'null']
+              format: uuid
+            approvals:
+              type: array
+              maxItems: 50
+              items:
+                $ref: '#/components/schemas/CancellationApproval'
+    CancellationApproval:
+      type: object
+      required: [approval_id, requester_id, approver_id, action, status, payload_hash, expires_at_unix, details]
+      properties:
+        approval_id:
+          type: string
+          format: uuid
+        requester_id:
+          type: string
+          format: uuid
+        approver_id:
+          type: [string, 'null']
+          format: uuid
+        action:
+          const: ticket.cancel_started
+        status:
+          enum: [PENDING, APPROVED, DENIED, EXPIRED, CONSUMED]
+        payload_hash:
+          $ref: '#/components/schemas/ApprovalPayloadHash'
+        expires_at_unix:
+          type: integer
+          minimum: 0
+        details:
+          type: object
+          required: [operation, affected_units, affected_gross_lak]
+          properties:
+            operation:
+              $ref: '#/components/schemas/CancellationApprovalOperation'
+            affected_gross_lak:
+              description: The sum of the stored unit prices before checkout allocations.
+              type: integer
+              minimum: 0
+              maximum: 9007199254740991
+            affected_units:
+              type: array
+              items:
+                type: object
+                required: [unit_id, product_name, unit_price_lak]
+                properties:
+                  unit_id:
+                    type: string
+                    format: uuid
+                  product_name:
+                    type: string
+                  unit_price_lak:
+                    type: integer
+                    minimum: 0
+                    maximum: 9007199254740991
     PasskeyCreation:
       type: object
       required: [data, request_id]
@@ -1092,6 +1322,46 @@ components:
           type: string
           format: uuid
   responses:
+    ApprovalReceipt:
+      description: Identifier of the recorded approval request or decision.
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [data, request_id]
+            properties:
+              request_id:
+                type: string
+                format: uuid
+              data:
+                type: object
+                required: [approval_id]
+                properties:
+                  approval_id:
+                    type: string
+                    format: uuid
+    ApprovalError:
+      description: Invalid request, unavailable approval or rejected authority.
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [error, request_id]
+            properties:
+              request_id:
+                type: string
+                format: uuid
+              error:
+                type: object
+                required: [code, message_key, details]
+                properties:
+                  code:
+                    enum: [INVALID_REQUEST, INVALID_CREDENTIAL, PERMISSION_DENIED, REAUTHENTICATION_REQUIRED, IDEMPOTENCY_CONFLICT, RESOURCE_NOT_FOUND, VERSION_CONFLICT, APPROVAL_EXPIRED, TEMPORARY_UNAVAILABLE]
+                  message_key:
+                    type: string
+                  details:
+                    type: array
+                    maxItems: 0
     OwnerAuthError:
       description: Invalid request, rejected proof or unavailable authentication dependency.
       content:
