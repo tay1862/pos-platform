@@ -1,6 +1,6 @@
 # CORE-02 identity and device sessions
 
-**Status REVIEW.** Branch `core/core-02` is based on [verified CORE-01](CORE-01.md) at `9bdc2c9533f67a49531242e3365da09584495445`. Software work follows the [owner’s sequencing decision](https://github.com/tay1862/pos-platform/issues/5#issuecomment-8120108241). Gate A stays open for physical testing.
+**Status VERIFIED for the CORE-02 development gate.** The owner-authorized independent reviewer approved source `ce4756dc3413d707df3e8cf50333a8ebb5f6c544`. It builds on [verified CORE-01](CORE-01.md) at `9bdc2c9533f67a49531242e3365da09584495445`. Gate A stays open for physical testing under the [owner’s sequencing decision](https://github.com/tay1862/pos-platform/issues/5#issuecomment-8120108241).
 
 ## Owner email enrollment checkpoint
 
@@ -85,9 +85,10 @@ The independent reviewer requested changes on `e9055b38846c6f3607bdf5dd28c100960
 - All three auth adapters check separation at startup. A real PostgreSQL test verified that a mixed-role login and login roles with direct grants on sensitive columns can connect to PostgreSQL and are rejected by the auth adapters. Standard provisioned logins still passed their route suites.
 - The reset endpoint checks current employee scope before handling a command. PostgreSQL tests verified authorized replay, command-ID conflict for a different authorized employee, and denial of the original replay after the Owner lost access to one of the employee's active stores. The same test verified exactly one audit record and that the replacement device session remained valid.
 - Rust formatting, locked Clippy, tests and build, PostgreSQL 17.12 with SQLx 0.9.1, Chromium/WebAuthn, OpenAPI, events and action lint passed on the corrective source. [Console evidence](CORE-02-validation.txt)
+- The follow-up independent review approved `ce4756dc3413d707df3e8cf50333a8ebb5f6c544` after inspecting the migration, scope checks, code and actual local evidence. The reviewer independently reran contract, event and workflow validation and verified the Blueprint hash.
+- Foundation CI passed all four jobs on the reviewed revision. The GitHub test merge tree was identical to the reviewed source tree. Local checks on that commit also passed the real Caddy 2.11.9 startup and proxy smoke and the CORE-01 migration, isolation, rollback and restore regressions. [Foundation CI](https://github.com/tay1862/pos-platform/actions/runs/52210881555) · [Reviewed changes](https://github.com/tay1862/pos-platform/commit/ce4756dc3413d707df3e8cf50333a8ebb5f6c544) · [Console evidence](CORE-02-validation.txt)
 
-## Acceptance remaining
+## Staging and downstream evidence
 
-- Follow-up independent review of the corrective commit remains open. CORE-03 depends on CORE-02 acceptance. [Review criteria](https://github.com/tay1862/pos-platform/issues/7)
-- Mail in the route suite was captured in-process. Real relay delivery, platform authenticator checks on the approved origin, and the live credential-incident drill remain pending for staging and field acceptance. [Recovery runbook](../runbooks/owner-recovery.md)
+- Mail in the route suite was captured in-process. Real relay delivery, actual HTTPS edge configuration, platform authenticator checks on the approved origin, and the live credential-incident drill remain pending for staging and field acceptance. [Recovery runbook](../runbooks/owner-recovery.md)
 - Exact operation-bound approvals, last-owner membership protection, WSS disconnection, cache quarantine and native secure storage have their own downstream acceptance tests. No production deploy or real account changes occurred.

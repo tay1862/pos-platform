@@ -227,3 +227,22 @@ PASS CORE-02 real Chromium WebAuthn and browser session boundary
 PASS OpenAPI 3.1 and 3 response examples
 PASS event envelope schema, valid fixture and 4 invalid fixtures
 PASS actionlint, Node browser script syntax and Python integration syntax
+
+Independent acceptance and hosted CI checkpoint.
+Reviewed source ce4756dc3413d707df3e8cf50333a8ebb5f6c544
+Source and GitHub test merge tree fe0d41e37f26330cbbd8f5829ae61a50a8ee6be9
+Independent follow-up review approved the three corrections on the reviewed source.
+$ gh run view 52210881555 --repo tay1862/pos-platform
+PASS Foundation CI server-and-contracts job 161454270460
+PASS Foundation CI flutter-linux job 161454270230
+PASS Foundation CI ios-simulator job 161454270505
+PASS Foundation CI security job 161454270598
+$ python3 tests/integration/core01_postgres.py
+PASS exact 69-table clean and FND-01 upgrade; SQLx migrations and repeat no-op; health preserved
+PASS modified checksum rejection and failed migration rollback
+PASS direct-login roles, scope, pooled-connection reset, composite constraints and immutable history
+PASS synthetic dump/restore, scoped data and SQLx ledger
+Local smoke with the built pos-api, Caddy 2.11.9 and PostgreSQL 17.12.
+PASS configured edge rejects missing client address and leaves health probes working
+PASS Caddy overwrites the client-address header and preserves separate PostgreSQL rate buckets
+PASS actual pos-api entry point with Owner enrollment, web auth and native device auth enabled
