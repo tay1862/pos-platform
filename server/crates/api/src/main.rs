@@ -7,6 +7,7 @@ use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use pos_application::{owner_enrollment::OwnerEnrollment, owner_factors::OwnerFactors};
 use pos_infrastructure::{
     Postgres,
+    authorization::PgAuthorization,
     device_auth::PgDeviceAuth,
     owner_auth::PgOwnerAuth,
     owner_enrollment::{PgEnrollment, SmtpVerificationMail},
@@ -99,6 +100,22 @@ async fn main() -> io::Result<()> {
             })?;
         app = app.merge(pos_api::device_auth::native_routes(auth.clone()));
         device = Some(auth);
+    }
+    if let Some(url) = env::var_os("POS_RUNTIME_DATABASE_URL") {
+        let url = url.into_string().map_err(|_| {
+            io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "Runtime database URL is invalid",
+            )
+        })?;
+        let authorization = PgAuthorization::connect(&url)
+            .await
+            .map_err(|_| io::Error::other("Runtime database is unavailable or misconfigured"))?;
+        app = app.merge(pos_api::approvals::routes(
+            authorization,
+            device.clone(),
+            owner.clone(),
+        ));
     }
     if device.is_some() || owner.is_some() {
         app = app.merge(pos_api::owner_auth::sessions(device, owner));

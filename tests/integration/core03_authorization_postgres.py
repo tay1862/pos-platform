@@ -69,6 +69,51 @@ def owner_guard(db):
           "shared user accounts and concurrent removal at two isolation levels")
 
 
+def approval_fixture(db):
+    (tenant, store, owner_user, owner, staff_user, staff, other_user, other, kitchen_user, kitchen,
+     station, category, product, ticket, command, order_round, line, unit, job, other_store) = map(
+        core.id_, range(401, 421)
+    )
+    core.sql(db, f"""
+        INSERT INTO pos.tenants (id,name,status) VALUES ({tenant},'Approval fixture','ACTIVE');
+        INSERT INTO pos.stores (tenant_id,id,name,timezone,day_cutoff,status) VALUES
+          ({tenant},{store},'Approval branch','Asia/Vientiane','00:00','ACTIVE'),
+          ({tenant},{other_store},'Other branch','Asia/Vientiane','00:00','ACTIVE');
+        INSERT INTO pos.users (id,normalized_email,status) VALUES
+          ({owner_user},'core03-owner@example.test','ACTIVE'),
+          ({staff_user},NULL,'ACTIVE'),({other_user},NULL,'ACTIVE'),({kitchen_user},NULL,'ACTIVE');
+        INSERT INTO pos.owner_credentials (user_id) VALUES ({owner_user});
+        INSERT INTO pos_private.verified_owner_emails (user_id,delivery_email)
+          VALUES ({owner_user},'core03-owner@example.test');
+        INSERT INTO pos.memberships (tenant_id,id,user_id,role,display_name,status) VALUES
+          ({tenant},{owner},{owner_user},'OWNER','Synthetic Owner','ACTIVE'),
+          ({tenant},{staff},{staff_user},'STAFF','Synthetic requester','ACTIVE'),
+          ({tenant},{other},{other_user},'STAFF','Other staff','ACTIVE'),
+          ({tenant},{kitchen},{kitchen_user},'KITCHEN','Synthetic KDS','ACTIVE');
+        INSERT INTO pos.store_memberships (tenant_id,store_id,membership_id) VALUES
+          ({tenant},{store},{owner}),({tenant},{other_store},{owner}),
+          ({tenant},{store},{staff}),({tenant},{store},{other}),({tenant},{store},{kitchen});
+        INSERT INTO pos.stations (tenant_id,store_id,id,name,icon_key,target_seconds,kds_enabled,active)
+          VALUES ({tenant},{store},{station},'Kitchen','kitchen',600,true,true);
+        INSERT INTO pos.categories (tenant_id,id,name,sort_order) VALUES ({tenant},{category},'Food',0);
+        INSERT INTO pos.products (tenant_id,id,category_id,name,normalized_sku,base_price)
+          VALUES ({tenant},{product},{category},'Synthetic soup','qa-soup',25000);
+        INSERT INTO pos.tickets (tenant_id,store_id,id,name,normalized_name,opened_by)
+          VALUES ({tenant},{store},{ticket},'QA ticket','qa ticket',{staff});
+        INSERT INTO pos.processed_commands (tenant_id,store_id,actor_id,command_id,action,request_hash,result)
+          VALUES ({tenant},{store},{staff},{command},'synthetic.fixture',sha256('fixture'::bytea),'{{}}');
+        INSERT INTO pos.order_rounds (tenant_id,store_id,id,origin_ticket_id,round_no,actor_id,command_id)
+          VALUES ({tenant},{store},{order_round},{ticket},1,{staff},{command});
+        INSERT INTO pos.order_lines (tenant_id,store_id,id,round_id,product_id,product_name,sku_snapshot,
+            quantity,unit_price,station_id,tax_snapshot,modifiers_snapshot)
+          VALUES ({tenant},{store},{line},{order_round},{product},'Synthetic soup','qa-soup',1,25000,{station},'{{}}','[]');
+        INSERT INTO pos.order_units (tenant_id,store_id,id,order_line_id,unit_no,current_ticket_id)
+          VALUES ({tenant},{store},{unit},{line},1,{ticket});
+        INSERT INTO pos.production_jobs (tenant_id,store_id,id,order_unit_id,station_id,status,target_seconds,started_at)
+          VALUES ({tenant},{store},{job},{unit},{station},'PREPARING',600,now());
+    """)
+
+
 def main():
     assert core.HOST == "127.0.0.1", "Use a disposable loopback PostgreSQL cluster"
     core.value("postgres", "SHOW server_version_num;", 170012)
@@ -78,22 +123,27 @@ def main():
     core.migrate(core.UPGRADE, core.ROOT / "server/migrations")
     core.value(core.UPGRADE, "SELECT id FROM public.fnd01_upgrade_marker;", 17)
     owner_guard(core.UPGRADE)
+    approval_fixture(core.UPGRADE)
     device_login = f"core03_device_{core.SUFFIX}"
+    owner_login = f"core03_owner_{core.SUFFIX}"
     core.sql("postgres", f"""
         CREATE ROLE {device_login} LOGIN PASSWORD '{core.PASSWORD}';
         GRANT pos_device_auth TO {device_login} WITH INHERIT TRUE, SET FALSE;
+        CREATE ROLE {owner_login} LOGIN PASSWORD '{core.PASSWORD}';
+        GRANT pos_owner_auth TO {owner_login} WITH INHERIT TRUE, SET FALSE;
     """)
     env = dict(
         os.environ,
         CORE03_ADMIN_DSN=dsn(core.ADMIN, os.environ["PGPASSWORD"], core.UPGRADE),
         CORE03_RUNTIME_DSN=dsn(core.APP, core.PASSWORD, core.UPGRADE),
         CORE03_DEVICE_DSN=dsn(device_login, core.PASSWORD, core.UPGRADE),
+        CORE03_OWNER_DSN=dsn(owner_login, core.PASSWORD, core.UPGRADE),
     )
     print(core.run([
         "cargo", "test", "--manifest-path", str(core.ROOT / "server/Cargo.toml"),
         "--locked", "-p", "pos-api", "--test", "core03_authorization", "--", "--ignored",
     ], env=env))
-    print("PASS real PostgreSQL staff grants, Kitchen station and printer scope, and permission epoch rotation")
+    print("PASS real PostgreSQL staff grants, Kitchen station and printer scope, permission epochs, and exact approvals")
 
 
 if __name__ == "__main__":

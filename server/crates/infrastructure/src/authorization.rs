@@ -9,7 +9,12 @@ use pos_application::{
 use sqlx::{PgPool, Postgres, Transaction, postgres::PgPoolOptions};
 use uuid::Uuid;
 
-use crate::{device_auth::DeviceIdentity, owner_auth::OwnerIdentity};
+use crate::{
+    device_auth::DeviceIdentity,
+    owner_auth::{OwnerIdentity, RecentOwner},
+};
+
+pub mod approvals;
 
 pub struct StoreActor {
     tenant_id: Uuid,
@@ -19,6 +24,7 @@ pub struct StoreActor {
     device_id: Option<Uuid>,
     permission_epoch: i64,
     role: Role,
+    recent_mfa: bool,
 }
 
 impl StoreActor {
@@ -32,7 +38,14 @@ impl StoreActor {
             device_id: None,
             permission_epoch: scope.permission_epoch,
             role: Role::Owner,
+            recent_mfa: false,
         })
+    }
+
+    pub fn from_recent_owner(identity: &RecentOwner) -> Result<Self> {
+        let mut actor = Self::from_owner(identity.identity())?;
+        actor.recent_mfa = true;
+        Ok(actor)
     }
 
     pub fn from_device(identity: &DeviceIdentity) -> Result<Self> {
@@ -48,6 +61,7 @@ impl StoreActor {
             device_id: Some(identity.device_id),
             permission_epoch: identity.permission_epoch,
             role,
+            recent_mfa: false,
         })
     }
 }

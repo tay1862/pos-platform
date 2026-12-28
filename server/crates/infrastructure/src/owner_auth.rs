@@ -31,6 +31,14 @@ pub struct OwnerIdentity {
     pub scope: Option<OwnerScope>,
 }
 
+pub struct RecentOwner(OwnerIdentity);
+
+impl RecentOwner {
+    pub(crate) fn identity(&self) -> &OwnerIdentity {
+        &self.0
+    }
+}
+
 pub struct OwnerScope {
     pub tenant_id: Uuid,
     pub store_id: Uuid,
@@ -340,6 +348,40 @@ impl PgOwnerAuth {
             _ => None,
         };
         Ok(OwnerIdentity { user_id, scope })
+    }
+
+    pub async fn recent_store_owner(&self, token: &str) -> Result<RecentOwner> {
+        let hash = OpaqueToken::parse(token)?.hash();
+        let mut tx = self.pool.begin().await.map_err(unavailable)?;
+        lock_family(&mut tx, &hash, false)
+            .await?
+            .ok_or(AuthError::Rejected)?;
+        let (user_id, tenant_id, store_id, membership_id, permission_epoch, recent):
+            (Uuid, Uuid, Uuid, Uuid, i64, bool) = sqlx::query_as(
+            "SELECT session.user_id, scope.tenant_id, scope.store_id, scope.membership_id,
+                    member.permission_epoch, scope.recent_mfa
+             FROM pos_private.owner_device_scope($1) scope
+             JOIN pos_private.owner_web_sessions session ON session.token_hash = $1
+             JOIN LATERAL pos_private.owner_store_scope(session.user_id, scope.tenant_id, scope.store_id) member ON true",
+        )
+        .bind(hash.as_slice())
+        .fetch_optional(tx.as_mut())
+        .await
+        .map_err(unavailable)?
+        .ok_or(AuthError::Rejected)?;
+        if !recent {
+            return Err(AuthError::ReauthenticationRequired);
+        }
+        tx.commit().await.map_err(unavailable)?;
+        Ok(RecentOwner(OwnerIdentity {
+            user_id,
+            scope: Some(OwnerScope {
+                tenant_id,
+                store_id,
+                membership_id,
+                permission_epoch,
+            }),
+        }))
     }
 
     pub async fn select_store(

@@ -1933,8 +1933,10 @@ dependencies = [
  "base64 0.22.1",
  "email_address",
  "getrandom 0.4.4",
+ "serde",
  "sha2",
  "tokio",
+ "uuid",
  "webauthn-rs",
  "zeroize",
 ]

@@ -38,3 +38,49 @@ PASS CORE-02 real Chromium WebAuthn and browser session boundary
 PASS OpenAPI 3.1 and 3 response examples
 PASS event envelope schema, valid fixture and 4 invalid fixtures
 PASS actionlint
+
+CORE-03 exact approval review candidate.
+The first role and last-Owner checkpoint d077bf04cad8f2f2670a766d81e2599e044a09a9 passed all four hosted jobs in run 52246829746.
+    Finished `dev` profile [unoptimized] target(s) in 3.63s
+    Finished `test` profile [unoptimized] target(s) in 8.31s
+test auth_peer::tests::a_trusted_proxy_cannot_fall_back_to_a_shared_or_ambiguous_address ... ok
+test auth_peer::tests::a_trusted_proxy_supplies_a_single_canonical_client_address ... ok
+test auth_peer::tests::forwarding_headers_do_not_change_an_untrusted_peer_address ... ok
+test tests::liveness_does_not_require_a_database_connection ... ok
+test authentication::tests::opaque_token_roundtrip_keeps_only_a_stable_digest ... ok
+test approval::tests::approval_hash_binds_target_version_reason_and_job_versions ... ok
+test authorization::tests::amounts_and_station_dispatch_remain_bound_to_the_requested_operation ... ok
+test authorization::tests::blueprint_roles_and_default_permissions ... ok
+test device_auth::tests::rejects_common_pin_sequences_and_non_ascii_digits ... ok
+test owner_enrollment::tests::canonicalizes_a_single_address_and_rejects_header_injection ... ok
+test owner_enrollment::tests::proof_accepts_only_canonical_256_bit_url_safe_tokens ... ok
+    Finished `dev` profile [unoptimized] target(s) in 7.17s
+pg_ctl (PostgreSQL) 17.12 (Debian 17.12-1.pgdg13+1)
+sqlx-cli 0.9.1
+PASS last Owner protection on disable, demotion, deletion, multi-owner changes, shared user accounts and concurrent removal at two isolation levels
+test current_staff_grants_kitchen_scope_and_permission_epoch ... ok
+test exact_started_cancellation_approval_checks_scope_mfa_versions_expiry_and_single_use ... ok
+PASS real PostgreSQL staff grants, Kitchen station and printer scope, permission epochs, and exact approvals
+pg_ctl (PostgreSQL) 17.12 (Debian 17.12-1.pgdg13+1)
+sqlx-cli 0.9.1
+PASS CORE-02 upgrade retains prior PIN verifier, unused activation and active device session
+test owner_email_proof_is_expiring_one_time_and_never_grants_a_session ... ok
+PASS CORE-02 enrollment on clean and retained FND-01 schema; real PostgreSQL auth-route tests
+test native_device_pin_activation_rotation_and_revocation ... ok
+test pin_verification_limits_are_independent_by_device_and_peer_and_shared_by_membership ... ok
+PASS CORE-02 native activation, PIN limits, scope, rotation and revocation
+test auth_startup_rejects_mixed_roles_and_direct_sensitive_column_grants ... ok
+test owner_passkey_sessions_devices_and_two_proof_recovery ... ok
+PASS CORE-02 auth login privilege checks, Owner passkey, web scope and rotation, CSRF and step-up, device issue and revoke, employee PIN enrollment and reset, and two-proof recovery
+PASS actual Chromium WebAuthn registration and assertion over loopback HTTPS
+PASS actual Chromium HttpOnly Secure Strict cookies, refresh rotation and identity lookup
+PASS in-browser same-site cross-origin denial and same-origin logout
+PASS real PostgreSQL records separate login rate buckets behind the trusted proxy
+test owner_passkeys_and_session_cookies_work_in_chromium ... ok
+PASS CORE-02 real Chromium WebAuthn and browser session boundary
+PASS OpenAPI 3.1, event envelope and actionlint
+Local runtime smoke with built pos-api, Caddy 2.11.9 and PostgreSQL 17.12.
+GET /v1/approvals -> HTTP 401
+PASS configured edge rejects missing client address and leaves health probes working
+PASS Caddy overwrites the client-address header and preserves separate PostgreSQL rate buckets
+PASS actual pos-api entry point with Owner enrollment, web auth and native device auth and approval routes enabled

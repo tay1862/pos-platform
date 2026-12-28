@@ -5,6 +5,7 @@ use pos_infrastructure::Postgres;
 use serde::Serialize;
 use uuid::Uuid;
 
+pub mod approvals;
 mod auth_peer;
 pub mod device_auth;
 pub mod owner_auth;
