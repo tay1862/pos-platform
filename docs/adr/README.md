@@ -25,4 +25,6 @@ The fourteen accepted decisions below come from [Master Blueprint §1.3](../blue
 
 Blueprint §2 lists authentication and hosting among foundation decisions. Its specific implementation and evidence requirements govern both choices. The [CORE-02 authentication decision](core-02-owner-auth.md) records the library and threat model required by §§5.2 and 16. Hosting is provider-independent. A region and provider require measured Lao network latency, cost, availability and recovery evidence (§§13 and 16). Tax policy, legal receipt and retention rules, production budget, and printer compatibility or fallback require their respective owner decisions and evidence.
 
+The [CORE-03 authorization decision](core-03-authorization.md) records role enforcement, grant precedence, permission epochs, and last-Owner protection within the approved PostgreSQL architecture.
+
 For any approved architecture change, record the ADR, update the Master Blueprint with the owner-approved change, and review task, contract and deployment impact together.

@@ -22,7 +22,7 @@ Check each listed dependency and the relevant gate before implementation. Record
 | [FND-04](qa/FND-04.md) | Flutter+QA / FND-01 | Identify M804 protocol; physical Android/iOS supported transport, Lao raster slip; document unsupported paths and fallback. | REVIEW |
 | [CORE-01](qa/CORE-01.md) | Rust / FND-01 | Complete versioned PostgreSQL migrations, composite keys, RLS/runtime roles. Clean/upgrade and isolation tests. | VERIFIED |
 | [CORE-02](qa/CORE-02.md) | Rust / CORE-01 | Owner auth/recovery, employee activation/PIN/session/revoke; verify one-time code, rate limits, secure rotation. | VERIFIED |
-| CORE-03 | Rust / CORE-02 | Three roles, individual grants, station scope, exact approval, last owner; table-driven permission tests. | TODO |
+| [CORE-03](qa/CORE-03.md) | Rust / CORE-02 | Three roles, individual grants, station scope, exact approval, last owner; table-driven permission tests. | IN_PROGRESS |
 | CORE-04 | Rust / CORE-01, CORE-03 | Catalog/price/options/tax/station routes/version and availability; snapshot historical-price tests. | TODO |
 | CORE-05 | Flutter / FND-02, CORE-02, CORE-03 | Login, secure storage, one-app workspace, bounded offline grant; role/device tests. | TODO |
 | OPS-01 | Rust / CORE-03, CORE-04 | Named ticket, atomic first round, immutable lines/units, append/rename; no floor dependency. | TODO |
