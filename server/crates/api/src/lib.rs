@@ -7,6 +7,7 @@ use uuid::Uuid;
 
 pub mod approvals;
 mod auth_peer;
+pub mod catalog;
 pub mod device_auth;
 pub mod owner_auth;
 pub mod owner_enrollment;
