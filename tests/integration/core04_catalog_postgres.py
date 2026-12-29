@@ -1,0 +1,167 @@
+"""Exercise the sales catalog with real scoped roles on disposable PostgreSQL."""
+
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+
+import core01_postgres as core
+from core02_enrollment_postgres import dsn
+
+
+def setup_catalog(db, offset, email):
+    (tenant, foreign, first, second, outside, seller_user, seller, kitchen_user, kitchen,
+     owner_user, owner, station_a, station_b, foreign_station, category, archived_category, tax,
+     wings, sold_out, counter, archived, foreign_product, modifier_group, modifier, hidden_modifier,
+     other_modifier, ticket, command, round_id, line, foreign_category) = map(
+        core.id_, range(offset, offset + 31)
+    )
+    core.sql(db, f"""
+        INSERT INTO pos.tenants (id,name,status) VALUES
+          ({tenant},'Synthetic restaurant','ACTIVE'),({foreign},'Another restaurant','ACTIVE');
+        INSERT INTO pos.stores (tenant_id,id,name,timezone,day_cutoff,status) VALUES
+          ({tenant},{first},'First branch','Asia/Vientiane','00:00','ACTIVE'),
+          ({tenant},{second},'Second branch','Asia/Vientiane','00:00','ACTIVE'),
+          ({foreign},{outside},'Foreign branch','Asia/Vientiane','00:00','ACTIVE');
+        INSERT INTO pos.users (id,normalized_email,status) VALUES
+          ({seller_user},NULL,'ACTIVE'),({kitchen_user},NULL,'ACTIVE'),
+          ({owner_user},'{email}','ACTIVE');
+        INSERT INTO pos.owner_credentials (user_id) VALUES ({owner_user});
+        INSERT INTO pos_private.verified_owner_emails (user_id,delivery_email)
+          VALUES ({owner_user},'{email}');
+        INSERT INTO pos.memberships (tenant_id,id,user_id,role,display_name,status) VALUES
+          ({tenant},{seller},{seller_user},'STAFF','Synthetic Staff','ACTIVE'),
+          ({tenant},{kitchen},{kitchen_user},'KITCHEN','Synthetic Kitchen','ACTIVE'),
+          ({tenant},{owner},{owner_user},'OWNER','Synthetic Owner','ACTIVE');
+        INSERT INTO pos.store_memberships (tenant_id,store_id,membership_id) VALUES
+          ({tenant},{first},{seller}),({tenant},{second},{seller}),
+          ({tenant},{first},{kitchen}),({tenant},{first},{owner}),({tenant},{second},{owner});
+        INSERT INTO pos.stations (tenant_id,store_id,id,name,icon_key,target_seconds,kds_enabled,active) VALUES
+          ({tenant},{first},{station_a},'Kitchen','kitchen',480,true,true),
+          ({tenant},{second},{station_b},'Bar','bar',240,true,true),
+          ({foreign},{outside},{foreign_station},'Other kitchen','kitchen',300,true,true);
+        INSERT INTO pos.categories (tenant_id,id,name,sort_order,archived_at) VALUES
+          ({tenant},{category},'ອາຫານ',0,NULL),
+          ({tenant},{archived_category},'Archived category',1,now()),
+          ({foreign},{foreign_category},'Foreign category',0,NULL);
+        INSERT INTO pos.tax_profiles (tenant_id,id,name,rate_bps,inclusive,rounding_policy)
+          VALUES ({tenant},{tax},'Synthetic tax',700,false,'synthetic_half_up');
+        INSERT INTO pos.products (tenant_id,id,category_id,name,normalized_sku,base_price,tax_profile_id) VALUES
+          ({tenant},{wings},{category},'ປີກໄກ່','wings',30000,{tax}),
+          ({tenant},{sold_out},{category},'Juice','juice',20000,NULL),
+          ({tenant},{counter},{category},'Counter item','counter',10000,NULL),
+          ({tenant},{archived},{archived_category},'Archived sale item','archived',1000,NULL),
+          ({foreign},{foreign_product},{foreign_category},'Foreign item','outside',900000,NULL);
+        INSERT INTO pos.store_products (tenant_id,store_id,product_id,price_override,availability) VALUES
+          ({tenant},{first},{wings},35000,true),({tenant},{first},{sold_out},NULL,false);
+        INSERT INTO pos.category_station_routes (tenant_id,store_id,category_id,station_id,production_required) VALUES
+          ({tenant},{first},{category},{station_a},true),({tenant},{second},{category},{station_b},true);
+        INSERT INTO pos.product_station_routes (tenant_id,store_id,product_id,production_required)
+          VALUES ({tenant},{first},{counter},false);
+        INSERT INTO pos.modifier_groups (tenant_id,id,name,min_select,max_select)
+          VALUES ({tenant},{modifier_group},'Serving options',1,1);
+        INSERT INTO pos.modifier_options (tenant_id,id,group_id,name,price_delta,active,sort_order) VALUES
+          ({tenant},{modifier},{modifier_group},'Extra',2000,true,0),
+          ({tenant},{hidden_modifier},{modifier_group},'Inactive',5000,false,1),
+          ({tenant},{other_modifier},{modifier_group},'Small',-1000,true,2);
+        INSERT INTO pos.product_modifier_groups (tenant_id,product_id,group_id)
+          VALUES ({tenant},{wings},{modifier_group});
+        INSERT INTO pos.tickets (tenant_id,store_id,id,name,normalized_name,opened_by)
+          VALUES ({tenant},{first},{ticket},'Historical ticket','historical ticket',{seller});
+        INSERT INTO pos.processed_commands (tenant_id,store_id,actor_id,command_id,action,request_hash,result)
+          VALUES ({tenant},{first},{seller},{command},'synthetic.catalog.fixture',sha256('catalog fixture'::bytea),'{{}}');
+        INSERT INTO pos.order_rounds (tenant_id,store_id,id,origin_ticket_id,round_no,actor_id,command_id)
+          VALUES ({tenant},{first},{round_id},{ticket},1,{seller},{command});
+        INSERT INTO pos.order_lines (tenant_id,store_id,id,round_id,product_id,product_name,sku_snapshot,
+            quantity,unit_price,station_id,tax_snapshot,modifiers_snapshot)
+          VALUES ({tenant},{first},{line},{round_id},{wings},'ປີກໄກ່','wings',1,37000,{station_a},
+                  '{{"version":1,"rate_bps":700,"inclusive":false}}','[{{"price_delta_lak":2000}}]');
+    """)
+
+
+def verify_catalog_amount_bounds(migrations):
+    db = core.CLEAN
+    tenant, first, wings, option = map(core.id_, (801, 803, 818, 824))
+    unsafe_price = 9007199254740992
+    product_filter = f"WHERE (tenant_id,id) = ({tenant},{wings})"
+    core.sql(db, f"UPDATE pos.products SET base_price = {unsafe_price} {product_filter};")
+    try:
+        core.migrate(db, migrations)
+    except AssertionError as error:
+        assert "products_catalog_price_safe" in str(error), error
+    else:
+        raise AssertionError("The catalog bounds migration accepted an unsafe retained price")
+    core.value(db, f"SELECT base_price FROM pos.products {product_filter};", unsafe_price)
+    core.value(db, """
+        SELECT count(*) FROM pos_migrations._sqlx_migrations WHERE version = 202612270022;
+    """, 0)
+    core.sql(db, f"UPDATE pos.products SET base_price = 30000 {product_filter};")
+    core.migrate(db, migrations)
+    for statement in (
+        f"UPDATE pos.products SET base_price = {unsafe_price} {product_filter};",
+        f"""UPDATE pos.store_products SET price_override = {unsafe_price}
+            WHERE (tenant_id,store_id,product_id) = ({tenant},{first},{wings});""",
+        f"""UPDATE pos.modifier_options SET price_delta = {-unsafe_price}
+            WHERE (tenant_id,id) = ({tenant},{option});""",
+    ):
+        core.sql(db, statement, error="23514")
+    print("PASS retained unsafe catalog price blocks migration without altering data and all catalog money columns reject unsafe values", flush=True)
+
+
+def main():
+    assert core.HOST == "127.0.0.1", "Use a disposable loopback PostgreSQL cluster"
+    core.value("postgres", "SHOW server_version_num;", 170012)
+    core.prepare_roles()
+    for adapter in ("owner-enrollment", "device-auth", "owner-auth"):
+        bootstrap = (core.ROOT / f"server/db/bootstrap-{adapter}.sql").read_text()
+        for db in (core.UPGRADE, core.CLEAN):
+            core.sql(db, bootstrap)
+    migrations = core.ROOT / "server/migrations"
+    with tempfile.TemporaryDirectory(prefix="core04-retained-") as old:
+        for migration in sorted(migrations.glob("*.sql"))[:19]:
+            shutil.copyfile(migration, Path(old) / migration.name)
+        core.migrate(core.UPGRADE, Path(old))
+        setup_catalog(core.UPGRADE, 601, "catalog-read@example.test")
+        core.migrate(core.CLEAN, Path(old))
+        setup_catalog(core.CLEAN, 801, "catalog-amounts@example.test")
+    verify_catalog_amount_bounds(migrations)
+    core.migrate(core.UPGRADE, migrations)
+    core.value(core.UPGRADE, "SELECT id FROM public.fnd01_upgrade_marker;", 17)
+    core.value(core.UPGRADE, f"""
+        SELECT catalog_version || ':' || routing_version
+        FROM pos.stores WHERE (tenant_id,id) = ({core.id_(601)},{core.id_(603)});
+    """, "1:1")
+    core.value(core.UPGRADE, f"""
+        SELECT production_required OR inherit_category FROM pos.product_station_routes
+        WHERE (tenant_id,store_id,product_id) = ({core.id_(601)},{core.id_(603)},{core.id_(620)});
+    """, "f")
+    core.value(core.UPGRADE, f"""
+        SELECT unit_price FROM pos.order_lines WHERE (tenant_id,id) = ({core.id_(601)},{core.id_(630)});
+    """, 37000)
+    print("PASS migration from 019 with retained branch pricing, explicit no-production routing and order line", flush=True)
+    setup_catalog(core.UPGRADE, 701, "catalog-owner@example.test")
+    device_login = f"core04_device_{core.SUFFIX}"
+    owner_login = f"core04_owner_{core.SUFFIX}"
+    core.sql("postgres", f"""
+        CREATE ROLE {device_login} LOGIN PASSWORD '{core.PASSWORD}';
+        GRANT pos_device_auth TO {device_login} WITH INHERIT TRUE, SET FALSE;
+        CREATE ROLE {owner_login} LOGIN PASSWORD '{core.PASSWORD}';
+        GRANT pos_owner_auth TO {owner_login} WITH INHERIT TRUE, SET FALSE;
+    """)
+    env = dict(
+        os.environ,
+        CORE04_ADMIN_DSN=dsn(core.ADMIN, os.environ["PGPASSWORD"], core.UPGRADE),
+        CORE04_RUNTIME_DSN=dsn(core.APP, core.PASSWORD, core.UPGRADE),
+        CORE04_DEVICE_DSN=dsn(device_login, core.PASSWORD, core.UPGRADE),
+        CORE04_OWNER_DSN=dsn(owner_login, core.PASSWORD, core.UPGRADE),
+    )
+    subprocess.run([
+        "cargo", "test", "--manifest-path", str(core.ROOT / "server/Cargo.toml"),
+        "--locked", "-p", "pos-api", "--test", "core04_catalog", "--", "--ignored",
+    ], env=env, check=True)
+    print("PASS CORE-04 scoped PostgreSQL catalog reads, versioned management writes and historical order snapshots")
+
+
+if __name__ == "__main__":
+    main()

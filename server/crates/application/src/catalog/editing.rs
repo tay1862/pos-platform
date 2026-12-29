@@ -1,0 +1,230 @@
+//! Versioned catalog commands. The selected branch and actor come from the session.
+
+use std::collections::HashSet;
+
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
+
+use crate::{authentication::AuthError, authorization::Capability};
+
+use super::{CatalogError, CatalogResult, MAX_LAK};
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct CategoryInput {
+    pub name: String,
+    pub sort_order: i32,
+    pub archived: bool,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProductInput {
+    pub name: String,
+    pub sku: String,
+    pub category_id: Uuid,
+    pub barcode: Option<String>,
+    pub image_key: Option<String>,
+    pub base_price_lak: i64,
+    pub tax_profile_id: Option<Uuid>,
+    pub modifier_group_ids: Vec<Uuid>,
+    pub archived: bool,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct TaxInput {
+    pub name: String,
+    pub rate_bps: i32,
+    pub inclusive: bool,
+    pub rounding_policy: String,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ModifierInput {
+    pub id: Uuid,
+    pub name: String,
+    pub price_delta_lak: i64,
+    pub active: bool,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ModifierGroupInput {
+    pub name: String,
+    pub min_select: i32,
+    pub max_select: i32,
+    pub options: Vec<ModifierInput>,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum BranchPrice {
+    Base,
+    Override { price_lak: i64 },
+}
+
+impl BranchPrice {
+    pub fn value(&self) -> Option<i64> {
+        match self {
+            Self::Base => None,
+            Self::Override { price_lak } => Some(*price_lak),
+        }
+    }
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct AvailabilityInput {
+    pub available: bool,
+}
+
+#[derive(Clone, Copy, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RouteTarget {
+    Category,
+    Product,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum RouteInput {
+    Station { station_id: Uuid },
+    NoProduction,
+    InheritCategory,
+}
+
+#[derive(Serialize)]
+#[serde(tag = "resource", content = "data", rename_all = "snake_case")]
+pub enum CatalogChange {
+    Category(CategoryInput),
+    Product(ProductInput),
+    Tax(TaxInput),
+    ModifierGroup(ModifierGroupInput),
+    BranchPrice(BranchPrice),
+    Availability(AvailabilityInput),
+    Route {
+        target: RouteTarget,
+        route: RouteInput,
+    },
+}
+
+impl CatalogChange {
+    pub fn capability(&self) -> Capability {
+        match self {
+            Self::Availability(_) => Capability::CatalogAvailabilityWrite,
+            Self::Route { .. } => Capability::RoutingManage,
+            _ => Capability::CatalogWrite,
+        }
+    }
+
+    pub fn action(&self) -> &'static str {
+        match self {
+            Self::Category(_) => "catalog.category_saved",
+            Self::Product(_) => "catalog.product_saved",
+            Self::Tax(_) => "catalog.tax_profile_saved",
+            Self::ModifierGroup(_) => "catalog.modifier_group_saved",
+            Self::BranchPrice(_) => "catalog.branch_price_saved",
+            Self::Availability(_) => "catalog.availability_saved",
+            Self::Route {
+                target: RouteTarget::Category,
+                ..
+            } => "catalog.category_route_saved",
+            Self::Route {
+                target: RouteTarget::Product,
+                ..
+            } => "catalog.product_route_saved",
+        }
+    }
+
+    pub fn normalize(&mut self) -> CatalogResult<()> {
+        match self {
+            Self::Category(category) => text(&mut category.name, 120)?,
+            Self::Product(product) => {
+                text(&mut product.name, 160)?;
+                text(&mut product.sku, 80)?;
+                optional_text(&mut product.barcode, 80)?;
+                optional_text(&mut product.image_key, 256)?;
+                if product.category_id.is_nil()
+                    || product.tax_profile_id.is_some_and(|id| id.is_nil())
+                    || !(0..=MAX_LAK).contains(&product.base_price_lak)
+                    || !distinct_ids(product.modifier_group_ids.iter().copied())
+                {
+                    return Err(CatalogError::CatalogRuleViolation);
+                }
+            }
+            Self::Tax(tax) => {
+                text(&mut tax.name, 120)?;
+                text(&mut tax.rounding_policy, 80)?;
+                if tax.rate_bps < 0 {
+                    return Err(CatalogError::CatalogRuleViolation);
+                }
+            }
+            Self::ModifierGroup(group) => {
+                text(&mut group.name, 120)?;
+                if !distinct_ids(group.options.iter().map(|option| option.id))
+                    || group.min_select < 0
+                    || group.max_select < group.min_select
+                    || usize::try_from(group.max_select)
+                        .map_or(true, |max| max > group.options.len())
+                    || usize::try_from(group.min_select).map_or(true, |min| {
+                        min > group.options.iter().filter(|option| option.active).count()
+                    })
+                {
+                    return Err(CatalogError::CatalogRuleViolation);
+                }
+                for option in &mut group.options {
+                    text(&mut option.name, 120)?;
+                    if !(-MAX_LAK..=MAX_LAK).contains(&option.price_delta_lak) {
+                        return Err(CatalogError::CatalogRuleViolation);
+                    }
+                }
+            }
+            Self::BranchPrice(price) => {
+                if price
+                    .value()
+                    .is_some_and(|value| !(0..=MAX_LAK).contains(&value))
+                {
+                    return Err(CatalogError::CatalogRuleViolation);
+                }
+            }
+            Self::Route { target, route } => {
+                if matches!(route, RouteInput::Station { station_id } if station_id.is_nil())
+                    || matches!(
+                        (target, route),
+                        (RouteTarget::Category, RouteInput::InheritCategory)
+                    )
+                {
+                    return Err(CatalogError::CatalogRuleViolation);
+                }
+            }
+            Self::Availability(_) => {}
+        }
+        Ok(())
+    }
+}
+
+fn distinct_ids(ids: impl Iterator<Item = Uuid>) -> bool {
+    let mut seen = HashSet::new();
+    ids.into_iter().all(|id| !id.is_nil() && seen.insert(id))
+}
+
+fn text(value: &mut String, maximum: usize) -> CatalogResult<()> {
+    let trimmed = value.trim();
+    if trimmed.is_empty()
+        || trimmed.chars().count() > maximum
+        || trimmed.chars().any(char::is_control)
+    {
+        return Err(AuthError::InvalidRequest.into());
+    }
+    *value = trimmed.to_owned();
+    Ok(())
+}
+
+fn optional_text(value: &mut Option<String>, maximum: usize) -> CatalogResult<()> {
+    if let Some(value) = value {
+        text(value, maximum)?;
+    }
+    Ok(())
+}

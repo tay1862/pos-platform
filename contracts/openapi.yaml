@@ -2,7 +2,7 @@ openapi: 3.1.0
 info:
   title: POS Platform API
   version: 1.0.0
-  description: Operational probes, authentication, and exact cancellation approvals under Blueprint §12.
+  description: Operational probes, authentication, exact cancellation approvals and versioned catalog endpoints under Blueprint §12.
 servers:
   - url: /
 paths:
@@ -920,6 +920,637 @@ paths:
           $ref: '#/components/responses/ApprovalError'
         '503':
           $ref: '#/components/responses/ApprovalError'
+  /v1/catalog/snapshot:
+    get:
+      operationId: getSalesCatalog
+      summary: Read the authorized branch catalog and its versions
+      description: Owner and authorized Staff can read the selected branch catalog. Prices reflect branch overrides. Archived products and inactive modifier options are omitted.
+      security:
+        - ownerWeb: []
+        - nativeDevice: []
+      responses:
+        '200':
+          description: The selected branch catalog and permission epoch.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, request_id]
+                properties:
+                  data:
+                    $ref: '#/components/schemas/SalesCatalog'
+                  request_id:
+                    type: string
+                    format: uuid
+        '400':
+          $ref: '#/components/responses/CatalogError'
+        '401':
+          $ref: '#/components/responses/CatalogError'
+        '403':
+          $ref: '#/components/responses/CatalogError'
+        '503':
+          $ref: '#/components/responses/CatalogError'
+  /v1/categories:
+    get:
+      operationId: listCategorySettings
+      summary: List categories for the authorized Owner
+      security:
+        - ownerWeb: []
+      parameters:
+        - $ref: '#/components/parameters/CatalogAfter'
+        - $ref: '#/components/parameters/CatalogLimit'
+      responses:
+        '200':
+          description: The requested catalog configuration.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/CatalogEnvelope'
+                  - properties:
+                      data:
+                        $ref: '#/components/schemas/CategorySettingsPage'
+        '400':
+          $ref: '#/components/responses/CatalogError'
+        '401':
+          $ref: '#/components/responses/CatalogError'
+        '403':
+          $ref: '#/components/responses/CatalogError'
+        '503':
+          $ref: '#/components/responses/CatalogError'
+    post:
+      operationId: createCategory
+      summary: Create a category
+      security:
+        - ownerWeb: []
+      parameters:
+        - $ref: '#/components/parameters/OwnerOrigin'
+        - $ref: '#/components/parameters/ApprovalIdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateCategory'
+      responses:
+        '201':
+          $ref: '#/components/responses/CatalogSaved'
+        '400':
+          $ref: '#/components/responses/CatalogError'
+        '401':
+          $ref: '#/components/responses/CatalogError'
+        '403':
+          $ref: '#/components/responses/CatalogError'
+        '404':
+          $ref: '#/components/responses/CatalogError'
+        '409':
+          $ref: '#/components/responses/CatalogError'
+        '422':
+          $ref: '#/components/responses/CatalogError'
+        '503':
+          $ref: '#/components/responses/CatalogError'
+  /v1/categories/{id}:
+    parameters:
+      - $ref: '#/components/parameters/CatalogResourceId'
+    get:
+      operationId: getCategorySettings
+      summary: Get one category for the authorized Owner
+      security:
+        - ownerWeb: []
+      responses:
+        '200':
+          description: The requested catalog configuration.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/CatalogEnvelope'
+                  - properties:
+                      data:
+                        $ref: '#/components/schemas/CategorySettings'
+        '400':
+          $ref: '#/components/responses/CatalogError'
+        '401':
+          $ref: '#/components/responses/CatalogError'
+        '403':
+          $ref: '#/components/responses/CatalogError'
+        '404':
+          $ref: '#/components/responses/CatalogError'
+        '503':
+          $ref: '#/components/responses/CatalogError'
+    patch:
+      operationId: editCategory
+      summary: Replace editable category settings at the expected version
+      security:
+        - ownerWeb: []
+      parameters:
+        - $ref: '#/components/parameters/OwnerOrigin'
+        - $ref: '#/components/parameters/ApprovalIdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EditCategory'
+      responses:
+        '200':
+          $ref: '#/components/responses/CatalogSaved'
+        '400':
+          $ref: '#/components/responses/CatalogError'
+        '401':
+          $ref: '#/components/responses/CatalogError'
+        '403':
+          $ref: '#/components/responses/CatalogError'
+        '404':
+          $ref: '#/components/responses/CatalogError'
+        '409':
+          $ref: '#/components/responses/CatalogError'
+        '422':
+          $ref: '#/components/responses/CatalogError'
+        '503':
+          $ref: '#/components/responses/CatalogError'
+  /v1/products:
+    get:
+      operationId: listProductSettings
+      summary: List products for the authorized Owner
+      security:
+        - ownerWeb: []
+      parameters:
+        - $ref: '#/components/parameters/CatalogAfter'
+        - $ref: '#/components/parameters/CatalogLimit'
+      responses:
+        '200':
+          description: The requested catalog configuration.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/CatalogEnvelope'
+                  - properties:
+                      data:
+                        $ref: '#/components/schemas/ProductSettingsPage'
+        '400':
+          $ref: '#/components/responses/CatalogError'
+        '401':
+          $ref: '#/components/responses/CatalogError'
+        '403':
+          $ref: '#/components/responses/CatalogError'
+        '503':
+          $ref: '#/components/responses/CatalogError'
+    post:
+      operationId: createProduct
+      summary: Create a product
+      security:
+        - ownerWeb: []
+      parameters:
+        - $ref: '#/components/parameters/OwnerOrigin'
+        - $ref: '#/components/parameters/ApprovalIdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateProduct'
+      responses:
+        '201':
+          $ref: '#/components/responses/CatalogSaved'
+        '400':
+          $ref: '#/components/responses/CatalogError'
+        '401':
+          $ref: '#/components/responses/CatalogError'
+        '403':
+          $ref: '#/components/responses/CatalogError'
+        '404':
+          $ref: '#/components/responses/CatalogError'
+        '409':
+          $ref: '#/components/responses/CatalogError'
+        '422':
+          $ref: '#/components/responses/CatalogError'
+        '503':
+          $ref: '#/components/responses/CatalogError'
+  /v1/products/{id}:
+    parameters:
+      - $ref: '#/components/parameters/CatalogResourceId'
+    get:
+      operationId: getProductSettings
+      summary: Get one product for the authorized Owner
+      security:
+        - ownerWeb: []
+      responses:
+        '200':
+          description: The requested catalog configuration.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/CatalogEnvelope'
+                  - properties:
+                      data:
+                        $ref: '#/components/schemas/ProductSettings'
+        '400':
+          $ref: '#/components/responses/CatalogError'
+        '401':
+          $ref: '#/components/responses/CatalogError'
+        '403':
+          $ref: '#/components/responses/CatalogError'
+        '404':
+          $ref: '#/components/responses/CatalogError'
+        '503':
+          $ref: '#/components/responses/CatalogError'
+    patch:
+      operationId: editProduct
+      summary: Replace editable product settings at the expected version
+      security:
+        - ownerWeb: []
+      parameters:
+        - $ref: '#/components/parameters/OwnerOrigin'
+        - $ref: '#/components/parameters/ApprovalIdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EditProduct'
+      responses:
+        '200':
+          $ref: '#/components/responses/CatalogSaved'
+        '400':
+          $ref: '#/components/responses/CatalogError'
+        '401':
+          $ref: '#/components/responses/CatalogError'
+        '403':
+          $ref: '#/components/responses/CatalogError'
+        '404':
+          $ref: '#/components/responses/CatalogError'
+        '409':
+          $ref: '#/components/responses/CatalogError'
+        '422':
+          $ref: '#/components/responses/CatalogError'
+        '503':
+          $ref: '#/components/responses/CatalogError'
+  /v1/modifier-groups:
+    get:
+      operationId: listModifierGroupSettings
+      summary: List modifier groups for the authorized Owner
+      security:
+        - ownerWeb: []
+      parameters:
+        - $ref: '#/components/parameters/CatalogAfter'
+        - $ref: '#/components/parameters/CatalogLimit'
+      responses:
+        '200':
+          description: The requested catalog configuration.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/CatalogEnvelope'
+                  - properties:
+                      data:
+                        $ref: '#/components/schemas/ModifierGroupSettingsPage'
+        '400':
+          $ref: '#/components/responses/CatalogError'
+        '401':
+          $ref: '#/components/responses/CatalogError'
+        '403':
+          $ref: '#/components/responses/CatalogError'
+        '503':
+          $ref: '#/components/responses/CatalogError'
+    post:
+      operationId: createModifierGroup
+      summary: Create a modifier group
+      security:
+        - ownerWeb: []
+      parameters:
+        - $ref: '#/components/parameters/OwnerOrigin'
+        - $ref: '#/components/parameters/ApprovalIdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateModifierGroup'
+      responses:
+        '201':
+          $ref: '#/components/responses/CatalogSaved'
+        '400':
+          $ref: '#/components/responses/CatalogError'
+        '401':
+          $ref: '#/components/responses/CatalogError'
+        '403':
+          $ref: '#/components/responses/CatalogError'
+        '404':
+          $ref: '#/components/responses/CatalogError'
+        '409':
+          $ref: '#/components/responses/CatalogError'
+        '422':
+          $ref: '#/components/responses/CatalogError'
+        '503':
+          $ref: '#/components/responses/CatalogError'
+  /v1/modifier-groups/{id}:
+    parameters:
+      - $ref: '#/components/parameters/CatalogResourceId'
+    get:
+      operationId: getModifierGroupSettings
+      summary: Get one modifier group for the authorized Owner
+      security:
+        - ownerWeb: []
+      responses:
+        '200':
+          description: The requested catalog configuration.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/CatalogEnvelope'
+                  - properties:
+                      data:
+                        $ref: '#/components/schemas/ModifierGroupSettings'
+        '400':
+          $ref: '#/components/responses/CatalogError'
+        '401':
+          $ref: '#/components/responses/CatalogError'
+        '403':
+          $ref: '#/components/responses/CatalogError'
+        '404':
+          $ref: '#/components/responses/CatalogError'
+        '503':
+          $ref: '#/components/responses/CatalogError'
+    patch:
+      operationId: editModifierGroup
+      summary: Replace editable modifier group settings at the expected version
+      security:
+        - ownerWeb: []
+      parameters:
+        - $ref: '#/components/parameters/OwnerOrigin'
+        - $ref: '#/components/parameters/ApprovalIdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EditModifierGroup'
+      responses:
+        '200':
+          $ref: '#/components/responses/CatalogSaved'
+        '400':
+          $ref: '#/components/responses/CatalogError'
+        '401':
+          $ref: '#/components/responses/CatalogError'
+        '403':
+          $ref: '#/components/responses/CatalogError'
+        '404':
+          $ref: '#/components/responses/CatalogError'
+        '409':
+          $ref: '#/components/responses/CatalogError'
+        '422':
+          $ref: '#/components/responses/CatalogError'
+        '503':
+          $ref: '#/components/responses/CatalogError'
+  /v1/tax-profiles:
+    get:
+      operationId: listTaxProfileSettings
+      summary: List tax profiles for the authorized Owner
+      security:
+        - ownerWeb: []
+      parameters:
+        - $ref: '#/components/parameters/CatalogAfter'
+        - $ref: '#/components/parameters/CatalogLimit'
+      responses:
+        '200':
+          description: The requested catalog configuration.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/CatalogEnvelope'
+                  - properties:
+                      data:
+                        $ref: '#/components/schemas/TaxProfileSettingsPage'
+        '400':
+          $ref: '#/components/responses/CatalogError'
+        '401':
+          $ref: '#/components/responses/CatalogError'
+        '403':
+          $ref: '#/components/responses/CatalogError'
+        '503':
+          $ref: '#/components/responses/CatalogError'
+    post:
+      operationId: createTaxProfile
+      summary: Create a tax profile
+      security:
+        - ownerWeb: []
+      parameters:
+        - $ref: '#/components/parameters/OwnerOrigin'
+        - $ref: '#/components/parameters/ApprovalIdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateTaxProfile'
+      responses:
+        '201':
+          $ref: '#/components/responses/CatalogSaved'
+        '400':
+          $ref: '#/components/responses/CatalogError'
+        '401':
+          $ref: '#/components/responses/CatalogError'
+        '403':
+          $ref: '#/components/responses/CatalogError'
+        '404':
+          $ref: '#/components/responses/CatalogError'
+        '409':
+          $ref: '#/components/responses/CatalogError'
+        '422':
+          $ref: '#/components/responses/CatalogError'
+        '503':
+          $ref: '#/components/responses/CatalogError'
+  /v1/tax-profiles/{id}:
+    parameters:
+      - $ref: '#/components/parameters/CatalogResourceId'
+    get:
+      operationId: getTaxProfileSettings
+      summary: Get one tax profile for the authorized Owner
+      security:
+        - ownerWeb: []
+      responses:
+        '200':
+          description: The requested catalog configuration.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/CatalogEnvelope'
+                  - properties:
+                      data:
+                        $ref: '#/components/schemas/TaxProfileSettings'
+        '400':
+          $ref: '#/components/responses/CatalogError'
+        '401':
+          $ref: '#/components/responses/CatalogError'
+        '403':
+          $ref: '#/components/responses/CatalogError'
+        '404':
+          $ref: '#/components/responses/CatalogError'
+        '503':
+          $ref: '#/components/responses/CatalogError'
+    patch:
+      operationId: editTaxProfile
+      summary: Replace editable tax profile settings at the expected version
+      security:
+        - ownerWeb: []
+      parameters:
+        - $ref: '#/components/parameters/OwnerOrigin'
+        - $ref: '#/components/parameters/ApprovalIdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EditTaxProfile'
+      responses:
+        '200':
+          $ref: '#/components/responses/CatalogSaved'
+        '400':
+          $ref: '#/components/responses/CatalogError'
+        '401':
+          $ref: '#/components/responses/CatalogError'
+        '403':
+          $ref: '#/components/responses/CatalogError'
+        '404':
+          $ref: '#/components/responses/CatalogError'
+        '409':
+          $ref: '#/components/responses/CatalogError'
+        '422':
+          $ref: '#/components/responses/CatalogError'
+        '503':
+          $ref: '#/components/responses/CatalogError'
+  /v1/products/{id}/availability:
+    parameters:
+      - $ref: '#/components/parameters/CatalogResourceId'
+    put:
+      operationId: setProductAvailability
+      summary: Set availability in the selected branch
+      security:
+        - ownerWeb: []
+        - nativeDevice: []
+      parameters:
+        - $ref: '#/components/parameters/CatalogMutationOrigin'
+        - $ref: '#/components/parameters/ApprovalIdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EditBranchAvailability'
+      responses:
+        '200':
+          $ref: '#/components/responses/CatalogSaved'
+        '400':
+          $ref: '#/components/responses/CatalogError'
+        '401':
+          $ref: '#/components/responses/CatalogError'
+        '403':
+          $ref: '#/components/responses/CatalogError'
+        '404':
+          $ref: '#/components/responses/CatalogError'
+        '409':
+          $ref: '#/components/responses/CatalogError'
+        '422':
+          $ref: '#/components/responses/CatalogError'
+        '503':
+          $ref: '#/components/responses/CatalogError'
+  /v1/products/{id}/store-price:
+    parameters:
+      - $ref: '#/components/parameters/CatalogResourceId'
+    put:
+      operationId: setProductStorePrice
+      summary: Set or clear the selected branch price override
+      security:
+        - ownerWeb: []
+      parameters:
+        - $ref: '#/components/parameters/OwnerOrigin'
+        - $ref: '#/components/parameters/ApprovalIdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EditBranchPrice'
+      responses:
+        '200':
+          $ref: '#/components/responses/CatalogSaved'
+        '400':
+          $ref: '#/components/responses/CatalogError'
+        '401':
+          $ref: '#/components/responses/CatalogError'
+        '403':
+          $ref: '#/components/responses/CatalogError'
+        '404':
+          $ref: '#/components/responses/CatalogError'
+        '409':
+          $ref: '#/components/responses/CatalogError'
+        '422':
+          $ref: '#/components/responses/CatalogError'
+        '503':
+          $ref: '#/components/responses/CatalogError'
+  /v1/station-routes:
+    get:
+      operationId: getStationRoutes
+      summary: Read the selected branch stations and route overrides as Owner
+      security:
+        - ownerWeb: []
+      responses:
+        '200':
+          description: The requested catalog configuration.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/CatalogEnvelope'
+                  - properties:
+                      data:
+                        $ref: '#/components/schemas/StationRouteSettings'
+        '400':
+          $ref: '#/components/responses/CatalogError'
+        '401':
+          $ref: '#/components/responses/CatalogError'
+        '403':
+          $ref: '#/components/responses/CatalogError'
+        '503':
+          $ref: '#/components/responses/CatalogError'
+    put:
+      operationId: setStationRoute
+      summary: Set a category or product route in the selected branch
+      security:
+        - ownerWeb: []
+      parameters:
+        - $ref: '#/components/parameters/OwnerOrigin'
+        - $ref: '#/components/parameters/ApprovalIdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EditStationRoute'
+      responses:
+        '200':
+          $ref: '#/components/responses/CatalogSaved'
+        '400':
+          $ref: '#/components/responses/CatalogError'
+        '401':
+          $ref: '#/components/responses/CatalogError'
+        '403':
+          $ref: '#/components/responses/CatalogError'
+        '404':
+          $ref: '#/components/responses/CatalogError'
+        '409':
+          $ref: '#/components/responses/CatalogError'
+        '422':
+          $ref: '#/components/responses/CatalogError'
+        '503':
+          $ref: '#/components/responses/CatalogError'
 components:
   securitySchemes:
     nativeDevice:
@@ -949,7 +1580,637 @@ components:
       schema:
         type: string
         format: uri
+    CatalogMutationOrigin:
+      name: Origin
+      in: header
+      description: Required for Owner browser commands. Native Staff sends its bearer token.
+      schema:
+        type: string
+        format: uri
+    CatalogResourceId:
+      name: id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    CatalogAfter:
+      name: after
+      in: query
+      description: The last ID from the preceding page of this list.
+      schema:
+        type: string
+        format: uuid
+    CatalogLimit:
+      name: limit
+      in: query
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100
+        default: 25
   schemas:
+    CatalogEnvelope:
+      type: object
+      required: [data, request_id]
+      properties:
+        request_id:
+          type: string
+          format: uuid
+    CatalogPage:
+      type: object
+      required: [items, next]
+      properties:
+        next:
+          type: [string, 'null']
+          format: uuid
+    CatalogSavedResource:
+      type: object
+      required: [id, version]
+      properties:
+        id:
+          type: string
+          format: uuid
+        version:
+          type: integer
+          minimum: 1
+    CatalogPriceLak:
+      type: integer
+      minimum: 0
+      maximum: 9007199254740991
+    CategoryDraft:
+      type: object
+      required: [name, sort_order, archived]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 120
+        sort_order:
+          type: integer
+          format: int32
+        archived:
+          type: boolean
+    ProductDraft:
+      type: object
+      required: [name, sku, category_id, base_price_lak, modifier_group_ids, archived]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 160
+        sku:
+          type: string
+          minLength: 1
+          maxLength: 80
+          description: Trimmed and lowercased. Unique within the tenant.
+        category_id:
+          type: string
+          format: uuid
+        barcode:
+          type: [string, 'null']
+          minLength: 1
+          maxLength: 80
+        image_key:
+          type: [string, 'null']
+          minLength: 1
+          maxLength: 256
+        base_price_lak:
+          $ref: '#/components/schemas/CatalogPriceLak'
+        tax_profile_id:
+          type: [string, 'null']
+          format: uuid
+        modifier_group_ids:
+          type: array
+          uniqueItems: true
+          items:
+            type: string
+            format: uuid
+        archived:
+          type: boolean
+    ModifierGroupDraft:
+      type: object
+      required: [name, min_select, max_select, options]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 120
+        min_select:
+          type: integer
+          minimum: 0
+          description: At most the number of active options.
+        max_select:
+          type: integer
+          minimum: 0
+          description: At least min_select and at most the number of supplied options.
+        options:
+          type: array
+          description: Array order controls display order. Omitted existing options become inactive.
+          items:
+            type: object
+            additionalProperties: false
+            required: [id, name, price_delta_lak, active]
+            properties:
+              id:
+                type: string
+                format: uuid
+              name:
+                type: string
+                minLength: 1
+                maxLength: 120
+              price_delta_lak:
+                type: integer
+                minimum: -9007199254740991
+                maximum: 9007199254740991
+              active:
+                type: boolean
+    TaxProfileDraft:
+      type: object
+      required: [name, rate_bps, inclusive, rounding_policy]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 120
+        rate_bps:
+          type: integer
+          format: int32
+          minimum: 0
+        inclusive:
+          type: boolean
+        rounding_policy:
+          type: string
+          minLength: 1
+          maxLength: 80
+    BranchProductSettings:
+      type: object
+      required: [version, price_override_lak, available]
+      properties:
+        version:
+          type: integer
+          minimum: 0
+          description: Zero before branch-specific settings are first saved.
+        price_override_lak:
+          oneOf:
+            - $ref: '#/components/schemas/CatalogPriceLak'
+            - type: 'null'
+        available:
+          type: boolean
+    BranchPriceDraft:
+      oneOf:
+        - type: object
+          additionalProperties: false
+          required: [kind]
+          properties:
+            kind:
+              const: base
+        - type: object
+          additionalProperties: false
+          required: [kind, price_lak]
+          properties:
+            kind:
+              const: override
+            price_lak:
+              $ref: '#/components/schemas/CatalogPriceLak'
+    BranchAvailabilityDraft:
+      type: object
+      additionalProperties: false
+      required: [available]
+      properties:
+        available:
+          type: boolean
+    EditStationRoute:
+      type: object
+      additionalProperties: false
+      required: [command_id, target_id, expected_version, target, route]
+      properties:
+        command_id:
+          type: string
+          format: uuid
+        target_id:
+          type: string
+          format: uuid
+        expected_version:
+          type: integer
+          minimum: 0
+          description: Zero creates branch route settings.
+        target:
+          enum: [category, product]
+        route:
+          oneOf:
+            - type: object
+              additionalProperties: false
+              required: [kind, station_id]
+              properties:
+                kind:
+                  const: station
+                station_id:
+                  type: string
+                  format: uuid
+            - type: object
+              additionalProperties: false
+              required: [kind]
+              properties:
+                kind:
+                  enum: [no_production, inherit_category]
+              description: Only product routes may inherit their category.
+    StationRouteSettings:
+      type: object
+      required: [stations, category_routes, product_routes]
+      properties:
+        stations:
+          type: array
+          items:
+            allOf:
+              - $ref: '#/components/schemas/CatalogSavedResource'
+              - required: [name, active]
+                properties:
+                  name:
+                    type: string
+                  active:
+                    type: boolean
+        category_routes:
+          type: array
+          items:
+            $ref: '#/components/schemas/StationRouteRow'
+        product_routes:
+          type: array
+          items:
+            allOf:
+              - $ref: '#/components/schemas/StationRouteRow'
+              - required: [inherit_category]
+                properties:
+                  inherit_category:
+                    type: boolean
+    StationRouteRow:
+      type: object
+      required: [target_id, station_id, production_required, version]
+      properties:
+        target_id:
+          type: string
+          format: uuid
+        station_id:
+          type: [string, 'null']
+          format: uuid
+        production_required:
+          type: boolean
+        version:
+          type: integer
+          minimum: 1
+    CreateCategory:
+      type: object
+      additionalProperties: false
+      required: [command_id, id, data]
+      properties:
+        command_id:
+          type: string
+          format: uuid
+        id:
+          type: string
+          format: uuid
+        data:
+          $ref: '#/components/schemas/CategoryDraft'
+    EditCategory:
+      type: object
+      additionalProperties: false
+      required: [command_id, expected_version, data]
+      properties:
+        command_id:
+          type: string
+          format: uuid
+        expected_version:
+          type: integer
+          minimum: 1
+        data:
+          $ref: '#/components/schemas/CategoryDraft'
+    CategorySettings:
+      allOf:
+        - $ref: '#/components/schemas/CategoryDraft'
+        - $ref: '#/components/schemas/CatalogSavedResource'
+    CategorySettingsPage:
+      allOf:
+        - $ref: '#/components/schemas/CatalogPage'
+        - properties:
+            items:
+              type: array
+              items:
+                $ref: '#/components/schemas/CategorySettings'
+    CreateProduct:
+      type: object
+      additionalProperties: false
+      required: [command_id, id, data]
+      properties:
+        command_id:
+          type: string
+          format: uuid
+        id:
+          type: string
+          format: uuid
+        data:
+          $ref: '#/components/schemas/ProductDraft'
+    EditProduct:
+      type: object
+      additionalProperties: false
+      required: [command_id, expected_version, data]
+      properties:
+        command_id:
+          type: string
+          format: uuid
+        expected_version:
+          type: integer
+          minimum: 1
+        data:
+          $ref: '#/components/schemas/ProductDraft'
+    ProductSettings:
+      allOf:
+        - $ref: '#/components/schemas/ProductDraft'
+        - $ref: '#/components/schemas/CatalogSavedResource'
+        - required: [branch]
+          properties:
+            branch:
+              $ref: '#/components/schemas/BranchProductSettings'
+
+    ProductSettingsPage:
+      allOf:
+        - $ref: '#/components/schemas/CatalogPage'
+        - properties:
+            items:
+              type: array
+              items:
+                $ref: '#/components/schemas/ProductSettings'
+    CreateModifierGroup:
+      type: object
+      additionalProperties: false
+      required: [command_id, id, data]
+      properties:
+        command_id:
+          type: string
+          format: uuid
+        id:
+          type: string
+          format: uuid
+        data:
+          $ref: '#/components/schemas/ModifierGroupDraft'
+    EditModifierGroup:
+      type: object
+      additionalProperties: false
+      required: [command_id, expected_version, data]
+      properties:
+        command_id:
+          type: string
+          format: uuid
+        expected_version:
+          type: integer
+          minimum: 1
+        data:
+          $ref: '#/components/schemas/ModifierGroupDraft'
+    ModifierGroupSettings:
+      allOf:
+        - $ref: '#/components/schemas/ModifierGroupDraft'
+        - $ref: '#/components/schemas/CatalogSavedResource'
+    ModifierGroupSettingsPage:
+      allOf:
+        - $ref: '#/components/schemas/CatalogPage'
+        - properties:
+            items:
+              type: array
+              items:
+                $ref: '#/components/schemas/ModifierGroupSettings'
+    CreateTaxProfile:
+      type: object
+      additionalProperties: false
+      required: [command_id, id, data]
+      properties:
+        command_id:
+          type: string
+          format: uuid
+        id:
+          type: string
+          format: uuid
+        data:
+          $ref: '#/components/schemas/TaxProfileDraft'
+    EditTaxProfile:
+      type: object
+      additionalProperties: false
+      required: [command_id, expected_version, data]
+      properties:
+        command_id:
+          type: string
+          format: uuid
+        expected_version:
+          type: integer
+          minimum: 1
+        data:
+          $ref: '#/components/schemas/TaxProfileDraft'
+    TaxProfileSettings:
+      allOf:
+        - $ref: '#/components/schemas/TaxProfileDraft'
+        - $ref: '#/components/schemas/CatalogSavedResource'
+    TaxProfileSettingsPage:
+      allOf:
+        - $ref: '#/components/schemas/CatalogPage'
+        - properties:
+            items:
+              type: array
+              items:
+                $ref: '#/components/schemas/TaxProfileSettings'
+    EditBranchPrice:
+      type: object
+      additionalProperties: false
+      required: [command_id, expected_version, data]
+      properties:
+        command_id:
+          type: string
+          format: uuid
+        expected_version:
+          type: integer
+          minimum: 0
+        data:
+          $ref: '#/components/schemas/BranchPriceDraft'
+    EditBranchAvailability:
+      type: object
+      additionalProperties: false
+      required: [command_id, expected_version, data]
+      properties:
+        command_id:
+          type: string
+          format: uuid
+        expected_version:
+          type: integer
+          minimum: 0
+        data:
+          $ref: '#/components/schemas/BranchAvailabilityDraft'
+    SalesCatalog:
+      type: object
+      required: [tenant_id, store_id, catalog_version, routing_version, cursor, permission_epoch, currency, categories, products, modifier_groups, tax_profiles]
+      properties:
+        tenant_id:
+          type: string
+          format: uuid
+        store_id:
+          type: string
+          format: uuid
+        catalog_version:
+          type: integer
+          minimum: 1
+        routing_version:
+          type: integer
+          minimum: 1
+        cursor:
+          type: integer
+          minimum: 0
+          description: The store stream high-water mark visible in the same database snapshot.
+        permission_epoch:
+          type: integer
+          minimum: 1
+        currency:
+          const: LAK
+        categories:
+          type: array
+          items:
+            type: object
+            required: [id, name, sort_order, version]
+            properties:
+              id:
+                type: string
+                format: uuid
+              name:
+                type: string
+              sort_order:
+                type: integer
+              version:
+                type: integer
+                minimum: 1
+        products:
+          type: array
+          items:
+            $ref: '#/components/schemas/SalesCatalogProduct'
+        modifier_groups:
+          type: array
+          items:
+            $ref: '#/components/schemas/SalesModifierGroup'
+        tax_profiles:
+          type: array
+          items:
+            $ref: '#/components/schemas/SalesTaxProfile'
+    SalesCatalogProduct:
+      type: object
+      required: [id, category_id, name, sku, barcode, image_key, effective_base_price_lak, available, version, store_version, tax_profile_id, modifier_group_ids, route]
+      properties:
+        id:
+          type: string
+          format: uuid
+        category_id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        sku:
+          type: string
+        barcode:
+          type: [string, 'null']
+        image_key:
+          type: [string, 'null']
+          description: The private media reference.
+        effective_base_price_lak:
+          type: integer
+          minimum: 0
+          maximum: 9007199254740991
+        available:
+          type: boolean
+        version:
+          type: integer
+          minimum: 1
+        store_version:
+          type: integer
+          minimum: 0
+        tax_profile_id:
+          type: [string, 'null']
+          format: uuid
+        modifier_group_ids:
+          type: array
+          items:
+            type: string
+            format: uuid
+        route:
+          $ref: '#/components/schemas/SalesRoute'
+    SalesRoute:
+      oneOf:
+        - type: object
+          required: [kind, version, station_id, target_seconds]
+          properties:
+            kind:
+              const: station
+            version:
+              type: integer
+              minimum: 1
+            station_id:
+              type: string
+              format: uuid
+            target_seconds:
+              type: integer
+              minimum: 1
+        - type: object
+          required: [kind, version]
+          properties:
+            kind:
+              enum: [no_production, unconfigured]
+            version:
+              type: integer
+              minimum: 1
+    SalesModifierGroup:
+      type: object
+      required: [id, name, min_select, max_select, version, options]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        min_select:
+          type: integer
+          minimum: 0
+        max_select:
+          type: integer
+          minimum: 0
+        version:
+          type: integer
+          minimum: 1
+        options:
+          type: array
+          items:
+            type: object
+            required: [id, name, price_delta_lak]
+            properties:
+              id:
+                type: string
+                format: uuid
+              name:
+                type: string
+              price_delta_lak:
+                type: integer
+                minimum: -9007199254740991
+                maximum: 9007199254740991
+    SalesTaxProfile:
+      type: object
+      required: [id, name, rate_bps, inclusive, rounding_policy, version]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        rate_bps:
+          type: integer
+          minimum: 0
+        inclusive:
+          type: boolean
+        rounding_policy:
+          type: string
+        version:
+          type: integer
+          minimum: 1
     ApprovalPayloadHash:
       type: string
       pattern: '^[0-9a-f]{64}$'
@@ -1322,6 +2583,38 @@ components:
           type: string
           format: uuid
   responses:
+    CatalogSaved:
+      description: Committed resource ID and version. A matching retry returns the same receipt.
+      content:
+        application/json:
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/CatalogEnvelope'
+              - properties:
+                  data:
+                    $ref: '#/components/schemas/CatalogSavedResource'
+    CatalogError:
+      description: Invalid input, session, permission, resource state or catalog dependency.
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [error, request_id]
+            properties:
+              request_id:
+                type: string
+                format: uuid
+              error:
+                type: object
+                required: [code, message_key, details]
+                properties:
+                  code:
+                    enum: [INVALID_REQUEST, INVALID_CREDENTIAL, PERMISSION_DENIED, REAUTHENTICATION_REQUIRED, IDEMPOTENCY_CONFLICT, RESOURCE_NOT_FOUND, VERSION_CONFLICT, PRICE_CHANGED, ROUTE_CHANGED, PRODUCT_UNAVAILABLE, BUSINESS_RULE_VIOLATION, TEMPORARY_UNAVAILABLE]
+                  message_key:
+                    type: string
+                  details:
+                    type: array
+                    maxItems: 0
     ApprovalReceipt:
       description: Identifier of the recorded approval request or decision.
       content:
