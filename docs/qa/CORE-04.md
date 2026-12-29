@@ -1,6 +1,6 @@
 # CORE-04 catalog and sale snapshots
 
-**Status REVIEW.** CORE-04 is stacked on verified CORE-03 at `8d157468ecad366fbec317c880f844f569a171d7` and uses CORE-01's PostgreSQL isolation and catalog tables. The Blueprint is unchanged. [Blueprint](../blueprint/POS_Master_Blueprint_v1.0.md) · [PR #11](https://github.com/tay1862/pos-platform/pull/11)
+**Status VERIFIED.** CORE-04 is stacked on verified CORE-03 at `8d157468ecad366fbec317c880f844f569a171d7` and uses CORE-01's PostgreSQL isolation and catalog tables. The Blueprint is unchanged. [Blueprint](../blueprint/POS_Master_Blueprint_v1.0.md) · [PR #11](https://github.com/tay1862/pos-platform/pull/11)
 
 ## Delivered and demonstrated
 
@@ -25,7 +25,9 @@ Local source `fc6ca76b8524e51ff20e8cec82b654ff28501879` was tested with a clean 
 
 ## Independent review and hosted CI
 
-Independent review requested corrections on `aa5e4ab501f33c39ef65c3fe85f5454c4bc1d589` for concurrent station deactivation and retained JSON-safe money bounds. The reviewer approved `fc6ca76b8524e51ff20e8cec82b654ff28501879` after the fixes and independently checked the amount boundaries and retained rows. The [corrected candidate's Foundation CI](https://github.com/tay1862/pos-platform/actions/runs/52306610170) passed server-and-contracts, flutter-linux and security. GitHub canceled the iOS simulator job after its hosted macOS runner could not acquire the job. The same job was requested again on the corrected commit.
+Independent review requested corrections on `aa5e4ab501f33c39ef65c3fe85f5454c4bc1d589` for concurrent station deactivation and retained JSON-safe money bounds. The reviewer approved `fc6ca76b8524e51ff20e8cec82b654ff28501879` after the fixes and independently checked the amount boundaries and retained rows. GitHub canceled the original iOS simulator job and its retry because a hosted macOS runner did not acquire the job. [Corrected candidate's first two attempts](https://github.com/tay1862/pos-platform/actions/runs/52306610170)
+
+All four hosted jobs passed on `1b58f29fbc3e0ec55598105a4d37b2932c2cac0a`, including the iOS simulator. That commit changes only four engineering and QA documents. Git shows no differences outside `docs/` from the independently approved implementation. The hosted test merge tree matches the evidence commit. [Passing Foundation CI](https://github.com/tay1862/pos-platform/actions/runs/52309646876)
 
 ## Implementation and remaining gates
 
