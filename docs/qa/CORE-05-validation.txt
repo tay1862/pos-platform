@@ -1,0 +1,72 @@
+fa1af965d92a15b5d91e3cb82fa1808f06dfcb57
+Formatted 11 files (0 changed) in 0.13 seconds.
+Resolving dependencies...
+Downloading packages...
+  material_color_utilities 0.13.0 (0.13.1 available)
+  test_api 0.7.14 (0.7.16 available)
+  vector_math 2.4.3 (2.4.4 available)
+Got dependencies!
+3 packages have newer versions incompatible with dependency constraints.
+Try `flutter pub outdated` for more information.
+Analyzing mobile...
+No issues found! (ran in 6.7s)
+00:00 +0: loading /workspace/pos-platform-mobile-auth/apps/mobile/test/widget_test.dart
+00:00 +0: /workspace/pos-platform-mobile-auth/apps/mobile/test/widget_test.dart: (setUpAll)
+00:00 +0: /workspace/pos-platform-mobile-auth/apps/mobile/test/widget_test.dart: real application session restores the prior native draft
+00:00 +1: /workspace/pos-platform-mobile-auth/apps/mobile/test/widget_test.dart: QA fixture switch survives reopening without losing draft
+00:00 +2: /workspace/pos-platform-mobile-auth/apps/mobile/test/widget_test.dart: Entry point shows the recovered cached Lao Sales snapshot
+00:01 +3: /workspace/pos-platform-mobile-auth/apps/mobile/test/widget_test.dart: (tearDownAll)
+00:01 +3: loading /workspace/pos-platform-mobile-auth/apps/mobile/test/device_api_test.dart
+00:02 +3: /workspace/pos-platform-mobile-auth/apps/mobile/test/device_api_test.dart: device API requires an HTTPS origin with no credentials or path
+00:02 +4: /workspace/pos-platform-mobile-auth/apps/mobile/test/device_api_test.dart: a refused connection reports a refresh that was never sent
+00:02 +5: /workspace/pos-platform-mobile-auth/apps/mobile/test/device_api_test.dart: device auth uses the real TLS transport and exact API headers and bodies
+00:03 +6: loading /workspace/pos-platform-mobile-auth/apps/mobile/test/device_session_test.dart
+00:04 +6: /workspace/pos-platform-mobile-auth/apps/mobile/test/device_session_test.dart: activation stores refresh, restart locks, and unlock uses the current role
+00:04 +7: /workspace/pos-platform-mobile-auth/apps/mobile/test/device_session_test.dart: unreachable server keeps it locked and an explicit revocation clears login
+00:04 +8: /workspace/pos-platform-mobile-auth/apps/mobile/test/device_session_test.dart: locking during activation keeps the completed session behind the lock
+00:04 +9: /workspace/pos-platform-mobile-auth/apps/mobile/test/device_session_test.dart: a refresh for a different device cannot open the workspace
+00:04 +10: /workspace/pos-platform-mobile-auth/apps/mobile/test/device_session_test.dart: logout from the workspace survives a restart before revocation
+00:04 +11: /workspace/pos-platform-mobile-auth/apps/mobile/test/device_session_test.dart: logout from the PIN screen survives a restart before revocation
+00:04 +12: /workspace/pos-platform-mobile-auth/apps/mobile/test/device_session_test.dart: unavailable during refresh preserves recovery on restart
+00:04 +13: /workspace/pos-platform-mobile-auth/apps/mobile/test/device_session_test.dart: malformedResponse during refresh preserves recovery on restart
+00:04 +14: /workspace/pos-platform-mobile-auth/apps/mobile/test/device_session_test.dart: a failed secure write after rotation never retries the consumed refresh
+00:04 +15: /workspace/pos-platform-mobile-auth/apps/mobile/test/device_session_test.dart: access expiry includes network and PIN verification time
+00:04 +16: /workspace/pos-platform-mobile-auth/apps/mobile/test/device_session_test.dart: secure record is device-oriented and isolated by HTTPS origin
+00:04 +17: /workspace/pos-platform-mobile-auth/apps/mobile/test/device_session_test.dart: Kitchen opens from its own device identity and locks after idle
+00:06 +18: /workspace/pos-platform-mobile-auth/apps/mobile/test/device_session_test.dart: workspace lock uses only the remaining access time
+00:06 +19: loading /workspace/pos-platform-mobile-auth/apps/mobile/test/local_performance_test.dart
+00:06 +19: /workspace/pos-platform-mobile-auth/apps/mobile/test/local_performance_test.dart: bounded nearest-rank timing and actual sample count
+00:06 +20: /workspace/pos-platform-mobile-auth/apps/mobile/test/local_performance_test.dart: disabled probe records nothing
+00:06 +21: All tests passed!
+Source commit fa1af965d92a15b5d91e3cb82fa1808f06dfcb57
+pg_ctl (PostgreSQL) 17.12 (Debian 17.12-1.pgdg13+1)
+sqlx-cli 0.9.1
+00:00 +0: loading /workspace/pos-platform-mobile-auth/apps/mobile/test/.core05_live_auth_test.dart
+00:00 +0: Flutter uses live PostgreSQL-backed Rust device activation and PIN sessions
+00:01 +1: All tests passed!
+PASS actual Flutter HTTPS, Caddy, Rust and PostgreSQL activation, PIN verification and session revocation
+
+Native checkpoint independently approved at fa1af965d92a15b5d91e3cb82fa1808f06dfcb57.
+The reviewer reran both interruption cases with locked dependencies.
+GitHub Actions run 52428146827, source fa1af965d92a15b5d91e3cb82fa1808f06dfcb57
+GitHub test merge a2adcaf651b48025563ec890154573adb0ddbd97
+Matching source and test merge tree 9b9ab02a13f296fae1f6e224ffa578b05a7831dc
+PASS flutter-linux job 162180695246
+PASS security job 162180695627
+PASS ios-simulator job 162180695657
+PASS server-and-contracts job 162180695741
+
+Owner Web checkpoint at 980d8196866ee74857c9cebf2a11bddf4e53917c
+PASS connected release web build and Wasm dry compilation
+PASS all 7 Back Office Flutter widget tests
+PASS independent exact Git archive with all 7 Back Office Flutter widget tests, contracts and actionlint
+PASS exact PostgreSQL 17.12 Owner selection rejects session expiry during its family lock wait
+PASS actual Chromium WebAuthn, HttpOnly Secure Strict cookies, cross-origin denial and cookie-free logout retry
+PASS actual Chromium compiled Dart gateway recognizes lost logout acknowledgment and restores the retry marker after same-tab navigation
+GitHub Actions run 52486136253, source 980d8196866ee74857c9cebf2a11bddf4e53917c
+PASS ios-simulator job 162372488598
+PASS security job 162372488915
+PASS flutter-linux job 162372488982
+PASS server-and-contracts job 162372489021
+Antigravity's independent cross-test for the same source reports 67 Flutter passes across five packages and approval of the implemented checkpoint.
+https://github.com/tay1862/pos-platform/pull/12#issuecomment-8182047996

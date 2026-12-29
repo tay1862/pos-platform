@@ -603,18 +603,64 @@ paths:
           $ref: '#/components/responses/OwnerAuthError'
         '503':
           $ref: '#/components/responses/OwnerAuthError'
+  /v1/stores:
+    get:
+      operationId: listOwnerStores
+      summary: List active branch assignments of the authenticated Owner
+      description: The list can be read before selecting a branch. A continuation supplies both IDs returned by the previous page.
+      security:
+        - ownerWeb: []
+      parameters:
+        - name: after_tenant_id
+          in: query
+          schema:
+            type: string
+            format: uuid
+        - name: after_store_id
+          in: query
+          schema:
+            type: string
+            format: uuid
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 25
+      responses:
+        '200':
+          description: The current Owner's active store assignments.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, request_id]
+                properties:
+                  data:
+                    $ref: '#/components/schemas/OwnerStorePage'
+                  request_id:
+                    type: string
+                    format: uuid
+        '400':
+          $ref: '#/components/responses/OwnerAuthError'
+        '401':
+          $ref: '#/components/responses/OwnerAuthError'
+        '503':
+          $ref: '#/components/responses/OwnerAuthError'
   /v1/auth/logout:
     post:
       operationId: revokeCurrentSession
       summary: Revoke the native session family or the current Owner web session
-      description: Cookie-backed logout requires the configured exact Origin and expires the cookie.
+      description: Browser logout requires the configured exact Origin and clears both Owner cookies. A retry can succeed with no cookies or a lone stale access cookie. Native logout requires its device credential.
       security:
         - nativeDevice: []
         - ownerWeb: []
         - ownerRefresh: []
+        - {}
       responses:
         '200':
-          description: The native family or current web session was revoked.
+          description: The session was revoked or the exact-origin browser request had no active session for the supplied access cookie.
           headers:
             Set-Cookie:
               description: Browser logout clears both Owner cookies.
@@ -2380,6 +2426,37 @@ components:
           type: object
         type:
           const: public-key
+    OwnerStoreCursor:
+      type: object
+      required: [tenant_id, store_id]
+      properties:
+        tenant_id:
+          type: string
+          format: uuid
+        store_id:
+          type: string
+          format: uuid
+    OwnerStorePage:
+      type: object
+      required: [items, next]
+      properties:
+        items:
+          type: array
+          maxItems: 100
+          items:
+            allOf:
+              - $ref: '#/components/schemas/OwnerStoreCursor'
+              - type: object
+                required: [tenant_name, store_name]
+                properties:
+                  tenant_name:
+                    type: string
+                  store_name:
+                    type: string
+        next:
+          oneOf:
+            - $ref: '#/components/schemas/OwnerStoreCursor'
+            - type: 'null'
     OwnerIdentity:
       type: object
       additionalProperties: false

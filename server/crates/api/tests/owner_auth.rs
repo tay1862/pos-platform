@@ -1,6 +1,7 @@
 use std::{
     env,
     sync::{Arc, Mutex},
+    time::Duration,
 };
 
 use argon2::{Argon2, password_hash::PasswordHasher};
@@ -36,6 +37,7 @@ const VERIFY: &str = "/v1/auth/mfa/verify";
 const LOGOUT: &str = "/v1/auth/logout";
 const ME: &str = "/v1/me";
 const SELECT_STORE: &str = "/v1/auth/select-store";
+const STORES: &str = "/v1/stores";
 const REFRESH: &str = "/v1/auth/refresh";
 const ACTIVATE: &str = "/v1/auth/activate";
 const ACTIVATION_CODES: &str = "/v1/activation-codes";
@@ -592,6 +594,8 @@ async fn exercise_scope_and_rotation(app: &Router, admin: &PgPool, user: Uuid, s
     );
     let (tenant, store, member) = seed_store(admin, user, "OWNER").await;
     let (other_tenant, other_store, _) = seed_store(admin, user, "STAFF").await;
+    exercise_store_choices(app, admin, user, access, (tenant, store)).await;
+    exercise_expiry_during_selection(app, admin, access, (tenant, store)).await;
     for (candidate_tenant, candidate_store) in [(other_tenant, other_store), (tenant, other_store)]
     {
         let denied = send(
@@ -706,6 +710,8 @@ async fn exercise_scope_and_rotation(app: &Router, admin: &PgPool, user: Uuid, s
             .status,
         StatusCode::UNAUTHORIZED
     );
+    assert_stale_access_clears(app, access).await;
+    assert_stale_access_clears(app, "__Host-pos-owner=malformed-test-value").await;
     for origin in [None, Some(OTHER_ORIGIN)] {
         assert_eq!(
             send(
@@ -736,6 +742,12 @@ async fn exercise_scope_and_rotation(app: &Router, admin: &PgPool, user: Uuid, s
     let current_refresh = read_cookie(&rotated, "__Host-pos-owner-refresh", None);
     assert_ne!(access, current_access);
     assert_ne!(refresh, current_refresh);
+    let old_hash = OpaqueToken::parse(access.split_once('=').unwrap().1)
+        .unwrap()
+        .hash();
+    sqlx::query("UPDATE pos_private.owner_web_sessions SET expires_at = now() + INTERVAL '10 minutes' WHERE token_hash = $1")
+        .bind(old_hash.as_slice()).execute(admin).await.unwrap();
+    assert_stale_access_clears(app, access).await;
     let expiry_after_rotation: String = sqlx::query_scalar(
         "SELECT expires_at::text FROM pos_private.owner_web_families WHERE user_id = $1",
     )
@@ -754,6 +766,7 @@ async fn exercise_scope_and_rotation(app: &Router, admin: &PgPool, user: Uuid, s
     )
     .await;
     assert_eq!(reidentified.body["data"], current_scope);
+    println!("PASS stale lone Owner access cookies clear and preserve the current session family");
 
     let still_stale = send(
         app,
@@ -795,6 +808,200 @@ async fn exercise_scope_and_rotation(app: &Router, admin: &PgPool, user: Uuid, s
     );
 }
 
+async fn assert_stale_access_clears(app: &Router, access: &str) {
+    let denied = send(
+        app,
+        Method::POST,
+        LOGOUT,
+        Some(OTHER_ORIGIN),
+        Some(access),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(denied.status, StatusCode::UNAUTHORIZED);
+    assert!(!denied.headers.contains_key(header::SET_COOKIE));
+
+    let cleared = send(
+        app,
+        Method::POST,
+        LOGOUT,
+        Some(ORIGIN),
+        Some(access),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(cleared.status, StatusCode::OK, "{}", cleared.body);
+    assert_eq!(cleared.body["data"], json!({"status":"logged_out"}));
+    assert_eq!(
+        read_cookie(&cleared, "__Host-pos-owner", Some(0)),
+        "__Host-pos-owner="
+    );
+    assert_eq!(
+        read_cookie(&cleared, "__Host-pos-owner-refresh", Some(0)),
+        "__Host-pos-owner-refresh="
+    );
+}
+
+async fn exercise_expiry_during_selection(
+    app: &Router,
+    admin: &PgPool,
+    access: &str,
+    target: (Uuid, Uuid),
+) {
+    let token = OpaqueToken::parse(access.split_once('=').unwrap().1).unwrap();
+    let hash = token.hash();
+    let expiry: String = sqlx::query_scalar(
+        "SELECT expires_at::text FROM pos_private.owner_web_sessions WHERE token_hash = $1",
+    )
+    .bind(hash.as_slice())
+    .fetch_one(admin)
+    .await
+    .unwrap();
+    let mut blocker = admin.begin().await.unwrap();
+    sqlx::query(
+        "SELECT id FROM pos_private.owner_web_families
+         WHERE id = (SELECT family_id FROM pos_private.owner_web_sessions WHERE token_hash = $1)
+         FOR UPDATE",
+    )
+    .bind(hash.as_slice())
+    .execute(blocker.as_mut())
+    .await
+    .unwrap();
+    let select = send(
+        app,
+        Method::POST,
+        SELECT_STORE,
+        Some(ORIGIN),
+        Some(access),
+        json!({"tenant_id":target.0,"store_id":target.1}),
+    );
+    let expire_after_waiting = async {
+        tokio::time::timeout(Duration::from_secs(4), async {
+            loop {
+                let waiting: bool = sqlx::query_scalar(
+                    "SELECT EXISTS(SELECT 1 FROM pg_stat_activity WHERE datname = current_database()
+                     AND wait_event_type = 'Lock' AND query = $1)",
+                )
+                .bind("SELECT id FROM pos_private.owner_web_families WHERE id = $1 FOR UPDATE")
+                .fetch_one(admin)
+                .await
+                .unwrap();
+                if waiting {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .expect("selection waited on its session family lock");
+        sqlx::query(
+            "UPDATE pos_private.owner_web_sessions SET expires_at = clock_timestamp()
+             WHERE token_hash = $1",
+        )
+        .bind(hash.as_slice())
+        .execute(blocker.as_mut())
+        .await
+        .unwrap();
+        blocker.commit().await.unwrap();
+    };
+    let (reply, ()) = tokio::join!(select, expire_after_waiting);
+    assert_eq!(reply.status, StatusCode::UNAUTHORIZED, "{}", reply.body);
+
+    sqlx::query(
+        "UPDATE pos_private.owner_web_sessions SET expires_at = $2::text::timestamptz
+         WHERE token_hash = $1",
+    )
+    .bind(hash.as_slice())
+    .bind(expiry)
+    .execute(admin)
+    .await
+    .unwrap();
+    let identity = send(app, Method::GET, ME, None, Some(access), Value::Null).await;
+    assert_eq!(identity.status, StatusCode::OK, "{}", identity.body);
+    assert_eq!(identity.body["data"]["status"], "store_selection_required");
+    println!("PASS Owner selection rejects session expiry during PostgreSQL family lock wait");
+}
+
+async fn exercise_store_choices(
+    app: &Router,
+    admin: &PgPool,
+    user: Uuid,
+    access: &str,
+    first: (Uuid, Uuid),
+) {
+    let (second_tenant, second_store, _) = seed_store(admin, user, "OWNER").await;
+    let (inactive_tenant, inactive_store, _) = seed_store(admin, user, "OWNER").await;
+    sqlx::query("UPDATE pos.stores SET status = 'INACTIVE' WHERE (tenant_id,id) = ($1,$2)")
+        .bind(inactive_tenant)
+        .bind(inactive_store)
+        .execute(admin)
+        .await
+        .unwrap();
+    assert_eq!(
+        send(app, Method::GET, STORES, None, None, Value::Null)
+            .await
+            .status,
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(
+        send(
+            app,
+            Method::GET,
+            STORES,
+            Some(OTHER_ORIGIN),
+            Some(access),
+            Value::Null
+        )
+        .await
+        .status,
+        StatusCode::UNAUTHORIZED
+    );
+    let incomplete = format!("{STORES}?after_tenant_id={}", first.0);
+    assert_eq!(
+        send(
+            app,
+            Method::GET,
+            &incomplete,
+            None,
+            Some(access),
+            Value::Null
+        )
+        .await
+        .status,
+        StatusCode::BAD_REQUEST
+    );
+    let mut expected = [first, (second_tenant, second_store)];
+    expected.sort_unstable();
+    let page = send(
+        app,
+        Method::GET,
+        "/v1/stores?limit=1",
+        None,
+        Some(access),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(page.status, StatusCode::OK, "{}", page.body);
+    let (tenant_id, store_id) = expected[0];
+    assert_eq!(
+        page.body["data"],
+        json!({
+            "items":[{"tenant_id":tenant_id,"store_id":store_id,
+                      "tenant_name":"Synthetic tenant","store_name":"Synthetic store"}],
+            "next":{"tenant_id":tenant_id,"store_id":store_id},
+        })
+    );
+    let next = format!("{STORES}?limit=1&after_tenant_id={tenant_id}&after_store_id={store_id}");
+    let remaining = send(app, Method::GET, &next, None, Some(access), Value::Null).await;
+    assert_eq!(remaining.status, StatusCode::OK, "{}", remaining.body);
+    assert_eq!(
+        remaining.body["data"]["items"][0]["store_id"],
+        json!(expected[1].1)
+    );
+    assert_eq!(remaining.body["data"]["items"].as_array().unwrap().len(), 1);
+    assert_eq!(remaining.body["data"]["next"], Value::Null);
+}
+
 async fn owner_sign_in(app: &Router, key: &mut SoftPasskey, password: &str) -> Reply {
     let challenge = post(app, LOGIN, json!({"email":EMAIL,"password":password})).await;
     assert_eq!(challenge.status, StatusCode::OK, "{}", challenge.body);
@@ -826,6 +1033,13 @@ async fn exercise_recovery(
     owner: Uuid,
     key: &mut SoftPasskey,
 ) {
+    let memberships =
+        "SELECT tenant_id,id FROM pos.memberships WHERE user_id = $1 ORDER BY tenant_id,id";
+    let prior_memberships: Vec<(Uuid, Uuid)> = sqlx::query_as(memberships)
+        .bind(owner)
+        .fetch_all(admin)
+        .await
+        .unwrap();
     sqlx::query("UPDATE pos_private.owner_auth_limits SET window_end = now() - INTERVAL '1 second' WHERE kind = 'login_email'")
         .execute(admin).await.unwrap();
     let original = owner_sign_in(app, key, PASSWORD).await;
@@ -1019,16 +1233,20 @@ async fn exercise_recovery(
     let new_access = read_cookie(&reset, "__Host-pos-owner", Some(900));
     let identity = send(app, Method::GET, ME, None, Some(new_access), Value::Null).await;
     assert_eq!(identity.body["data"]["user_id"], json!(owner));
-    let (version, memberships): (i64, i64) = sqlx::query_as(
-        "SELECT credential_version, (SELECT count(*) FROM pos.memberships WHERE user_id = $1)
-         FROM pos.owner_credentials WHERE user_id = $1",
+    let version: i64 = sqlx::query_scalar(
+        "SELECT credential_version FROM pos.owner_credentials WHERE user_id = $1",
     )
     .bind(owner)
     .fetch_one(admin)
     .await
     .unwrap();
+    let retained_memberships: Vec<(Uuid, Uuid)> = sqlx::query_as(memberships)
+        .bind(owner)
+        .fetch_all(admin)
+        .await
+        .unwrap();
     assert_eq!(version, 2);
-    assert_eq!(memberships, 2);
+    assert_eq!(retained_memberships, prior_memberships);
     let recovered: i64 = sqlx::query_scalar("SELECT count(*) FROM pos_private.owner_auth_events WHERE user_id = $1 AND action = 'RECOVERY_COMPLETED'")
         .bind(owner).fetch_one(admin).await.unwrap();
     assert_eq!(recovered, 1);
@@ -1254,7 +1472,7 @@ async fn owner_passkey_sessions_devices_and_two_proof_recovery() {
         "{}",
         second_session.body
     );
-    let owner_refresh = read_cookie(&second_session, "__Host-pos-owner-refresh", Some(2_592_000));
+    read_cookie(&second_session, "__Host-pos-owner-refresh", Some(2_592_000));
     let header = second_session.headers[header::SET_COOKIE].to_str().unwrap();
     assert!(header.starts_with("__Host-pos-owner="));
     for flag in [
@@ -1290,7 +1508,7 @@ async fn owner_passkey_sessions_devices_and_two_proof_recovery() {
         Method::POST,
         LOGOUT,
         Some(ORIGIN),
-        Some(owner_refresh),
+        Some(cookie),
         Value::Null,
     )
     .await;
@@ -1307,6 +1525,7 @@ async fn owner_passkey_sessions_devices_and_two_proof_recovery() {
             .status,
         StatusCode::UNAUTHORIZED
     );
+    assert_stale_access_clears(&app, cookie).await;
     let events: Vec<String> = sqlx::query_scalar(
         "SELECT action FROM pos_private.owner_auth_events WHERE user_id = $1 ORDER BY occurred_at",
     )

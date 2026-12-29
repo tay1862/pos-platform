@@ -195,7 +195,9 @@ try {
   await api('/v1/auth/logout', 200, {});
   assert.equal((await cdp('Network.getCookies', { urls: [origin] })).cookies.length, 0);
   await api('/v1/me', 401);
-  console.log('PASS in-browser same-site cross-origin denial and same-origin logout');
+  assert.equal((await api('/v1/auth/logout', 200, {})).status, 'logged_out');
+  assert.equal((await cdp('Network.getCookies', { urls: [origin] })).cookies.length, 0);
+  console.log('PASS in-browser cross-origin denial, same-origin logout and cookie-free retry');
 
   clientAddress = '198.51.100.32';
   assert.equal((await api('/v1/auth/login', 200, { email, password })).status, 'mfa_required');

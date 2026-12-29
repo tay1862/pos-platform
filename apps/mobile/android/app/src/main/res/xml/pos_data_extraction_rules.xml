@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="sharedpref" path="pos_device_credentials.xml" />
+        <exclude domain="sharedpref" path="FlutterSecureKeyStorage:pos_device_credentials.xml" />
+        <exclude domain="file" path="pos_device_session_revision" />
+    </cloud-backup>
+    <device-transfer>
+        <exclude domain="sharedpref" path="pos_device_credentials.xml" />
+        <exclude domain="sharedpref" path="FlutterSecureKeyStorage:pos_device_credentials.xml" />
+        <exclude domain="file" path="pos_device_session_revision" />
+    </device-transfer>
+</data-extraction-rules>
