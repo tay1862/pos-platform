@@ -27,6 +27,17 @@ OwnerGateway? createOwnerGateway() =>
     : null;
 
 final class _BrowserOwnerGateway implements OwnerGateway {
+  static const _signOutIntent = 'pos.owner.sign-out-pending.v1';
+
+  @override
+  bool get signOutPending {
+    try {
+      return browser.window.sessionStorage.getItem(_signOutIntent) != null;
+    } catch (_) {
+      throw const OwnerAuthFailure(OwnerAuthIssue.storageUnavailable);
+    }
+  }
+
   @override
   Future<OwnerIdentity> identity() async => _identity(await _request('/v1/me'));
 
@@ -136,8 +147,24 @@ final class _BrowserOwnerGateway implements OwnerGateway {
   );
 
   @override
-  Future<void> signOut() async =>
-      _expectStatus(await _request('/v1/auth/logout', body: {}), 'logged_out');
+  Future<void> signOut() async {
+    _writeSignOutIntent(true);
+    _expectStatus(await _request('/v1/auth/logout', body: {}), 'logged_out');
+    _writeSignOutIntent(false);
+  }
+
+  void _writeSignOutIntent(bool pending) {
+    try {
+      final storage = browser.window.sessionStorage;
+      if (pending) {
+        storage.setItem(_signOutIntent, '1');
+      } else {
+        storage.removeItem(_signOutIntent);
+      }
+    } catch (_) {
+      throw const OwnerAuthFailure(OwnerAuthIssue.storageUnavailable);
+    }
+  }
 
   Future<Map<String, Object?>> _request(
     String path, {

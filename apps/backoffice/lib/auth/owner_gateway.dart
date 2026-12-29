@@ -1,4 +1,11 @@
-enum OwnerAuthIssue { unauthorized, denied, unavailable, passkey, rateLimited }
+enum OwnerAuthIssue {
+  unauthorized,
+  denied,
+  unavailable,
+  storageUnavailable,
+  passkey,
+  rateLimited,
+}
 
 final class OwnerAuthFailure implements Exception {
   const OwnerAuthFailure(this.issue);
@@ -54,6 +61,7 @@ final class OwnerEnrollment {
 }
 
 abstract interface class OwnerGateway {
+  bool get signOutPending;
   Future<OwnerIdentity> identity();
   Future<OwnerLoginStep> signIn(String email, String password);
   Future<OwnerEnrollment> startEnrollment(OwnerSetup setup, String code);

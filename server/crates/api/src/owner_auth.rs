@@ -551,11 +551,17 @@ async fn logout(
     let credential = refresh
         .map(BrowserCredential::Refresh)
         .or_else(|| access.map(BrowserCredential::Access));
-    if let Some(credential) = credential {
+    if credential.is_some()
+        || (sessions.owner.is_some()
+            && headers.contains_key(header::ORIGIN)
+            && !headers.contains_key(header::AUTHORIZATION))
+    {
         let owner = sessions.owner.ok_or(AuthError::Rejected)?;
         check_origin(&headers, &owner, true)?;
         let request = Uuid::new_v4();
-        owner.logout(credential, request).await?;
+        if let Some(credential) = credential {
+            owner.logout(credential, request).await?;
+        }
         let mut response = success(
             request,
             Status {

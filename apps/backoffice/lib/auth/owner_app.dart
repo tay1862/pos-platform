@@ -14,6 +14,7 @@ enum _AccessStep {
   passkey,
   branches,
   office,
+  signOutPending,
 }
 
 class OwnerApp extends StatefulWidget {
@@ -30,6 +31,7 @@ class _OwnerAppState extends State<OwnerApp> {
   final _password = TextEditingController();
   final _code = TextEditingController();
   final _branches = <OwnerStore>[];
+  late final AppLifecycleListener _lifecycle;
   _AccessStep _step = _AccessStep.checking;
   Locale _locale = const Locale('lo');
   OwnerIdentity? _identity;
@@ -40,17 +42,27 @@ class _OwnerAppState extends State<OwnerApp> {
   OwnerAuthIssue? _failure;
   bool _busy = false;
   bool _enrolled = false;
+  bool _visible = true;
+  bool _scopeNeedsCheck = false;
+  bool _resumeWaiting = false;
+  int _visibilityVersion = 0;
 
   OwnerGateway get _gateway => widget.gateway!;
 
   @override
   void initState() {
     super.initState();
+    _lifecycle = AppLifecycleListener(
+      onHide: _hide,
+      onShow: _resume,
+      onResume: _resume,
+    );
     if (widget.gateway != null) unawaited(_run(_restore));
   }
 
   @override
   void dispose() {
+    _lifecycle.dispose();
     _email.dispose();
     _password.dispose();
     _code.dispose();
@@ -58,12 +70,37 @@ class _OwnerAppState extends State<OwnerApp> {
   }
 
   Future<void> _restore() async {
+    if (_gateway.signOutPending) {
+      _reset();
+      _step = _AccessStep.signOutPending;
+      return;
+    }
+    final version = _visibilityVersion;
     try {
       await _accept(await _gateway.identity());
+      _scopeNeedsCheck = !_visible || version != _visibilityVersion;
     } on OwnerAuthFailure catch (error) {
       if (error.issue != OwnerAuthIssue.unauthorized) rethrow;
+      if (_identity != null) _failure = error.issue;
       _reset();
     }
+  }
+
+  void _hide() {
+    _visible = false;
+    _visibilityVersion++;
+    setState(() => _scopeNeedsCheck = true);
+  }
+
+  void _resume() {
+    _visible = true;
+    if (widget.gateway == null || !_scopeNeedsCheck) return;
+    if (_busy) {
+      _resumeWaiting = true;
+      return;
+    }
+    _resumeWaiting = false;
+    if (_identity != null) unawaited(_run(_restore));
   }
 
   Future<void> _startSignIn() => _run(() async {
@@ -83,22 +120,33 @@ class _OwnerAppState extends State<OwnerApp> {
     final code = _code.text.trim();
     if (code.isEmpty) throw const OwnerAuthFailure(OwnerAuthIssue.denied);
     _code.clear();
-    _enrollment = await _gateway.startEnrollment(_login! as OwnerSetup, code);
+    _enrollment = await _oneShot(
+      () => _gateway.startEnrollment(_login! as OwnerSetup, code),
+    );
     _step = _AccessStep.enroll;
   });
 
   Future<void> _createPasskey() => _run(() async {
-    await _gateway.enrollPasskey(_enrollment!);
+    await _oneShot(() => _gateway.enrollPasskey(_enrollment!));
     _reset();
     _enrolled = true;
   });
 
   Future<void> _verifyPasskey() => _run(() async {
-    await _gateway.verifyPasskey(_login! as OwnerAssertion);
+    await _oneShot(() => _gateway.verifyPasskey(_login! as OwnerAssertion));
     _login = null;
     _step = _AccessStep.checking;
     await _restore();
   });
+
+  Future<T> _oneShot<T>(Future<T> Function() action) async {
+    try {
+      return await action();
+    } on OwnerAuthFailure catch (error) {
+      if (error.issue != OwnerAuthIssue.passkey) _reset();
+      rethrow;
+    }
+  }
 
   Future<void> _accept(OwnerIdentity identity) async {
     if (_identity case final previous?
@@ -107,6 +155,7 @@ class _OwnerAppState extends State<OwnerApp> {
       throw const OwnerAuthFailure(OwnerAuthIssue.unauthorized);
     }
     _identity = identity;
+    if (_selected?.id != identity.store) _selected = null;
     if (identity.store != null) {
       _step = _AccessStep.office;
     } else {
@@ -132,11 +181,22 @@ class _OwnerAppState extends State<OwnerApp> {
     if (selected.store != store.id) {
       throw const OwnerAuthFailure(OwnerAuthIssue.denied);
     }
-    await _accept(selected);
+    final current = await _gateway.identity();
+    if (current.userId != selected.userId || current.store != store.id) {
+      throw const OwnerAuthFailure(OwnerAuthIssue.unauthorized);
+    }
+    await _accept(current);
     _selected = store;
   });
 
   Future<void> _signOut() => _run(() async {
+    setState(() {
+      _reset();
+      _email.clear();
+      _password.clear();
+      _code.clear();
+      _step = _AccessStep.signOutPending;
+    });
     await _gateway.signOut();
     _reset();
   });
@@ -146,7 +206,10 @@ class _OwnerAppState extends State<OwnerApp> {
     _selected = null;
     _login = null;
     _enrollment = null;
+    _branches.clear();
+    _next = null;
     _enrolled = false;
+    _scopeNeedsCheck = false;
     _step = _AccessStep.signIn;
   }
 
@@ -166,6 +229,10 @@ class _OwnerAppState extends State<OwnerApp> {
       _failure = error.issue;
     } finally {
       if (mounted) setState(() => _busy = false);
+      if (mounted && _visible && _resumeWaiting) {
+        _resumeWaiting = false;
+        _resume();
+      }
     }
   }
 
@@ -224,7 +291,12 @@ class _OwnerAppState extends State<OwnerApp> {
         ),
       ];
     }
-    final content = switch (_step) {
+    final step =
+        _scopeNeedsCheck &&
+            (_step == _AccessStep.office || _step == _AccessStep.branches)
+        ? _AccessStep.checking
+        : _step;
+    final content = switch (step) {
       _AccessStep.checking =>
         _busy
             ? <Widget>[]
@@ -297,6 +369,25 @@ class _OwnerAppState extends State<OwnerApp> {
           () => _run(_chooseBranches),
         ),
         _signOutButton(context),
+      ],
+      _AccessStep.signOutPending => [
+        _title(
+          context,
+          context.tr(
+            'ລໍຖ້າຢືນຢັນການອອກຈາກລະບົບ',
+            'Awaiting sign-out confirmation',
+            'รอยืนยันการออกจากระบบ',
+          ),
+        ),
+        const SizedBox(height: PosSpace.lg),
+        _button(
+          context.tr(
+            'ລອງອອກຈາກລະບົບອີກຄັ້ງ',
+            'Retry sign-out',
+            'ลองออกจากระบบอีกครั้ง',
+          ),
+          _signOut,
+        ),
       ],
     };
     return [
@@ -425,6 +516,11 @@ class _OwnerAppState extends State<OwnerApp> {
           'ກວດເບິ່ງການເຊື່ອມຕໍ່ ແລ້ວລອງອີກຄັ້ງ',
           'Check your connection and try again.',
           'ตรวจสอบการเชื่อมต่อแล้วลองอีกครั้ง',
+        ),
+        OwnerAuthIssue.storageUnavailable => context.tr(
+          'ໃຊ້ບ່ອນຈື່ສະຖານະຂອງເບຣົາເຊີບໍ່ໄດ້',
+          'Browser session storage is unavailable.',
+          'พื้นที่จัดเก็บเซสชันของเบราว์เซอร์ใช้งานไม่ได้',
         ),
         OwnerAuthIssue.passkey => context.tr(
           'ໃຊ້ passkey ບໍ່ໄດ້. ກະລຸນາລອງອີກຄັ້ງ.',

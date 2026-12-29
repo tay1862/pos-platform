@@ -1,6 +1,7 @@
 use std::{
     env,
     sync::{Arc, Mutex},
+    time::Duration,
 };
 
 use argon2::{Argon2, password_hash::PasswordHasher};
@@ -594,6 +595,7 @@ async fn exercise_scope_and_rotation(app: &Router, admin: &PgPool, user: Uuid, s
     let (tenant, store, member) = seed_store(admin, user, "OWNER").await;
     let (other_tenant, other_store, _) = seed_store(admin, user, "STAFF").await;
     exercise_store_choices(app, admin, user, access, (tenant, store)).await;
+    exercise_expiry_during_selection(app, admin, access, (tenant, store)).await;
     for (candidate_tenant, candidate_store) in [(other_tenant, other_store), (tenant, other_store)]
     {
         let denied = send(
@@ -795,6 +797,86 @@ async fn exercise_scope_and_rotation(app: &Router, admin: &PgPool, user: Uuid, s
             .status,
         StatusCode::UNAUTHORIZED
     );
+}
+
+async fn exercise_expiry_during_selection(
+    app: &Router,
+    admin: &PgPool,
+    access: &str,
+    target: (Uuid, Uuid),
+) {
+    let token = OpaqueToken::parse(access.split_once('=').unwrap().1).unwrap();
+    let hash = token.hash();
+    let expiry: String = sqlx::query_scalar(
+        "SELECT expires_at::text FROM pos_private.owner_web_sessions WHERE token_hash = $1",
+    )
+    .bind(hash.as_slice())
+    .fetch_one(admin)
+    .await
+    .unwrap();
+    let mut blocker = admin.begin().await.unwrap();
+    sqlx::query(
+        "SELECT id FROM pos_private.owner_web_families
+         WHERE id = (SELECT family_id FROM pos_private.owner_web_sessions WHERE token_hash = $1)
+         FOR UPDATE",
+    )
+    .bind(hash.as_slice())
+    .execute(blocker.as_mut())
+    .await
+    .unwrap();
+    let select = send(
+        app,
+        Method::POST,
+        SELECT_STORE,
+        Some(ORIGIN),
+        Some(access),
+        json!({"tenant_id":target.0,"store_id":target.1}),
+    );
+    let expire_after_waiting = async {
+        tokio::time::timeout(Duration::from_secs(4), async {
+            loop {
+                let waiting: bool = sqlx::query_scalar(
+                    "SELECT EXISTS(SELECT 1 FROM pg_stat_activity WHERE datname = current_database()
+                     AND wait_event_type = 'Lock' AND query = $1)",
+                )
+                .bind("SELECT id FROM pos_private.owner_web_families WHERE id = $1 FOR UPDATE")
+                .fetch_one(admin)
+                .await
+                .unwrap();
+                if waiting {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .expect("selection waited on its session family lock");
+        sqlx::query(
+            "UPDATE pos_private.owner_web_sessions SET expires_at = clock_timestamp()
+             WHERE token_hash = $1",
+        )
+        .bind(hash.as_slice())
+        .execute(blocker.as_mut())
+        .await
+        .unwrap();
+        blocker.commit().await.unwrap();
+    };
+    let (reply, ()) = tokio::join!(select, expire_after_waiting);
+    assert_eq!(reply.status, StatusCode::UNAUTHORIZED, "{}", reply.body);
+
+    sqlx::query(
+        "UPDATE pos_private.owner_web_sessions SET expires_at = $2::text::timestamptz
+         WHERE token_hash = $1",
+    )
+    .bind(hash.as_slice())
+    .bind(expiry)
+    .execute(admin)
+    .await
+    .unwrap();
+    let identity = send(app, Method::GET, ME, None, Some(access), Value::Null).await;
+    assert_eq!(identity.status, StatusCode::OK, "{}", identity.body);
+    assert_eq!(identity.body["data"]["status"], "store_selection_required");
+    println!("PASS Owner selection rejects session expiry during PostgreSQL family lock wait");
 }
 
 async fn exercise_store_choices(
