@@ -55,3 +55,18 @@ PASS flutter-linux job 162180695246
 PASS security job 162180695627
 PASS ios-simulator job 162180695657
 PASS server-and-contracts job 162180695741
+
+Owner Web checkpoint at 980d8196866ee74857c9cebf2a11bddf4e53917c
+PASS connected release web build and Wasm dry compilation
+PASS all 7 Back Office Flutter widget tests
+PASS independent exact Git archive with all 7 Back Office Flutter widget tests, contracts and actionlint
+PASS exact PostgreSQL 17.12 Owner selection rejects session expiry during its family lock wait
+PASS actual Chromium WebAuthn, HttpOnly Secure Strict cookies, cross-origin denial and cookie-free logout retry
+PASS actual Chromium compiled Dart gateway recognizes lost logout acknowledgment and restores the retry marker after same-tab navigation
+GitHub Actions run 52486136253, source 980d8196866ee74857c9cebf2a11bddf4e53917c
+PASS ios-simulator job 162372488598
+PASS security job 162372488915
+PASS flutter-linux job 162372488982
+PASS server-and-contracts job 162372489021
+Antigravity's independent cross-test for the same source reports 67 Flutter passes across five packages and approval of the implemented checkpoint.
+https://github.com/tay1862/pos-platform/pull/12#issuecomment-8182047996

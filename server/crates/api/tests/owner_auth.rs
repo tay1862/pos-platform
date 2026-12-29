@@ -710,6 +710,8 @@ async fn exercise_scope_and_rotation(app: &Router, admin: &PgPool, user: Uuid, s
             .status,
         StatusCode::UNAUTHORIZED
     );
+    assert_stale_access_clears(app, access).await;
+    assert_stale_access_clears(app, "__Host-pos-owner=malformed-test-value").await;
     for origin in [None, Some(OTHER_ORIGIN)] {
         assert_eq!(
             send(
@@ -740,6 +742,12 @@ async fn exercise_scope_and_rotation(app: &Router, admin: &PgPool, user: Uuid, s
     let current_refresh = read_cookie(&rotated, "__Host-pos-owner-refresh", None);
     assert_ne!(access, current_access);
     assert_ne!(refresh, current_refresh);
+    let old_hash = OpaqueToken::parse(access.split_once('=').unwrap().1)
+        .unwrap()
+        .hash();
+    sqlx::query("UPDATE pos_private.owner_web_sessions SET expires_at = now() + INTERVAL '10 minutes' WHERE token_hash = $1")
+        .bind(old_hash.as_slice()).execute(admin).await.unwrap();
+    assert_stale_access_clears(app, access).await;
     let expiry_after_rotation: String = sqlx::query_scalar(
         "SELECT expires_at::text FROM pos_private.owner_web_families WHERE user_id = $1",
     )
@@ -758,6 +766,7 @@ async fn exercise_scope_and_rotation(app: &Router, admin: &PgPool, user: Uuid, s
     )
     .await;
     assert_eq!(reidentified.body["data"], current_scope);
+    println!("PASS stale lone Owner access cookies clear and preserve the current session family");
 
     let still_stale = send(
         app,
@@ -796,6 +805,40 @@ async fn exercise_scope_and_rotation(app: &Router, admin: &PgPool, user: Uuid, s
             .await
             .status,
         StatusCode::UNAUTHORIZED
+    );
+}
+
+async fn assert_stale_access_clears(app: &Router, access: &str) {
+    let denied = send(
+        app,
+        Method::POST,
+        LOGOUT,
+        Some(OTHER_ORIGIN),
+        Some(access),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(denied.status, StatusCode::UNAUTHORIZED);
+    assert!(!denied.headers.contains_key(header::SET_COOKIE));
+
+    let cleared = send(
+        app,
+        Method::POST,
+        LOGOUT,
+        Some(ORIGIN),
+        Some(access),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(cleared.status, StatusCode::OK, "{}", cleared.body);
+    assert_eq!(cleared.body["data"], json!({"status":"logged_out"}));
+    assert_eq!(
+        read_cookie(&cleared, "__Host-pos-owner", Some(0)),
+        "__Host-pos-owner="
+    );
+    assert_eq!(
+        read_cookie(&cleared, "__Host-pos-owner-refresh", Some(0)),
+        "__Host-pos-owner-refresh="
     );
 }
 
@@ -1429,7 +1472,7 @@ async fn owner_passkey_sessions_devices_and_two_proof_recovery() {
         "{}",
         second_session.body
     );
-    let owner_refresh = read_cookie(&second_session, "__Host-pos-owner-refresh", Some(2_592_000));
+    read_cookie(&second_session, "__Host-pos-owner-refresh", Some(2_592_000));
     let header = second_session.headers[header::SET_COOKIE].to_str().unwrap();
     assert!(header.starts_with("__Host-pos-owner="));
     for flag in [
@@ -1465,7 +1508,7 @@ async fn owner_passkey_sessions_devices_and_two_proof_recovery() {
         Method::POST,
         LOGOUT,
         Some(ORIGIN),
-        Some(owner_refresh),
+        Some(cookie),
         Value::Null,
     )
     .await;
@@ -1482,6 +1525,7 @@ async fn owner_passkey_sessions_devices_and_two_proof_recovery() {
             .status,
         StatusCode::UNAUTHORIZED
     );
+    assert_stale_access_clears(&app, cookie).await;
     let events: Vec<String> = sqlx::query_scalar(
         "SELECT action FROM pos_private.owner_auth_events WHERE user_id = $1 ORDER BY occurred_at",
     )

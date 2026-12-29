@@ -652,7 +652,7 @@ paths:
     post:
       operationId: revokeCurrentSession
       summary: Revoke the native session family or the current Owner web session
-      description: Browser logout requires the configured exact Origin, clears both Owner cookies and acknowledges retry after those cookies have cleared. Native logout requires its device credential.
+      description: Browser logout requires the configured exact Origin and clears both Owner cookies. A retry can succeed with no cookies or a lone stale access cookie. Native logout requires its device credential.
       security:
         - nativeDevice: []
         - ownerWeb: []
@@ -660,7 +660,7 @@ paths:
         - {}
       responses:
         '200':
-          description: The session was revoked or the exact-origin browser request had no Owner cookies.
+          description: The session was revoked or the exact-origin browser request had no active session for the supplied access cookie.
           headers:
             Set-Cookie:
               description: Browser logout clears both Owner cookies.

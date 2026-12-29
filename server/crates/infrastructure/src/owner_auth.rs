@@ -507,17 +507,26 @@ impl PgOwnerAuth {
             BrowserCredential::Access(token) => (token, false),
             BrowserCredential::Refresh(token) => (token, true),
         };
-        let hash = OpaqueToken::parse(token)?.hash();
+        let hash = match OpaqueToken::parse(token) {
+            Ok(token) => token.hash(),
+            Err(AuthError::Rejected) if !refresh => return Ok(()),
+            Err(error) => return Err(error),
+        };
         let mut tx = self.pool.begin().await.map_err(unavailable)?;
         let user_id = if let Some(family) = lock_family(&mut tx, &hash, refresh).await? {
             if !refresh {
                 let current: bool = sqlx::query_scalar(
                     "SELECT EXISTS (SELECT 1 FROM pos_private.owner_web_sessions
-                     WHERE token_hash = $1 AND rotated_at IS NULL AND revoked_at IS NULL AND expires_at > now())",
+                     WHERE token_hash = $1 AND rotated_at IS NULL AND revoked_at IS NULL
+                        AND expires_at > statement_timestamp())",
                 )
-                .bind(hash.as_slice()).fetch_one(tx.as_mut()).await.map_err(unavailable)?;
+                .bind(hash.as_slice())
+                .fetch_one(tx.as_mut())
+                .await
+                .map_err(unavailable)?;
                 if !current {
-                    return Err(AuthError::Rejected);
+                    // Allow the browser to clear the stale cookie while preserving a newer grant.
+                    return tx.rollback().await.map_err(unavailable);
                 }
             }
             revoke_family(&mut tx, family).await?
