@@ -27,6 +27,8 @@ Blueprint §2 lists authentication and hosting among foundation decisions. Its s
 
 The [CORE-03 authorization decision](core-03-authorization.md) records role enforcement, grant precedence, permission epochs, and last-Owner protection within the approved PostgreSQL architecture.
 
+The [CORE-04 catalog decision](core-04-catalog.md) records branch versions, effective sale facts, scoped configuration and the transactional catalog event.
+
 The [CORE-05 native device session decision](core-05-device-session.md) records the TLS boundary, secure refresh storage, verified PIN unlock and role entry.
 
 For any approved architecture change, record the ADR, update the Master Blueprint with the owner-approved change, and review task, contract and deployment impact together.

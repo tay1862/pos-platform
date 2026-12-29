@@ -45,13 +45,17 @@ pub(crate) struct OwnerApprovalGuard {
     pub(crate) mfa_deadline_ms: i64,
 }
 
+pub struct OwnerStoreGuard {
+    _family: Transaction<'static, Postgres>,
+}
+
 impl RecentOwner {
     pub(crate) fn identity(&self) -> &OwnerIdentity {
         &self.identity
     }
 
     pub(crate) async fn lock(&self) -> Result<OwnerApprovalGuard> {
-        let (current, guard) = lock_recent_store_owner(&self.pool, &self.access_hash).await?;
+        let (current, guard) = lock_store_owner(&self.pool, &self.access_hash, true).await?;
         if current != self.identity {
             return Err(AuthError::Rejected);
         }
@@ -373,12 +377,28 @@ impl PgOwnerAuth {
 
     pub async fn recent_store_owner(&self, token: &str) -> Result<RecentOwner> {
         let access_hash = OpaqueToken::parse(token)?.hash();
-        let (identity, guard) = lock_recent_store_owner(&self.pool, &access_hash).await?;
+        let (identity, guard) = lock_store_owner(&self.pool, &access_hash, true).await?;
         guard.family.commit().await.map_err(unavailable)?;
         Ok(RecentOwner {
             identity,
             pool: self.pool.clone(),
             access_hash,
+        })
+    }
+
+    /// Keep the selected browser scope current until its scoped write commits.
+    pub async fn lock_store_scope(
+        &self,
+        token: &str,
+        expected: &OwnerIdentity,
+    ) -> Result<OwnerStoreGuard> {
+        let access_hash = OpaqueToken::parse(token)?.hash();
+        let (identity, guard) = lock_store_owner(&self.pool, &access_hash, false).await?;
+        if &identity != expected {
+            return Err(AuthError::Rejected);
+        }
+        Ok(OwnerStoreGuard {
+            _family: guard.family,
         })
     }
 
@@ -563,9 +583,10 @@ impl PgOwnerAuth {
     }
 }
 
-async fn lock_recent_store_owner(
+async fn lock_store_owner(
     pool: &PgPool,
     access_hash: &[u8; 32],
+    require_recent: bool,
 ) -> Result<(OwnerIdentity, OwnerApprovalGuard)> {
     let mut family = pool.begin().await.map_err(unavailable)?;
     lock_family(&mut family, access_hash, false)
@@ -597,7 +618,7 @@ async fn lock_recent_store_owner(
         session_deadline_ms,
         mfa_deadline_ms,
     ) = row;
-    if !recent {
+    if require_recent && !recent {
         return Err(AuthError::ReauthenticationRequired);
     }
     let identity = OwnerIdentity {

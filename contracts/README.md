@@ -6,7 +6,9 @@ The [Master Blueprint](../docs/blueprint/POS_Master_Blueprint_v1.0.md) defines p
 
 CORE-03 adds the approval list, exact cancellation request, and recent-MFA Owner decision routes. The ticket cancellation transaction uses the stored single-use approval when OPS-02 applies the operation. [Authorization decision](../docs/adr/core-03-authorization.md)
 
-The [v1 event envelope](events/envelope.v1.schema.json) captures the common fields from §12.4. `audience` and `payload` are extensible objects. The owning tasks must define and test concrete event payloads, filter before serialization, and preserve compatibility with supported clients. OPS-03 owns event persistence and publication. OPS-04 owns replay and client reconciliation. Keep the endpoint inventory and the event semantics in the blueprint authoritative while the implementation contracts grow.
+CORE-04 adds the branch sales snapshot and versioned Owner catalog commands. A scoped Staff grant also permits branch availability edits. The snapshot carries the committed branch cursor alongside its catalog and routing revisions. [Catalog decision](../docs/adr/core-04-catalog.md)
+
+The [v1 event envelope](events/envelope.v1.schema.json) defines shared fields from §12.4 and the `catalog.updated` invalidation payload. Its aggregate ID is the branch ID and its aggregate version is the branch catalog revision. Catalog changes write that event and its `store_notifications` outbox row in the business transaction. OPS-03 owns production event persistence and the shared publisher. OPS-04 owns authorization-filtered replay and client reconciliation.
 
 Run the schema and example checks from the repository root.
 

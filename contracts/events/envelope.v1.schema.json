@@ -17,5 +17,41 @@
     "occurred_at": { "type": "string", "format": "date-time" },
     "audience": { "type": "object" },
     "payload": { "type": "object" }
-  }
+  },
+  "allOf": [
+    {
+      "if": { "properties": { "type": { "const": "catalog.updated" } }, "required": ["type"] },
+      "then": {
+        "properties": {
+          "audience": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["roles", "capability"],
+            "properties": {
+              "roles": { "const": ["OWNER", "STAFF"] },
+              "capability": { "const": "catalog.read" }
+            }
+          },
+          "payload": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["resource_id", "change", "catalog_version", "routing_version"],
+            "properties": {
+              "resource_id": { "type": "string", "format": "uuid" },
+              "change": {
+                "enum": [
+                  "catalog.category_saved", "catalog.product_saved",
+                  "catalog.tax_profile_saved", "catalog.modifier_group_saved",
+                  "catalog.branch_price_saved", "catalog.availability_saved",
+                  "catalog.category_route_saved", "catalog.product_route_saved"
+                ]
+              },
+              "catalog_version": { "type": "integer", "minimum": 1 },
+              "routing_version": { "type": "integer", "minimum": 1 }
+            }
+          }
+        }
+      }
+    }
+  ]
 }

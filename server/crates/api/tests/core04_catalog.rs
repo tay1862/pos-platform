@@ -1,0 +1,987 @@
+use std::{env, time::Duration};
+
+use argon2::{Argon2, password_hash::PasswordHasher};
+use axum::{
+    Router,
+    body::{Body, to_bytes},
+    http::{Method, Request, StatusCode, header},
+};
+use pos_application::{
+    authentication::OpaqueToken,
+    catalog::{CatalogError, SaleItem, SaleRoute, SalesCatalog},
+    owner_factors::OwnerFactors,
+};
+use pos_infrastructure::{
+    authorization::{PgAuthorization, StoreActor},
+    device_auth::{Activation, DeviceGrant, PgDeviceAuth},
+    owner_auth::{LoginStep, PgOwnerAuth},
+};
+use serde_json::{Value, json};
+use sqlx::PgPool;
+use tower::ServiceExt;
+use uuid::Uuid;
+use webauthn_authenticator_rs::{WebauthnAuthenticator, softpasskey::SoftPasskey};
+use webauthn_rs::prelude::Url;
+
+const PEPPER: [u8; 32] = [29; 32];
+const PATH: &str = "/v1/catalog/snapshot";
+
+fn fixture(number: u32) -> Uuid {
+    Uuid::parse_str(&format!("00000000-0000-4000-8000-{number:012}")).unwrap()
+}
+
+async fn activate(
+    admin: &PgPool,
+    auth: &PgDeviceAuth,
+    tenant: Uuid,
+    store: Uuid,
+    member: Uuid,
+) -> DeviceGrant {
+    let code = OpaqueToken::generate().unwrap();
+    sqlx::query(
+        "INSERT INTO pos.activation_codes
+            (tenant_id,store_id,id,membership_id,token_hash,expires_at)
+         VALUES ($1,$2,$3,$4,$5,now() + INTERVAL '15 minutes')",
+    )
+    .bind(tenant)
+    .bind(store)
+    .bind(Uuid::new_v4())
+    .bind(member)
+    .bind(code.hash().as_slice())
+    .execute(admin)
+    .await
+    .unwrap();
+    auth.activate(
+        Activation {
+            code: code.expose_for_delivery().to_string(),
+            pin: "516209".to_owned(),
+            name: "Synthetic catalog device".to_owned(),
+            platform: "android".to_owned(),
+        },
+        "192.0.2.67".parse().unwrap(),
+        Uuid::new_v4(),
+    )
+    .await
+    .unwrap()
+}
+
+async fn get(app: &Router, access: Option<&str>) -> (StatusCode, Value) {
+    let mut request = Request::get(PATH);
+    if let Some(access) = access {
+        request = request.header(header::AUTHORIZATION, format!("Bearer {access}"));
+    }
+    let response = app
+        .clone()
+        .oneshot(request.body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
+    let status = response.status();
+    let body = to_bytes(response.into_body(), 262_144).await.unwrap();
+    (status, serde_json::from_slice(&body).unwrap())
+}
+
+async fn snapshot(app: &Router, grant: &DeviceGrant) -> SalesCatalog {
+    let (status, body) = get(app, Some(&grant.access.expose_for_delivery())).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(Uuid::parse_str(body["request_id"].as_str().unwrap()).is_ok());
+    serde_json::from_value(body["data"].clone()).unwrap()
+}
+
+const OWNER_ORIGIN: &str = "https://catalog.example.test";
+const OWNER_EMAIL: &str = "catalog-owner@example.test";
+const FIXTURE_PASSWORD: &str = "catalog-local-fixture-password";
+
+async fn owner_session(admin: &PgPool, auth: &PgOwnerAuth) -> String {
+    let verifier = Argon2::default()
+        .hash_password(FIXTURE_PASSWORD.as_bytes())
+        .unwrap()
+        .to_string();
+    sqlx::query("UPDATE pos.owner_credentials SET password_verifier = $2 WHERE user_id = $1")
+        .bind(fixture(710))
+        .bind(verifier)
+        .execute(admin)
+        .await
+        .unwrap();
+    let peer = "192.0.2.68".parse().unwrap();
+    let origin = Url::parse(OWNER_ORIGIN).unwrap();
+    let mut key = SoftPasskey::new(true);
+    let LoginStep::Setup { login, code, .. } = auth
+        .login(OWNER_EMAIL, FIXTURE_PASSWORD.to_owned(), peer)
+        .await
+        .unwrap()
+    else {
+        panic!("expected passkey setup");
+    };
+    let (registration, options) = auth
+        .start_enrollment(
+            &login.expose_for_delivery(),
+            &code.expose_for_delivery(),
+            peer,
+        )
+        .await
+        .unwrap();
+    let credential = key.do_registration(origin.clone(), options).unwrap();
+    auth.finish_enrollment(
+        &registration.expose_for_delivery(),
+        &credential,
+        peer,
+        Uuid::new_v4(),
+    )
+    .await
+    .unwrap();
+    let LoginStep::SignIn { login, options } = auth
+        .login(OWNER_EMAIL, FIXTURE_PASSWORD.to_owned(), peer)
+        .await
+        .unwrap()
+    else {
+        panic!("expected passkey sign-in");
+    };
+    let credential = key.do_authentication(origin, options).unwrap();
+    let grant = auth
+        .verify(
+            &login.expose_for_delivery(),
+            &credential,
+            peer,
+            Uuid::new_v4(),
+        )
+        .await
+        .unwrap();
+    let access = grant.access.expose_for_delivery();
+    auth.select_store(&access, fixture(701), fixture(703), Uuid::new_v4())
+        .await
+        .unwrap();
+    access.to_string()
+}
+
+enum Session<'a> {
+    Owner { access: &'a str, origin: bool },
+    Native(&'a str),
+}
+
+async fn catalog_request(
+    app: &Router,
+    session: &Session<'_>,
+    method: Method,
+    path: &str,
+    input: Option<&Value>,
+) -> (StatusCode, Value) {
+    let mut request = Request::builder().method(method).uri(path);
+    match session {
+        Session::Owner { access, origin } => {
+            request = request.header(header::COOKIE, format!("__Host-pos-owner={access}"));
+            if *origin {
+                request = request.header(header::ORIGIN, OWNER_ORIGIN);
+            }
+        }
+        Session::Native(access) => {
+            request = request.header(header::AUTHORIZATION, format!("Bearer {access}"));
+        }
+    }
+    let body = match input {
+        Some(input) => {
+            request = request.header(header::CONTENT_TYPE, "application/json");
+            Body::from(input.to_string())
+        }
+        None => Body::empty(),
+    };
+    let response = app
+        .clone()
+        .oneshot(request.body(body).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
+    let status = response.status();
+    let body = to_bytes(response.into_body(), 262_144).await.unwrap();
+    (status, serde_json::from_slice(&body).unwrap())
+}
+
+fn create(id: Uuid, data: Value) -> Value {
+    json!({"command_id": Uuid::new_v4(), "id": id, "data": data})
+}
+
+fn edit(version: i64, data: Value) -> Value {
+    json!({"command_id": Uuid::new_v4(), "expected_version": version, "data": data})
+}
+
+#[track_caller]
+fn expect_status(response: (StatusCode, Value), expected: StatusCode) -> Value {
+    assert_eq!(response.0, expected, "{}", response.1);
+    response.1
+}
+
+async fn wait_for_catalog_lock(admin: &PgPool, query_prefix: &str) {
+    tokio::time::timeout(Duration::from_secs(4), async {
+        loop {
+            let waiting: bool = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE datname = current_database()
+                 AND wait_event_type = 'Lock' AND starts_with(query, $1))",
+            )
+            .bind(query_prefix)
+            .fetch_one(admin)
+            .await
+            .unwrap();
+            if waiting {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("catalog command should wait for the expected database lock");
+}
+
+#[tokio::test]
+#[ignore = "requires disposable PostgreSQL from core04_catalog_postgres.py"]
+async fn owner_catalog_commands_conflict_replay_scope_and_availability_controls() {
+    let admin = PgPool::connect(&env::var("CORE04_ADMIN_DSN").unwrap())
+        .await
+        .unwrap();
+    let device = PgDeviceAuth::connect(&env::var("CORE04_DEVICE_DSN").unwrap(), PEPPER)
+        .await
+        .unwrap();
+    let auth = PgAuthorization::connect(&env::var("CORE04_RUNTIME_DSN").unwrap())
+        .await
+        .unwrap();
+    let owner_auth = PgOwnerAuth::connect(
+        &env::var("CORE04_OWNER_DSN").unwrap(),
+        OwnerFactors::new(OWNER_ORIGIN).unwrap(),
+    )
+    .await
+    .unwrap();
+    let (tenant, store, other_store, member) =
+        (fixture(701), fixture(703), fixture(704), fixture(707));
+    let staff = activate(&admin, &device, tenant, store, member).await;
+    let sibling = activate(&admin, &device, tenant, other_store, member).await;
+    let owner_access = owner_session(&admin, &owner_auth).await;
+    let owner = Session::Owner {
+        access: &owner_access,
+        origin: true,
+    };
+    let no_origin = Session::Owner {
+        access: &owner_access,
+        origin: false,
+    };
+    let staff_access = staff.access.expose_for_delivery();
+    let staff_session = Session::Native(&staff_access);
+    let app = pos_api::catalog::routes(auth, Some(device.clone()), Some(owner_auth.clone()));
+
+    let category = fixture(735);
+    let group = fixture(736);
+    let option = fixture(737);
+    let tax = fixture(738);
+    let product = fixture(739);
+    let category_data = json!({"name":"Synthetic drinks","sort_order":2,"archived":false});
+    let category_command = create(category, category_data.clone());
+    let categories = "/v1/categories";
+    let products = format!("/v1/products/{product}");
+    let price_path = format!("{products}/store-price");
+    let availability_path = format!("{products}/availability");
+    assert_eq!(
+        catalog_request(
+            &app,
+            &no_origin,
+            Method::POST,
+            categories,
+            Some(&category_command)
+        )
+        .await
+        .0,
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(
+        catalog_request(&app, &staff_session, Method::GET, categories, None)
+            .await
+            .0,
+        StatusCode::FORBIDDEN
+    );
+    let initial = expect_status(
+        catalog_request(
+            &app,
+            &owner,
+            Method::POST,
+            categories,
+            Some(&category_command),
+        )
+        .await,
+        StatusCode::CREATED,
+    );
+    assert_eq!(initial["data"], json!({"id":category,"version":1}));
+    let replay = expect_status(
+        catalog_request(
+            &app,
+            &owner,
+            Method::POST,
+            categories,
+            Some(&category_command),
+        )
+        .await,
+        StatusCode::CREATED,
+    );
+    assert_eq!(initial["data"], replay["data"]);
+    let mut changed = category_command.clone();
+    changed["data"]["name"] = json!("Different payload");
+    let conflict = expect_status(
+        catalog_request(&app, &owner, Method::POST, categories, Some(&changed)).await,
+        StatusCode::CONFLICT,
+    );
+    assert_eq!(conflict["error"]["code"], "IDEMPOTENCY_CONFLICT");
+    let audit: (i64, String) = sqlx::query_as(
+        "SELECT count(*), min(request_id::text) FROM pos.audit_events
+         WHERE (tenant_id,target_id,action) = ($1,$2,'catalog.category_saved')",
+    )
+    .bind(tenant)
+    .bind(category)
+    .fetch_one(&admin)
+    .await
+    .unwrap();
+    assert_eq!(
+        audit,
+        (1, initial["request_id"].as_str().unwrap().to_owned())
+    );
+
+    let modifier_data = json!({
+        "name":"Ice", "min_select":1, "max_select":1,
+        "options":[{"id":option,"name":"Extra ice","price_delta_lak":1500,"active":true}]
+    });
+    let tax_data = json!({
+        "name":"Synthetic tax V2", "rate_bps":700, "inclusive":false, "rounding_policy":"fixture_policy"
+    });
+    let product_data = json!({
+        "name":"Synthetic drink","sku":"  QA-DRINK  ","category_id":category,
+        "barcode":null,"image_key":null,"base_price_lak":19000,"tax_profile_id":tax,
+        "modifier_group_ids":[group],"archived":false
+    });
+    for (path, id, data) in [
+        ("/v1/modifier-groups", group, &modifier_data),
+        ("/v1/tax-profiles", tax, &tax_data),
+        ("/v1/products", product, &product_data),
+    ] {
+        let saved = expect_status(
+            catalog_request(
+                &app,
+                &owner,
+                Method::POST,
+                path,
+                Some(&create(id, data.clone())),
+            )
+            .await,
+            StatusCode::CREATED,
+        );
+        assert_eq!(saved["data"], json!({"id":id,"version":1}));
+    }
+    let page_path = format!("{categories}?limit=1");
+    let page = expect_status(
+        catalog_request(&app, &owner, Method::GET, &page_path, None).await,
+        StatusCode::OK,
+    );
+    let next = page["data"]["next"].as_str().unwrap();
+    let page_two = expect_status(
+        catalog_request(
+            &app,
+            &owner,
+            Method::GET,
+            &format!("{page_path}&after={next}"),
+            None,
+        )
+        .await,
+        StatusCode::OK,
+    );
+    assert_eq!(page["data"]["items"].as_array().unwrap().len(), 1);
+    assert_ne!(
+        page["data"]["items"][0]["id"],
+        page_two["data"]["items"][0]["id"]
+    );
+
+    let duplicate = create(fixture(740), product_data.clone());
+    assert_eq!(
+        catalog_request(&app, &owner, Method::POST, "/v1/products", Some(&duplicate))
+            .await
+            .0,
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
+    let foreign_lookup = format!("/v1/products/{}", fixture(722));
+    assert_eq!(
+        catalog_request(&app, &owner, Method::GET, &foreign_lookup, None)
+            .await
+            .0,
+        StatusCode::NOT_FOUND
+    );
+    let saved_product = expect_status(
+        catalog_request(&app, &owner, Method::GET, &products, None).await,
+        StatusCode::OK,
+    );
+    assert_eq!(saved_product["data"]["sku"], "qa-drink");
+    assert_eq!(saved_product["data"]["modifier_group_ids"], json!([group]));
+    assert_eq!(
+        saved_product["data"]["branch"],
+        json!({"version":0,"available":true,"price_override_lak":null})
+    );
+
+    let route = |version, route| {
+        json!({
+            "target":"product","target_id":product,"command_id":Uuid::new_v4(),
+            "expected_version":version,"route":route,
+        })
+    };
+    let route_path = "/v1/station-routes";
+    let foreign_route = route(0, json!({"kind":"station","station_id":fixture(713)}));
+    assert_eq!(
+        catalog_request(&app, &owner, Method::PUT, route_path, Some(&foreign_route))
+            .await
+            .0,
+        StatusCode::NOT_FOUND
+    );
+    let no_production = route(0, json!({"kind":"no_production"}));
+    expect_status(
+        catalog_request(&app, &owner, Method::PUT, route_path, Some(&no_production)).await,
+        StatusCode::OK,
+    );
+    let inherit = route(1, json!({"kind":"inherit_category"}));
+    expect_status(
+        catalog_request(&app, &owner, Method::PUT, route_path, Some(&inherit)).await,
+        StatusCode::OK,
+    );
+    let branch_routes = expect_status(
+        catalog_request(&app, &owner, Method::GET, route_path, None).await,
+        StatusCode::OK,
+    );
+    assert!(
+        branch_routes["data"]["product_routes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|route| route["target_id"] == json!(product)
+                && route["inherit_category"] == true
+                && route["version"] == 2)
+    );
+    assert_eq!(
+        branch_routes["data"]["stations"][0]["id"],
+        json!(fixture(712))
+    );
+
+    let price = edit(0, json!({"kind":"override","price_lak":20500}));
+    let unavailable = edit(1, json!({"available":false}));
+    assert_eq!(
+        catalog_request(&app, &staff_session, Method::PUT, &price_path, Some(&price))
+            .await
+            .0,
+        StatusCode::FORBIDDEN
+    );
+    expect_status(
+        catalog_request(&app, &owner, Method::PUT, &price_path, Some(&price)).await,
+        StatusCode::OK,
+    );
+    assert_eq!(
+        catalog_request(
+            &app,
+            &staff_session,
+            Method::PUT,
+            &availability_path,
+            Some(&unavailable)
+        )
+        .await
+        .0,
+        StatusCode::FORBIDDEN
+    );
+    sqlx::query(
+        "INSERT INTO pos.employee_permissions (tenant_id,id,membership_id,store_id,permission_key,allowed)
+         VALUES ($1,$2,$3,$4,'catalog.availability.write',true)",
+    ).bind(tenant).bind(Uuid::new_v4()).bind(member).bind(store).execute(&admin).await.unwrap();
+    let refresh = |grant: &DeviceGrant| grant.refresh.expose_for_delivery().to_string();
+    let staff = device
+        .refresh(
+            &refresh(&staff),
+            "192.0.2.69".parse().unwrap(),
+            Uuid::new_v4(),
+        )
+        .await
+        .unwrap();
+    let sibling = device
+        .refresh(
+            &refresh(&sibling),
+            "192.0.2.70".parse().unwrap(),
+            Uuid::new_v4(),
+        )
+        .await
+        .unwrap();
+    let access = staff.access.expose_for_delivery();
+    let sibling_access = sibling.access.expose_for_delivery();
+    let staff_session = Session::Native(&access);
+    let sibling_session = Session::Native(&sibling_access);
+    let sibling_before = snapshot(&app, &sibling).await;
+    assert_eq!(
+        catalog_request(
+            &app,
+            &sibling_session,
+            Method::PUT,
+            &availability_path,
+            Some(&unavailable)
+        )
+        .await
+        .0,
+        StatusCode::FORBIDDEN
+    );
+    expect_status(
+        catalog_request(
+            &app,
+            &staff_session,
+            Method::PUT,
+            &availability_path,
+            Some(&unavailable),
+        )
+        .await,
+        StatusCode::OK,
+    );
+    let first_after = snapshot(&app, &staff).await;
+    let sibling_after = snapshot(&app, &sibling).await;
+    let first_product = first_after
+        .products
+        .iter()
+        .find(|item| item.id == product)
+        .unwrap();
+    let sibling_product = sibling_after
+        .products
+        .iter()
+        .find(|item| item.id == product)
+        .unwrap();
+    assert!(!first_product.available);
+    assert_eq!(first_product.effective_base_price_lak, 20_500);
+    assert_eq!(first_product.store_version, 2);
+    assert!(sibling_product.available);
+    assert_eq!(sibling_product.effective_base_price_lak, 19_000);
+    assert_eq!(
+        sibling_after.catalog_version,
+        sibling_before.catalog_version
+    );
+    assert_eq!(sibling_after.cursor, sibling_before.cursor);
+    let saved_branch = expect_status(
+        catalog_request(&app, &owner, Method::GET, &products, None).await,
+        StatusCode::OK,
+    );
+    assert_eq!(
+        saved_branch["data"]["branch"],
+        json!({"version":2,"available":false,"price_override_lak":20500})
+    );
+
+    let restore_price = edit(2, json!({"kind":"base"}));
+    expect_status(
+        catalog_request(&app, &owner, Method::PUT, &price_path, Some(&restore_price)).await,
+        StatusCode::OK,
+    );
+    let after_restore = snapshot(&app, &staff).await;
+    let restored = after_restore
+        .products
+        .iter()
+        .find(|item| item.id == product)
+        .unwrap();
+    assert_eq!(restored.effective_base_price_lak, 19_000);
+    assert!(!restored.available);
+
+    let group_path = format!("/v1/modifier-groups/{group}");
+    let mut moved_option = modifier_data.clone();
+    moved_option["options"][0]["id"] = json!(fixture(724));
+    let rejected = edit(1, moved_option);
+    assert_eq!(
+        catalog_request(&app, &owner, Method::PATCH, &group_path, Some(&rejected))
+            .await
+            .0,
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
+    let mut replacement = modifier_data;
+    replacement["options"][0]["id"] = json!(fixture(741));
+    expect_status(
+        catalog_request(
+            &app,
+            &owner,
+            Method::PATCH,
+            &group_path,
+            Some(&edit(1, replacement)),
+        )
+        .await,
+        StatusCode::OK,
+    );
+    let configured = expect_status(
+        catalog_request(&app, &owner, Method::GET, &group_path, None).await,
+        StatusCode::OK,
+    );
+    assert_eq!(configured["data"]["version"], 2);
+    assert!(
+        configured["data"]["options"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|row| row["id"] == json!(option) && row["active"] == false)
+    );
+
+    let old_tax_path = format!("/v1/tax-profiles/{}", fixture(717));
+    let revised_tax = edit(
+        1,
+        json!({
+            "name":"Synthetic revised tax","rate_bps":800,"inclusive":true,"rounding_policy":"fixture_new"
+        }),
+    );
+    expect_status(
+        catalog_request(
+            &app,
+            &owner,
+            Method::PATCH,
+            &old_tax_path,
+            Some(&revised_tax),
+        )
+        .await,
+        StatusCode::OK,
+    );
+    let historic: (i64, Value) = sqlx::query_as(
+        "SELECT unit_price,tax_snapshot FROM pos.order_lines WHERE (tenant_id,store_id,id) = ($1,$2,$3)",
+    ).bind(tenant).bind(store).bind(fixture(730)).fetch_one(&admin).await.unwrap();
+    assert_eq!(
+        historic,
+        (
+            37_000,
+            json!({"inclusive":false,"rate_bps":700,"version":1})
+        )
+    );
+
+    let category_path = format!("{categories}/{category}");
+    let left = edit(
+        1,
+        json!({"name":"Concurrent left","sort_order":2,"archived":true}),
+    );
+    let right = edit(
+        1,
+        json!({"name":"Concurrent right","sort_order":2,"archived":true}),
+    );
+    let (a, b) = tokio::join!(
+        catalog_request(&app, &owner, Method::PATCH, &category_path, Some(&left)),
+        catalog_request(&app, &owner, Method::PATCH, &category_path, Some(&right)),
+    );
+    let (success, failure) = if a.0 == StatusCode::OK {
+        (a, b)
+    } else {
+        (b, a)
+    };
+    assert_eq!(expect_status(success, StatusCode::OK)["data"]["version"], 2);
+    assert_eq!(
+        expect_status(failure, StatusCode::CONFLICT)["error"]["code"],
+        "VERSION_CONFLICT"
+    );
+    let final_first = snapshot(&app, &staff).await;
+    assert!(final_first.products.iter().all(|item| item.id != product));
+    let archived = expect_status(
+        catalog_request(&app, &owner, Method::GET, &category_path, None).await,
+        StatusCode::OK,
+    );
+    assert_eq!(archived["data"]["archived"], true);
+
+    // Change the selected branch while the command is blocked in the catalog
+    // transaction. The eventual commit must use the same scope authenticated at ingress.
+    let mut blocked = admin.begin().await.unwrap();
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1::uuid::text, 2026122804))")
+        .bind(tenant)
+        .execute(blocked.as_mut())
+        .await
+        .unwrap();
+    let waiting_path = format!("/v1/products/{}/store-price", fixture(718));
+    let waiting_edit = edit(1, json!({"kind":"override","price_lak":35500}));
+    let (waiting, ()) = tokio::join!(
+        catalog_request(
+            &app,
+            &owner,
+            Method::PUT,
+            &waiting_path,
+            Some(&waiting_edit)
+        ),
+        async {
+            wait_for_catalog_lock(&admin, "SELECT pg_advisory_xact_lock").await;
+            owner_auth
+                .select_store(&owner_access, tenant, other_store, Uuid::new_v4())
+                .await
+                .unwrap();
+            blocked.commit().await.unwrap();
+        },
+    );
+    expect_status(waiting, StatusCode::UNAUTHORIZED);
+    let unchanged_price: i64 = sqlx::query_scalar(
+        "SELECT price_override FROM pos.store_products WHERE (tenant_id,store_id,product_id) = ($1,$2,$3)",
+    ).bind(tenant).bind(store).bind(fixture(718)).fetch_one(&admin).await.unwrap();
+    assert_eq!(unchanged_price, 35000);
+    assert_eq!(snapshot(&app, &staff).await.cursor, final_first.cursor);
+
+    owner_auth
+        .select_store(&owner_access, tenant, store, Uuid::new_v4())
+        .await
+        .unwrap();
+    let station = fixture(750);
+    sqlx::query(
+        "INSERT INTO pos.stations (tenant_id,store_id,id,name,icon_key,target_seconds,kds_enabled,active)
+         VALUES ($1,$2,$3,'Synthetic archiving station','kitchen',120,true,true)",
+    ).bind(tenant).bind(store).bind(station).execute(&admin).await.unwrap();
+    let mut archive_station = admin.begin().await.unwrap();
+    sqlx::query(
+        "UPDATE pos.stations SET active = false WHERE (tenant_id,store_id,id) = ($1,$2,$3)",
+    )
+    .bind(tenant)
+    .bind(store)
+    .bind(station)
+    .execute(archive_station.as_mut())
+    .await
+    .unwrap();
+    let route_command = Uuid::new_v4();
+    let pending_route = json!({
+        "target":"product","target_id":fixture(718),"command_id":route_command,
+        "expected_version":0,"route":{"kind":"station","station_id":station}
+    });
+    let (rejected_route, ()) = tokio::join!(
+        catalog_request(&app, &owner, Method::PUT, route_path, Some(&pending_route)),
+        async {
+            wait_for_catalog_lock(&admin, "SELECT id FROM pos.stations").await;
+            archive_station.commit().await.unwrap();
+        },
+    );
+    expect_status(rejected_route, StatusCode::NOT_FOUND);
+    let uncommitted: (bool, bool) = sqlx::query_as(
+        "SELECT EXISTS (SELECT 1 FROM pos.processed_commands WHERE (tenant_id,command_id) = ($1,$2)),
+                EXISTS (SELECT 1 FROM pos.product_station_routes WHERE
+                    (tenant_id,store_id,product_id) = ($1,$3,$4))",
+    ).bind(tenant).bind(route_command).bind(store).bind(fixture(718)).fetch_one(&admin).await.unwrap();
+    assert_eq!(uncommitted, (false, false));
+    assert_eq!(snapshot(&app, &staff).await.cursor, final_first.cursor);
+
+    let final_sibling = snapshot(&app, &sibling).await;
+    assert_eq!((final_first.cursor, final_sibling.cursor), (12, 7));
+    let fanout: Vec<(Uuid, i64, i64, i64)> = sqlx::query_as(
+        "SELECT e.store_id,count(*),min(e.cursor),max(e.cursor)
+         FROM pos.store_event_stream e JOIN pos.outbox_events o
+           USING (tenant_id,store_id,event_id)
+         WHERE e.tenant_id = $1 AND e.event_type = 'catalog.updated' AND e.schema_version = 1
+           AND e.aggregate_id = e.store_id AND e.aggregate_version = (e.payload->>'catalog_version')::bigint
+           AND e.audience = '{\"roles\":[\"OWNER\",\"STAFF\"],\"capability\":\"catalog.read\"}'::jsonb
+           AND o.consumer = 'store_notifications' AND o.delivery_status = 'PENDING'
+         GROUP BY e.store_id ORDER BY e.store_id",
+    ).bind(tenant).fetch_all(&admin).await.unwrap();
+    assert_eq!(fanout, [(store, 12, 1, 12), (other_store, 7, 1, 7)]);
+    let foreign_event_count: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM pos.store_event_stream WHERE tenant_id <> $1")
+            .bind(tenant)
+            .fetch_one(&admin)
+            .await
+            .unwrap();
+    assert_eq!(foreign_event_count, 0);
+}
+
+#[tokio::test]
+#[ignore = "requires disposable PostgreSQL from core04_catalog_postgres.py"]
+async fn authorized_sales_catalog_and_historical_price_snapshot() {
+    let admin = PgPool::connect(&env::var("CORE04_ADMIN_DSN").unwrap())
+        .await
+        .unwrap();
+    let device = PgDeviceAuth::connect(&env::var("CORE04_DEVICE_DSN").unwrap(), PEPPER)
+        .await
+        .unwrap();
+    let auth = PgAuthorization::connect(&env::var("CORE04_RUNTIME_DSN").unwrap())
+        .await
+        .unwrap();
+    let tenant = fixture(601);
+    let first = activate(&admin, &device, tenant, fixture(603), fixture(607)).await;
+    let second = activate(&admin, &device, tenant, fixture(604), fixture(607)).await;
+    let kitchen = activate(&admin, &device, tenant, fixture(603), fixture(609)).await;
+    let app = pos_api::catalog::routes(auth.clone(), Some(device), None);
+    assert_eq!(get(&app, None).await.0, StatusCode::UNAUTHORIZED);
+    let (status, limited) = get(&app, Some(&kitchen.access.expose_for_delivery())).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert!(limited.get("data").is_none());
+
+    let a = snapshot(&app, &first).await;
+    let b = snapshot(&app, &second).await;
+    assert_eq!(a.store_id, fixture(603));
+    assert_eq!(b.store_id, fixture(604));
+    assert_eq!(a.currency, "LAK");
+    assert_eq!(a.products.len(), 3);
+    assert!(
+        a.products
+            .iter()
+            .all(|product| !matches!(product.sku.as_str(), "archived" | "outside"))
+    );
+    let wings_a = a
+        .products
+        .iter()
+        .find(|product| product.id == fixture(618))
+        .unwrap();
+    let wings_b = b
+        .products
+        .iter()
+        .find(|product| product.id == fixture(618))
+        .unwrap();
+    assert_eq!(wings_a.name, "ປີກໄກ່");
+    assert_eq!(wings_a.effective_base_price_lak, 35_000);
+    assert_eq!(wings_b.effective_base_price_lak, 30_000);
+    assert!(
+        matches!(wings_a.route, SaleRoute::Station { station_id, target_seconds:480, .. } if station_id == fixture(612))
+    );
+    assert!(
+        matches!(wings_b.route, SaleRoute::Station { station_id, target_seconds:240, .. } if station_id == fixture(613))
+    );
+    assert!(matches!(
+        a.products
+            .iter()
+            .find(|product| product.id == fixture(620))
+            .unwrap()
+            .route,
+        SaleRoute::NoProduction { .. }
+    ));
+    assert!(
+        !a.products
+            .iter()
+            .find(|product| product.id == fixture(619))
+            .unwrap()
+            .available
+    );
+    assert!(
+        b.products
+            .iter()
+            .find(|product| product.id == fixture(619))
+            .unwrap()
+            .available
+    );
+    assert_eq!(a.modifier_groups[0].options.len(), 2);
+    assert!(
+        a.modifier_groups[0]
+            .options
+            .iter()
+            .all(|option| option.id != fixture(625))
+    );
+
+    let mut scope = auth
+        .begin(StoreActor::from_device(&first.identity).unwrap())
+        .await
+        .unwrap();
+    let mut item = SaleItem {
+        product_id: fixture(618),
+        quantity: 2,
+        expected_unit_price_lak: 37_000,
+        expected_route_version: a.routing_version,
+        modifier_option_ids: vec![fixture(624)],
+    };
+    let line = scope
+        .resolve_sale_item(a.catalog_version, &item)
+        .await
+        .unwrap();
+    assert_eq!(line.base_unit_price_lak, 35_000);
+    assert_eq!(line.unit_price_lak, 37_000);
+    assert_eq!(line.quantity, 2);
+    assert_eq!(line.modifiers[0].option.price_delta_lak, 2_000);
+    assert_eq!(line.tax_profile.as_ref().unwrap().rate_bps, 700);
+    assert_eq!(line.tax_profile.as_ref().unwrap().version, 1);
+    item.modifier_option_ids = vec![];
+    assert!(matches!(
+        scope.resolve_sale_item(a.catalog_version, &item).await,
+        Err(CatalogError::ModifierSelectionInvalid)
+    ));
+    item.modifier_option_ids = vec![fixture(625)];
+    assert!(matches!(
+        scope.resolve_sale_item(a.catalog_version, &item).await,
+        Err(CatalogError::ModifierSelectionInvalid)
+    ));
+    item.modifier_option_ids = vec![fixture(624), fixture(626)];
+    assert!(matches!(
+        scope.resolve_sale_item(a.catalog_version, &item).await,
+        Err(CatalogError::ModifierSelectionInvalid)
+    ));
+    item.modifier_option_ids = vec![fixture(624)];
+    scope.commit().await.unwrap();
+
+    sqlx::query(
+        "UPDATE pos.store_products SET price_override = 40000, version = version + 1
+         WHERE (tenant_id,store_id,product_id) = ($1,$2,$3)",
+    )
+    .bind(fixture(601))
+    .bind(fixture(603))
+    .bind(fixture(618))
+    .execute(&admin)
+    .await
+    .unwrap();
+    let after = snapshot(&app, &first).await;
+    let other = snapshot(&app, &second).await;
+    assert_eq!(after.catalog_version, a.catalog_version + 1);
+    assert_eq!(after.routing_version, a.routing_version);
+    assert_eq!(other.catalog_version, b.catalog_version);
+    let mut scope = auth
+        .begin(StoreActor::from_device(&first.identity).unwrap())
+        .await
+        .unwrap();
+    assert!(matches!(
+        scope.resolve_sale_item(a.catalog_version, &item).await,
+        Err(CatalogError::PriceChanged)
+    ));
+    item.expected_unit_price_lak = 42_000;
+    assert!(matches!(
+        scope.resolve_sale_item(a.catalog_version, &item).await,
+        Err(CatalogError::VersionConflict)
+    ));
+    assert_eq!(
+        scope
+            .resolve_sale_item(after.catalog_version, &item)
+            .await
+            .unwrap()
+            .unit_price_lak,
+        42_000
+    );
+    scope.commit().await.unwrap();
+
+    sqlx::query(
+        "UPDATE pos.stations SET active = false WHERE (tenant_id,store_id,id) = ($1,$2,$3)",
+    )
+    .bind(fixture(601))
+    .bind(fixture(603))
+    .bind(fixture(612))
+    .execute(&admin)
+    .await
+    .unwrap();
+    let routed = snapshot(&app, &first).await;
+    assert_eq!(routed.routing_version, after.routing_version + 1);
+    assert!(matches!(
+        routed
+            .products
+            .iter()
+            .find(|product| product.id == fixture(618))
+            .unwrap()
+            .route,
+        SaleRoute::Unconfigured { .. }
+    ));
+    let mut scope = auth
+        .begin(StoreActor::from_device(&first.identity).unwrap())
+        .await
+        .unwrap();
+    item.expected_route_version = routed.routing_version;
+    assert!(matches!(
+        scope.resolve_sale_item(routed.catalog_version, &item).await,
+        Err(CatalogError::RouteChanged)
+    ));
+    item.product_id = fixture(619);
+    assert!(matches!(
+        scope.resolve_sale_item(routed.catalog_version, &item).await,
+        Err(CatalogError::ProductUnavailable)
+    ));
+    item.product_id = fixture(622);
+    assert!(matches!(
+        scope.resolve_sale_item(routed.catalog_version, &item).await,
+        Err(CatalogError::ProductUnavailable)
+    ));
+    scope.commit().await.unwrap();
+
+    let historical: (i64, Uuid, Value, Value) = sqlx::query_as(
+        "SELECT unit_price, station_id, tax_snapshot, modifiers_snapshot
+         FROM pos.order_lines WHERE (tenant_id,store_id,id) = ($1,$2,$3)",
+    )
+    .bind(fixture(601))
+    .bind(fixture(603))
+    .bind(fixture(630))
+    .fetch_one(&admin)
+    .await
+    .unwrap();
+    assert_eq!(historical.0, 37_000);
+    assert_eq!(historical.1, fixture(612));
+    assert_eq!(historical.2["rate_bps"], 700);
+    assert_eq!(historical.3[0]["price_delta_lak"], 2_000);
+}

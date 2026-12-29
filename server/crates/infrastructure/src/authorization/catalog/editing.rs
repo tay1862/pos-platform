@@ -1,0 +1,397 @@
+//! Versioned, idempotent writes to the selected catalog scope.
+
+use pos_application::{
+    authentication::AuthError,
+    authorization::{Capability, Decision},
+    catalog::{
+        CatalogError, CatalogResult, MAX_LAK,
+        editing::{
+            CatalogChange, CategoryInput, ModifierGroupInput, ProductInput, RouteInput,
+            RouteTarget, TaxInput,
+        },
+    },
+};
+use serde::Serialize;
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use uuid::Uuid;
+
+use crate::authorization::{StoreAuthorization, Target, unavailable};
+
+#[derive(Serialize)]
+pub struct SavedCatalogResource {
+    pub id: Uuid,
+    pub version: i64,
+}
+
+impl StoreAuthorization<'_> {
+    pub async fn save_catalog_resource(
+        &mut self,
+        command: Uuid,
+        id: Uuid,
+        expected: i64,
+        mut change: CatalogChange,
+        request_id: Uuid,
+    ) -> CatalogResult<SavedCatalogResource> {
+        let version = expected
+            .checked_add(1)
+            .filter(|version| (1..=MAX_LAK).contains(version))
+            .ok_or(AuthError::InvalidRequest)?;
+        if command.is_nil() || id.is_nil() {
+            return Err(AuthError::InvalidRequest.into());
+        }
+        change.normalize()?;
+        let capability = change.capability();
+        self.authorize_catalog_change(capability).await?;
+        let result = SavedCatalogResource { id, version };
+        let action = change.action();
+        let canonical =
+            serde_json::to_vec(&(id, expected, &change)).map_err(|_| AuthError::Unavailable)?;
+        let hash = Sha256::digest(canonical);
+        let reserved = self
+            .reserve_catalog_command(command, action, &hash, &result)
+            .await?;
+        if !reserved {
+            self.authorize_catalog_change(capability).await?;
+            return Ok(result);
+        }
+
+        // Serialize catalog edits in a tenant before locking or writing individual resources.
+        sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1::uuid::text, 2026122804))")
+            .bind(self.actor.tenant_id)
+            .execute(self.tx.as_mut())
+            .await
+            .map_err(unavailable)?;
+        self.authorize_catalog_change(capability).await?;
+        let saved = match change {
+            CatalogChange::Category(data) => self.save_category(id, expected, data).await?,
+            CatalogChange::Product(data) => self.save_product(id, expected, data).await?,
+            CatalogChange::Tax(data) => self.save_tax(id, expected, data).await?,
+            CatalogChange::ModifierGroup(data) => self.save_modifiers(id, expected, data).await?,
+            CatalogChange::BranchPrice(data) => {
+                self.save_branch_product(id, expected, data.value(), None)
+                    .await?
+            }
+            CatalogChange::Availability(data) => {
+                self.save_branch_product(id, expected, None, Some(data.available))
+                    .await?
+            }
+            CatalogChange::Route { target, route } => {
+                self.save_route(id, expected, target, route).await?
+            }
+        };
+        if saved != version {
+            return Err(AuthError::Unavailable.into());
+        }
+        self.audit_catalog_change(&result, expected, action, request_id)
+            .await?;
+        sqlx::query("SELECT pos_private.append_catalog_update($1,$2)")
+            .bind(result.id)
+            .bind(action)
+            .execute(self.tx.as_mut())
+            .await
+            .map_err(unavailable)?;
+        self.authorize_catalog_change(capability).await?;
+        Ok(result)
+    }
+
+    async fn authorize_catalog_change(&mut self, capability: Capability) -> CatalogResult<()> {
+        if self.check(capability, Target::Store, None).await? != Decision::Allowed {
+            return Err(AuthError::Forbidden.into());
+        }
+        Ok(())
+    }
+
+    async fn reserve_catalog_command(
+        &mut self,
+        command: Uuid,
+        action: &str,
+        hash: &[u8],
+        result: &SavedCatalogResource,
+    ) -> CatalogResult<bool> {
+        let receipt = json!({"id": result.id, "version": result.version});
+        let inserted = sqlx::query(
+            "INSERT INTO pos.processed_commands (tenant_id,store_id,actor_id,command_id,action,request_hash,result)
+             VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT (tenant_id,command_id) DO NOTHING",
+        )
+        .bind(self.actor.tenant_id).bind(self.actor.store_id).bind(self.actor.membership_id)
+        .bind(command).bind(action).bind(hash).bind(&receipt)
+        .execute(self.tx.as_mut()).await.map_err(unavailable)?;
+        if inserted.rows_affected() == 1 {
+            return Ok(true);
+        }
+        let prior: Option<(Vec<u8>, Value)> = sqlx::query_as(
+            "SELECT request_hash,result FROM pos.processed_commands
+             WHERE (tenant_id,store_id,actor_id,command_id,action) = ($1,$2,$3,$4,$5)",
+        )
+        .bind(self.actor.tenant_id)
+        .bind(self.actor.store_id)
+        .bind(self.actor.membership_id)
+        .bind(command)
+        .bind(action)
+        .fetch_optional(self.tx.as_mut())
+        .await
+        .map_err(unavailable)?;
+        if !prior.is_some_and(|(digest, stored)| digest == hash && stored == receipt) {
+            return Err(AuthError::Conflict.into());
+        }
+        Ok(false)
+    }
+
+    async fn save_category(
+        &mut self,
+        id: Uuid,
+        expected: i64,
+        data: CategoryInput,
+    ) -> CatalogResult<i64> {
+        let version: Option<i64> = sqlx::query_scalar(
+            "WITH created AS (
+                 INSERT INTO pos.categories (tenant_id,id,name,sort_order,archived_at)
+                 SELECT $1,$2,$4,$5,CASE WHEN $6 THEN clock_timestamp() END WHERE $3::bigint = 0
+                 ON CONFLICT (tenant_id,id) DO NOTHING RETURNING version
+             ), updated AS (
+                 UPDATE pos.categories SET name = $4, sort_order = $5, version = version + 1,
+                     archived_at = CASE WHEN $6 THEN COALESCE(archived_at,clock_timestamp()) END
+                 WHERE (tenant_id,id,version) = ($1,$2,$3) AND $3 > 0 RETURNING version
+             ) SELECT COALESCE((SELECT version FROM created),(SELECT version FROM updated))",
+        )
+        .bind(self.actor.tenant_id)
+        .bind(id)
+        .bind(expected)
+        .bind(data.name)
+        .bind(data.sort_order)
+        .bind(data.archived)
+        .fetch_one(self.tx.as_mut())
+        .await
+        .map_err(write_error)?;
+        version.ok_or(CatalogError::VersionConflict)
+    }
+
+    async fn save_product(
+        &mut self,
+        id: Uuid,
+        expected: i64,
+        data: ProductInput,
+    ) -> CatalogResult<i64> {
+        let version: Option<i64> = sqlx::query_scalar(
+            "WITH created AS (
+                 INSERT INTO pos.products (tenant_id,id,category_id,name,normalized_sku,barcode,
+                                           base_price,tax_profile_id,image_key,archived_at)
+                 SELECT $1,$2,$4,$5,lower(btrim($6)),$7,$8,$9,$10,
+                     CASE WHEN $11 THEN clock_timestamp() END WHERE $3::bigint = 0
+                 ON CONFLICT (tenant_id,id) DO NOTHING RETURNING version
+             ), updated AS (
+                 UPDATE pos.products SET category_id = $4, name = $5, normalized_sku = lower(btrim($6)),
+                     barcode = $7, base_price = $8, tax_profile_id = $9, image_key = $10,
+                     archived_at = CASE WHEN $11 THEN COALESCE(archived_at,clock_timestamp()) END,
+                     version = version + 1
+                 WHERE (tenant_id,id,version) = ($1,$2,$3) AND $3 > 0 RETURNING version
+             ) SELECT COALESCE((SELECT version FROM created),(SELECT version FROM updated))",
+        )
+        .bind(self.actor.tenant_id).bind(id).bind(expected).bind(data.category_id).bind(data.name)
+        .bind(data.sku).bind(data.barcode).bind(data.base_price_lak).bind(data.tax_profile_id)
+        .bind(data.image_key).bind(data.archived).fetch_one(self.tx.as_mut()).await.map_err(write_error)?;
+        let version = version.ok_or(CatalogError::VersionConflict)?;
+        sqlx::query(
+            "DELETE FROM pos.product_modifier_groups WHERE (tenant_id,product_id) = ($1,$2)
+             AND NOT (group_id = ANY($3::uuid[]))",
+        )
+        .bind(self.actor.tenant_id)
+        .bind(id)
+        .bind(&data.modifier_group_ids)
+        .execute(self.tx.as_mut())
+        .await
+        .map_err(write_error)?;
+        sqlx::query(
+            "INSERT INTO pos.product_modifier_groups AS link (tenant_id,product_id,group_id,sort_order)
+             SELECT $1,$2,group_id,ordinality::integer - 1 FROM unnest($3::uuid[]) WITH ORDINALITY AS groups(group_id,ordinality)
+             ON CONFLICT (tenant_id,product_id,group_id) DO UPDATE SET sort_order = EXCLUDED.sort_order
+             WHERE link.sort_order IS DISTINCT FROM EXCLUDED.sort_order",
+        )
+        .bind(self.actor.tenant_id).bind(id).bind(&data.modifier_group_ids)
+        .execute(self.tx.as_mut()).await.map_err(write_error)?;
+        Ok(version)
+    }
+
+    async fn save_tax(&mut self, id: Uuid, expected: i64, tax: TaxInput) -> CatalogResult<i64> {
+        let version: Option<i64> = sqlx::query_scalar(
+            "WITH created AS (
+                 INSERT INTO pos.tax_profiles (tenant_id,id,name,rate_bps,inclusive,rounding_policy)
+                 SELECT $1,$2,$4,$5,$6,$7 WHERE $3::bigint = 0
+                 ON CONFLICT (tenant_id,id) DO NOTHING RETURNING version
+             ), updated AS (
+                 UPDATE pos.tax_profiles SET name = $4,rate_bps = $5,inclusive = $6,rounding_policy = $7,version = version + 1
+                 WHERE (tenant_id,id,version) = ($1,$2,$3) AND $3 > 0 RETURNING version
+             ) SELECT COALESCE((SELECT version FROM created),(SELECT version FROM updated))",
+        )
+        .bind(self.actor.tenant_id).bind(id).bind(expected).bind(tax.name).bind(tax.rate_bps)
+        .bind(tax.inclusive).bind(tax.rounding_policy).fetch_one(self.tx.as_mut()).await.map_err(write_error)?;
+        version.ok_or(CatalogError::VersionConflict)
+    }
+
+    async fn save_modifiers(
+        &mut self,
+        id: Uuid,
+        expected: i64,
+        group: ModifierGroupInput,
+    ) -> CatalogResult<i64> {
+        let version: Option<i64> = sqlx::query_scalar(
+            "WITH created AS (
+                 INSERT INTO pos.modifier_groups (tenant_id,id,name,min_select,max_select)
+                 SELECT $1,$2,$4,$5,$6 WHERE $3::bigint = 0
+                 ON CONFLICT (tenant_id,id) DO NOTHING RETURNING version
+             ), updated AS (
+                 UPDATE pos.modifier_groups SET name = $4,min_select = $5,max_select = $6,version = version + 1
+                 WHERE (tenant_id,id,version) = ($1,$2,$3) AND $3 > 0 RETURNING version
+             ) SELECT COALESCE((SELECT version FROM created),(SELECT version FROM updated))",
+        )
+        .bind(self.actor.tenant_id).bind(id).bind(expected).bind(group.name).bind(group.min_select)
+        .bind(group.max_select).fetch_one(self.tx.as_mut()).await.map_err(write_error)?;
+        let version = version.ok_or(CatalogError::VersionConflict)?;
+        let option_ids: Vec<Uuid> = group.options.iter().map(|option| option.id).collect();
+        sqlx::query(
+            "UPDATE pos.modifier_options SET active = false
+             WHERE (tenant_id,group_id) = ($1,$2) AND active AND NOT (id = ANY($3::uuid[]))",
+        )
+        .bind(self.actor.tenant_id)
+        .bind(id)
+        .bind(option_ids)
+        .execute(self.tx.as_mut())
+        .await
+        .map_err(write_error)?;
+        for (position, option) in group.options.into_iter().enumerate() {
+            let position = i32::try_from(position).map_err(|_| AuthError::InvalidRequest)?;
+            let changed = sqlx::query(
+                "INSERT INTO pos.modifier_options AS existing (tenant_id,id,group_id,name,price_delta,active,sort_order)
+                 VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT (tenant_id,id) DO UPDATE
+                 SET name = EXCLUDED.name,price_delta = EXCLUDED.price_delta,active = EXCLUDED.active,sort_order = EXCLUDED.sort_order
+                 WHERE existing.group_id = EXCLUDED.group_id",
+            ).bind(self.actor.tenant_id).bind(option.id).bind(id).bind(option.name)
+                .bind(option.price_delta_lak).bind(option.active).bind(position)
+                .execute(self.tx.as_mut()).await.map_err(write_error)?;
+            if changed.rows_affected() != 1 {
+                return Err(CatalogError::CatalogRuleViolation);
+            }
+        }
+        Ok(version)
+    }
+
+    async fn save_branch_product(
+        &mut self,
+        id: Uuid,
+        expected: i64,
+        price: Option<i64>,
+        availability: Option<bool>,
+    ) -> CatalogResult<i64> {
+        let active: bool = sqlx::query_scalar(
+            "SELECT EXISTS (
+                 SELECT 1 FROM pos.products p JOIN pos.categories c ON (c.tenant_id,c.id) = (p.tenant_id,p.category_id)
+                 WHERE (p.tenant_id,p.id) = ($1,$2) AND p.archived_at IS NULL AND c.archived_at IS NULL
+             )",
+        ).bind(self.actor.tenant_id).bind(id).fetch_one(self.tx.as_mut()).await.map_err(unavailable)?;
+        if !active {
+            return Err(CatalogError::ProductUnavailable);
+        }
+        let version: Option<i64> = sqlx::query_scalar(
+            "WITH created AS (
+                 INSERT INTO pos.store_products (tenant_id,store_id,product_id,price_override,availability)
+                 SELECT $1,$2,$3,$5,COALESCE($6::boolean,true) WHERE $4::bigint = 0
+                 ON CONFLICT (tenant_id,store_id,product_id) DO NOTHING RETURNING version
+             ), updated AS (
+                 UPDATE pos.store_products SET
+                     price_override = CASE WHEN $6 IS NULL THEN $5::bigint ELSE price_override END,
+                     availability = COALESCE($6,availability), version = version + 1
+                 WHERE (tenant_id,store_id,product_id,version) = ($1,$2,$3,$4) AND $4 > 0 RETURNING version
+             ) SELECT COALESCE((SELECT version FROM created),(SELECT version FROM updated))",
+        )
+        .bind(self.actor.tenant_id).bind(self.actor.store_id).bind(id).bind(expected)
+        .bind(price).bind(availability).fetch_one(self.tx.as_mut()).await.map_err(write_error)?;
+        version.ok_or(CatalogError::VersionConflict)
+    }
+
+    async fn save_route(
+        &mut self,
+        id: Uuid,
+        expected: i64,
+        target: RouteTarget,
+        route: RouteInput,
+    ) -> CatalogResult<i64> {
+        let station = match route {
+            RouteInput::Station { station_id } => {
+                let active: Option<Uuid> = sqlx::query_scalar(
+                    "SELECT id FROM pos.stations
+                     WHERE (tenant_id,store_id,id) = ($1,$2,$3) AND active
+                     FOR SHARE",
+                )
+                .bind(self.actor.tenant_id)
+                .bind(self.actor.store_id)
+                .bind(station_id)
+                .fetch_optional(self.tx.as_mut())
+                .await
+                .map_err(unavailable)?;
+                Some(active.ok_or(CatalogError::NotFound)?)
+            }
+            _ => None,
+        };
+        let tenant = self.actor.tenant_id;
+        let store = self.actor.store_id;
+        let version: Option<i64> = match target {
+            RouteTarget::Category => sqlx::query_scalar(
+                "WITH created AS (
+                     INSERT INTO pos.category_station_routes (tenant_id,store_id,category_id,station_id,production_required)
+                     SELECT $1,$2,$3,$5,$5::uuid IS NOT NULL WHERE $4::bigint = 0
+                     ON CONFLICT (tenant_id,store_id,category_id) DO NOTHING RETURNING version
+                 ), updated AS (
+                     UPDATE pos.category_station_routes SET station_id = $5,production_required = ($5::uuid IS NOT NULL),version = version + 1
+                     WHERE (tenant_id,store_id,category_id,version) = ($1,$2,$3,$4) AND $4 > 0 RETURNING version
+                 ) SELECT COALESCE((SELECT version FROM created),(SELECT version FROM updated))",
+            ).bind(tenant).bind(store).bind(id).bind(expected).bind(station)
+                .fetch_one(self.tx.as_mut()).await.map_err(write_error)?,
+            RouteTarget::Product => sqlx::query_scalar(
+                "WITH created AS (
+                     INSERT INTO pos.product_station_routes
+                         (tenant_id,store_id,product_id,station_id,production_required,inherit_category)
+                     SELECT $1,$2,$3,$5,$5::uuid IS NOT NULL,$6 WHERE $4::bigint = 0
+                     ON CONFLICT (tenant_id,store_id,product_id) DO NOTHING RETURNING version
+                 ), updated AS (
+                     UPDATE pos.product_station_routes SET station_id = $5,production_required = ($5::uuid IS NOT NULL),
+                         inherit_category = $6,version = version + 1
+                     WHERE (tenant_id,store_id,product_id,version) = ($1,$2,$3,$4) AND $4 > 0 RETURNING version
+                 ) SELECT COALESCE((SELECT version FROM created),(SELECT version FROM updated))",
+            ).bind(tenant).bind(store).bind(id).bind(expected).bind(station)
+                .bind(matches!(route, RouteInput::InheritCategory))
+                .fetch_one(self.tx.as_mut()).await.map_err(write_error)?,
+        };
+        version.ok_or(CatalogError::VersionConflict)
+    }
+
+    async fn audit_catalog_change(
+        &mut self,
+        saved: &SavedCatalogResource,
+        expected: i64,
+        action: &str,
+        request: Uuid,
+    ) -> CatalogResult<()> {
+        sqlx::query(
+            "INSERT INTO pos.audit_events (tenant_id,store_id,id,actor_id,device_id,action,target_type,target_id,request_id,before_redacted,after_redacted)
+             VALUES ($1,$2,$3,$4,$5,$6,'CATALOG',$7,$8,$9,$10)",
+        )
+        .bind(self.actor.tenant_id).bind(self.actor.store_id).bind(Uuid::new_v4()).bind(self.actor.membership_id)
+        .bind(self.actor.device_id).bind(action).bind(saved.id).bind(request)
+        .bind((expected > 0).then(|| json!({"version": expected})))
+        .bind(json!({"version": saved.version})).execute(self.tx.as_mut()).await.map_err(unavailable)?;
+        Ok(())
+    }
+}
+
+fn write_error(error: sqlx::Error) -> CatalogError {
+    match error
+        .as_database_error()
+        .and_then(|error| error.code())
+        .as_deref()
+    {
+        Some("23503") => CatalogError::NotFound,
+        Some("23505" | "23514") => CatalogError::CatalogRuleViolation,
+        _ => AuthError::Unavailable.into(),
+    }
+}
