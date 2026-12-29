@@ -2,4 +2,5 @@
 <full-backup-content>
     <exclude domain="sharedpref" path="pos_device_credentials.xml" />
     <exclude domain="sharedpref" path="FlutterSecureKeyStorage:pos_device_credentials.xml" />
+    <exclude domain="file" path="pos_device_session_revision" />
 </full-backup-content>

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -18,6 +19,24 @@ void main() {
     ]) {
       expect(() => HttpDeviceApi(origin), throwsFormatException);
     }
+  });
+
+  test('a refused connection reports a refresh that was never sent', () async {
+    final socket = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
+    final port = socket.port;
+    await socket.close();
+    final api = HttpDeviceApi('https://127.0.0.1:$port');
+    addTearDown(api.close);
+    await expectLater(
+      api.refresh(_refresh),
+      throwsA(
+        isA<DeviceAuthFailure>().having(
+          (failure) => failure.issue,
+          'issue',
+          DeviceAuthIssue.connectionUnavailable,
+        ),
+      ),
+    );
   });
 
   test(
@@ -71,6 +90,10 @@ void main() {
         'refresh_token': _refresh,
         'expires_in': 900,
       };
+      final releaseResponse = Completer<void>();
+      addTearDown(() {
+        if (!releaseResponse.isCompleted) releaseResponse.complete();
+      });
       final calls =
           <
             ({
@@ -92,6 +115,16 @@ void main() {
           bearer: request.headers.value(HttpHeaders.authorizationHeader),
           body: body,
         ));
+        if (path == '/v1/auth/refresh' &&
+            (body as Map)['refresh_token'] == 'wait-for-response') {
+          await releaseResponse.future;
+          try {
+            await request.response.close();
+          } on IOException {
+            // The client can close this connection when its deadline elapses.
+          }
+          return;
+        }
         request.response.headers.contentType = ContentType.json;
         if (path == '/v1/auth/pin/verify' && (body as Map)['pin'] == '123456') {
           request.response.statusCode = 429;
@@ -188,6 +221,26 @@ void main() {
       expect(calls[2].bearer, 'Bearer $_access');
       expect(calls[3].method, 'GET');
       expect(calls[4].bearer, 'Bearer $_access');
+
+      final shortRequest = HttpDeviceApi(
+        origin,
+        client: HttpClient(context: trust),
+        requestTimeout: const Duration(seconds: 1),
+      );
+      addTearDown(shortRequest.close);
+      await expectLater(
+        shortRequest.refresh('wait-for-response'),
+        throwsA(
+          isA<DeviceAuthFailure>().having(
+            (failure) => failure.issue,
+            'issue',
+            DeviceAuthIssue.unavailable,
+          ),
+        ),
+      );
+      expect(calls.last.path, '/v1/auth/refresh');
+      expect(calls.last.body, {'refresh_token': 'wait-for-response'});
+      releaseResponse.complete();
     },
   );
 }

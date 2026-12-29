@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
@@ -8,11 +9,18 @@ import 'device_credentials.dart';
 
 enum DeviceSessionStep { restoring, activation, locked, workspace }
 
+typedef _TimedGrant = ({DeviceGrant grant, Duration deadline});
+
 final class DeviceSession extends ChangeNotifier {
-  DeviceSession(this._api, this._credentials);
+  DeviceSession(
+    this._api,
+    this._credentials, {
+    Duration Function()? monotonicNow,
+  }) : _now = monotonicNow ?? _startClock();
 
   final DeviceApi _api;
   final DeviceCredentialStore _credentials;
+  final Duration Function() _now;
   DeviceCredential? _stored;
   DeviceGrant? _active;
   DeviceSessionStep _step = DeviceSessionStep.restoring;
@@ -34,9 +42,12 @@ final class DeviceSession extends ChangeNotifier {
     if (_step != DeviceSessionStep.restoring) return;
     await _run(() async {
       _stored = await _credentials.read();
-      _step = _stored == null
+      _step = _stored?.refresh == null
           ? DeviceSessionStep.activation
           : DeviceSessionStep.locked;
+      if (_stored != null && _stored!.refresh == null) {
+        _failure = const DeviceAuthFailure(DeviceAuthIssue.activationRequired);
+      }
     });
   }
 
@@ -49,34 +60,41 @@ final class DeviceSession extends ChangeNotifier {
     if (_step != DeviceSessionStep.activation || waitingToRetry) return;
     final generation = _lockGeneration;
     await _run(() async {
+      final started = _now();
       final grant = await _api.activate(
         code: code,
         pin: pin,
         name: name,
         platform: platform,
       );
-      await _save(grant);
-      _openWorkspace(grant, generation);
+      await _persist(DeviceCredential(grant.identity, grant.refresh));
+      _step = DeviceSessionStep.locked;
+      _openWorkspace((grant: grant, deadline: started + grant.ttl), generation);
     });
   }
 
   Future<void> unlock(String pin) async {
     if (_step != DeviceSessionStep.locked ||
-        _stored == null ||
+        _stored?.refresh == null ||
         waitingToRetry) {
       return;
     }
     final generation = _lockGeneration;
     await _run(() async {
-      final grant = await _rotate();
+      final timed = await _rotate();
+      if (_disposed || generation != _lockGeneration) return;
+      final grant = timed.grant;
+      _remaining(timed.deadline);
       await _api.verifyPin(grant.access, pin);
+      if (_disposed || generation != _lockGeneration) return;
+      _remaining(timed.deadline);
       final current = await _api.identify(grant.access);
       if (!grant.identity.matchesDevice(current) ||
           grant.identity.role != current.role ||
           grant.identity.permissionEpoch != current.permissionEpoch) {
         throw const DeviceAuthFailure(DeviceAuthIssue.rejected);
       }
-      _openWorkspace(grant, generation);
+      _openWorkspace(timed, generation);
     });
   }
 
@@ -103,7 +121,7 @@ final class DeviceSession extends ChangeNotifier {
     lock();
     await _run(() async {
       try {
-        final grant = previous ?? await _rotate();
+        final grant = previous ?? (await _rotate()).grant;
         await _api.revoke(grant.access);
       } finally {
         await _forget();
@@ -111,25 +129,45 @@ final class DeviceSession extends ChangeNotifier {
     });
   }
 
-  Future<DeviceGrant> _rotate() async {
+  Future<_TimedGrant> _rotate() async {
     final previous = _stored!;
+    final refresh = previous.refresh;
+    if (refresh == null) {
+      throw const DeviceAuthFailure(DeviceAuthIssue.activationRequired);
+    }
+
+    // Keep an on-disk recovery state before a request can use the single-use
+    // token. A restart can only unlock with a subsequently committed record.
+    await _persist(DeviceCredential(previous.identity, null));
+    _step = DeviceSessionStep.activation;
+    final started = _now();
     final DeviceGrant next;
     try {
-      next = await _api.refresh(previous.refresh);
+      next = await _api.refresh(refresh);
     } on DeviceAuthFailure catch (error) {
-      if (error.issue == DeviceAuthIssue.rejected) await _forget();
-      rethrow;
+      switch (error.issue) {
+        case DeviceAuthIssue.connectionUnavailable ||
+            DeviceAuthIssue.rateLimited:
+          await _persist(previous);
+          _step = DeviceSessionStep.locked;
+          rethrow;
+        case DeviceAuthIssue.rejected:
+          await _forget();
+          rethrow;
+        default:
+          throw const DeviceAuthFailure(DeviceAuthIssue.activationRequired);
+      }
     }
     if (!previous.identity.matchesDevice(next.identity)) {
       await _forget();
       throw const DeviceAuthFailure(DeviceAuthIssue.rejected);
     }
-    await _save(next);
-    return next;
+    await _persist(DeviceCredential(next.identity, next.refresh));
+    _step = DeviceSessionStep.locked;
+    return (grant: next, deadline: started + next.ttl);
   }
 
-  Future<void> _save(DeviceGrant grant) async {
-    final credential = DeviceCredential(grant.identity, grant.refresh);
+  Future<void> _persist(DeviceCredential credential) async {
     await _credentials.save(credential);
     _stored = credential;
   }
@@ -140,17 +178,25 @@ final class DeviceSession extends ChangeNotifier {
     _step = DeviceSessionStep.activation;
   }
 
-  void _openWorkspace(DeviceGrant grant, int generation) {
+  void _openWorkspace(_TimedGrant timed, int generation) {
     if (_disposed) return;
     if (generation != _lockGeneration) {
-      _step = DeviceSessionStep.locked;
       return;
     }
-    _active = grant;
+    final remaining = _remaining(timed.deadline);
+    _active = timed.grant;
     _step = DeviceSessionStep.workspace;
     _expiry?.cancel();
-    _expiry = Timer(grant.ttl, lock);
+    _expiry = Timer(remaining, lock);
     recordActivity();
+  }
+
+  Duration _remaining(Duration deadline) {
+    final remaining = deadline - _now();
+    if (remaining <= Duration.zero) {
+      throw const DeviceAuthFailure(DeviceAuthIssue.sessionExpired);
+    }
+    return remaining;
   }
 
   Future<void> _run(Future<void> Function() operation) async {
@@ -167,14 +213,22 @@ final class DeviceSession extends ChangeNotifier {
         if (!_disposed) _retry = Timer(delay, _emit);
       }
     } on PlatformException {
-      _failure = const DeviceAuthFailure(DeviceAuthIssue.storageUnavailable);
+      _failure = _storageFailure();
     } on MissingPluginException {
-      _failure = const DeviceAuthFailure(DeviceAuthIssue.storageUnavailable);
+      _failure = _storageFailure();
+    } on FileSystemException {
+      _failure = _storageFailure();
     } finally {
       _busy = false;
       _emit();
     }
   }
+
+  DeviceAuthFailure _storageFailure() => DeviceAuthFailure(
+    _stored != null && _stored!.refresh == null
+        ? DeviceAuthIssue.activationRequired
+        : DeviceAuthIssue.storageUnavailable,
+  );
 
   void _emit() {
     if (!_disposed) notifyListeners();
@@ -189,4 +243,9 @@ final class DeviceSession extends ChangeNotifier {
     _retry?.cancel();
     super.dispose();
   }
+}
+
+Duration Function() _startClock() {
+  final clock = Stopwatch()..start();
+  return () => clock.elapsed;
 }

@@ -5,8 +5,11 @@
 ## Implemented and exercised
 
 - Native device activation, secure refresh-token storage, PIN unlock, token rotation, current-identity verification and logout. The app locks on restart, backgrounding, idle timeout and access expiry. The scoped Staff and Kitchen identities open their corresponding initial workspace.
-- Linux Flutter 3.50.4 and Dart 3.14.4 passed `dart format --output=none --set-exit-if-changed lib test`, `flutter pub get --enforce-lockfile`, `flutter analyze --no-pub` and all 13 `flutter test --no-pub` cases. Eight auth cases exercised real loopback TLS with scripted replies, state transitions with test credentials, retry cooldown, the Keychain/Keystore plugin's test adapter, and the Lao Kitchen widget. The five existing mobile tests also passed.
+- Linux Flutter 3.50.4 and Dart 3.14.4 passed `dart format --output=none --set-exit-if-changed lib test`, `flutter pub get --enforce-lockfile`, `flutter analyze --no-pub` and all 19 `flutter test --no-pub` cases. The auth cases exercised loopback TLS, rejected connections and response timeouts, refresh recovery across restart, monotonic access expiry, cooldown, the Keychain/Keystore plugin's test adapter and the Lao Kitchen widget.
+- A separate test connected the Flutter client to the actual Rust API via a disposable HTTPS Caddy proxy and PostgreSQL 17.12. It verified one-time activation, failed and successful PIN checks after refresh, unchanged device identity and server-side logout revocation. The test used a memory credential store.
 - Lao activation and Kitchen screenshots were captured at 390 × 844 by the Flutter test renderer with synthetic identity data.
+
+The review found a stale refresh credential could survive an indeterminate rotation, and PIN verification time could extend access display. Both cases have regression coverage. Previously saved development credentials with no vault revision require a new activation code.
 
 ## Open acceptance criteria
 

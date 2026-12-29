@@ -303,6 +303,7 @@ class _NativeDeviceAppState extends State<NativeDeviceApp> {
         'Too many attempts. Wait before trying again.',
         'ลองหลายครั้งแล้ว กรุณารอก่อนลองใหม่',
       ),
+      DeviceAuthIssue.connectionUnavailable ||
       DeviceAuthIssue.unavailable => context.tr(
         'ກວດເບິ່ງອິນເຕີເນັດ ແລ້ວລອງອີກຄັ້ງ',
         'Check your connection and try again.',
@@ -313,6 +314,16 @@ class _NativeDeviceAppState extends State<NativeDeviceApp> {
         'ເຂົ້າໃຊ້ອຸປະກອນບໍ່ໄດ້ ກະລຸນາລອງອີກຄັ້ງ',
         'Device sign-in is unavailable. Try again.',
         'ไม่สามารถเข้าสู่ระบบอุปกรณ์ได้ ลองอีกครั้ง',
+      ),
+      DeviceAuthIssue.activationRequired => context.tr(
+        'ກູ້ຄືນເຊສຊັນບໍ່ໄດ້. ຂໍລະຫັດເປີດໃຊ້ໃໝ່ຈາກເຈົ້າຂອງ.',
+        'This session could not be recovered. Ask the Owner for a new activation code.',
+        'กู้คืนเซสชันไม่ได้ ขอรหัสเปิดใช้งานใหม่จากเจ้าของ',
+      ),
+      DeviceAuthIssue.sessionExpired => context.tr(
+        'ເຊສຊັນໝົດອາຍຸ. ໃສ່ PIN ເພື່ອປົດລັອກອີກຄັ້ງ.',
+        'The session expired. Enter your PIN to unlock again.',
+        'เซสชันหมดอายุ กรอก PIN เพื่อปลดล็อกอีกครั้ง',
       ),
     };
     return Semantics(

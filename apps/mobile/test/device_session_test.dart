@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -19,6 +21,7 @@ DeviceGrant _grant(
   String refresh, {
   int epoch = 1,
   String deviceId = _syntheticId,
+  Duration ttl = const Duration(minutes: 15),
 }) => DeviceGrant(
   identity: DeviceIdentity(
     tenantId: _syntheticId,
@@ -31,17 +34,23 @@ DeviceGrant _grant(
   ),
   access: _memoryAccess,
   refresh: refresh,
-  ttl: const Duration(minutes: 15),
+  ttl: ttl,
 );
 
 class _Vault implements DeviceCredentialStore {
   DeviceCredential? saved;
+  String? failedWrite;
 
   @override
   Future<DeviceCredential?> read() async => saved;
 
   @override
-  Future<void> save(DeviceCredential credential) async => saved = credential;
+  Future<void> save(DeviceCredential credential) async {
+    if (failedWrite != null && credential.refresh == failedWrite) {
+      throw PlatformException(code: 'test_write_failed');
+    }
+    saved = credential;
+  }
 
   @override
   Future<void> clear() async => saved = null;
@@ -53,6 +62,8 @@ class _DeviceApi implements DeviceApi {
   Completer<DeviceGrant>? awaitingActivation;
   DeviceAuthIssue? failedRefresh;
   Duration? retryAfter;
+  VoidCallback? onRefresh;
+  VoidCallback? onIdentify;
   final activeRefreshes = <String>[];
   final revocations = <String>[];
 
@@ -73,6 +84,7 @@ class _DeviceApi implements DeviceApi {
   @override
   Future<DeviceGrant> refresh(String refresh) async {
     activeRefreshes.add(refresh);
+    onRefresh?.call();
     if (failedRefresh case final issue?) {
       throw DeviceAuthFailure(issue, retryAfter: retryAfter);
     }
@@ -90,6 +102,7 @@ class _DeviceApi implements DeviceApi {
   @override
   Future<DeviceIdentity> identify(String access) async {
     expect(access, _memoryAccess);
+    onIdentify?.call();
     return current.identity;
   }
 
@@ -146,14 +159,15 @@ void main() {
     final grant = _grant(DeviceRole.staff, _firstRefresh);
     final vault = _Vault()
       ..saved = DeviceCredential(grant.identity, grant.refresh);
-    final api = _DeviceApi(grant)..failedRefresh = DeviceAuthIssue.unavailable;
+    final api = _DeviceApi(grant)
+      ..failedRefresh = DeviceAuthIssue.connectionUnavailable;
     final session = DeviceSession(api, vault);
     addTearDown(session.dispose);
     await session.restore();
 
     await session.unlock('516209');
     expect(session.step, DeviceSessionStep.locked);
-    expect(session.failure?.issue, DeviceAuthIssue.unavailable);
+    expect(session.failure?.issue, DeviceAuthIssue.connectionUnavailable);
     expect(session.identity, isNull);
     expect(vault.saved?.refresh, _firstRefresh);
 
@@ -206,30 +220,129 @@ void main() {
     expect(vault.saved, isNull);
   });
 
+  for (final issue in [
+    DeviceAuthIssue.unavailable,
+    DeviceAuthIssue.malformedResponse,
+  ]) {
+    test(
+      '${issue.name} during refresh preserves recovery on restart',
+      () async {
+        final grant = _grant(DeviceRole.staff, _firstRefresh);
+        final vault = _Vault()
+          ..saved = DeviceCredential(grant.identity, grant.refresh);
+        final api = _DeviceApi(grant)
+          ..failedRefresh = issue
+          ..onRefresh = () => expect(vault.saved?.refresh, isNull);
+        final session = DeviceSession(api, vault);
+        await session.restore();
+        await session.unlock('516209');
+        expect(session.step, DeviceSessionStep.activation);
+        expect(session.failure?.issue, DeviceAuthIssue.activationRequired);
+        session.dispose();
+
+        final resumed = DeviceSession(api, vault);
+        addTearDown(resumed.dispose);
+        await resumed.restore();
+        await resumed.unlock('516209');
+        expect(resumed.step, DeviceSessionStep.activation);
+        expect(resumed.failure?.issue, DeviceAuthIssue.activationRequired);
+        expect(resumed.identity, isNull);
+        expect(api.activeRefreshes, [_firstRefresh]);
+      },
+    );
+  }
+
+  test(
+    'a failed secure write after rotation never retries the consumed refresh',
+    () async {
+      final first = _grant(DeviceRole.staff, _firstRefresh);
+      final next = _grant(DeviceRole.staff, _secondRefresh);
+      final vault = _Vault()
+        ..saved = DeviceCredential(first.identity, first.refresh)
+        ..failedWrite = next.refresh;
+      final api = _DeviceApi(next);
+      final session = DeviceSession(api, vault);
+      await session.restore();
+      await session.unlock('516209');
+      expect(session.failure?.issue, DeviceAuthIssue.activationRequired);
+      expect(vault.saved?.refresh, isNull);
+      session.dispose();
+
+      final resumed = DeviceSession(api, vault);
+      addTearDown(resumed.dispose);
+      await resumed.restore();
+      await resumed.unlock('516209');
+      expect(resumed.step, DeviceSessionStep.activation);
+      expect(api.activeRefreshes, [first.refresh]);
+    },
+  );
+
+  test('access expiry includes network and PIN verification time', () async {
+    const ttl = Duration(seconds: 1);
+    var now = Duration.zero;
+    final grant = _grant(DeviceRole.staff, _firstRefresh, ttl: ttl);
+    final pending = Completer<DeviceGrant>();
+    final api = _DeviceApi(grant)..awaitingActivation = pending;
+    final vault = _Vault();
+    final session = DeviceSession(api, vault, monotonicNow: () => now);
+    addTearDown(session.dispose);
+    await session.restore();
+    final activating = _activate(session);
+    now += ttl;
+    pending.complete(grant);
+    await activating;
+    expect(session.step, DeviceSessionStep.locked);
+    expect(session.failure?.issue, DeviceAuthIssue.sessionExpired);
+    expect(vault.saved?.refresh, _firstRefresh);
+
+    api.current = _grant(DeviceRole.staff, _secondRefresh, ttl: ttl);
+    api.onIdentify = () => now += ttl;
+    await session.unlock('516209');
+    expect(session.step, DeviceSessionStep.locked);
+    expect(session.failure?.issue, DeviceAuthIssue.sessionExpired);
+    expect(session.identity, isNull);
+    expect(vault.saved?.refresh, _secondRefresh);
+  });
+
   test(
     'secure record is device-oriented and isolated by HTTPS origin',
     () async {
       const storage = FlutterSecureStorage();
       FlutterSecureStorage.setMockInitialValues({});
+      final directory = await Directory.systemTemp.createTemp('pos-revision-');
+      addTearDown(() => directory.delete(recursive: true));
+      Future<File> revision() async => File('${directory.path}/revision');
       final first = SecureDeviceCredentials(
         Uri.parse('https://one.example.test'),
         storage: storage,
+        revisionFile: revision,
       );
       final second = SecureDeviceCredentials(
         Uri.parse('https://two.example.test'),
         storage: storage,
+        revisionFile: revision,
       );
       final grant = _grant(DeviceRole.kitchen, _firstRefresh);
       await first.save(DeviceCredential(grant.identity, grant.refresh));
 
-      final records = await storage.readAll();
-      final record = jsonDecode(records.values.single) as Map<String, Object?>;
-      expect(record.keys, unorderedEquals(['identity', 'refresh_token']));
-      expect(records.values.single, isNot(contains(_memoryAccess)));
+      final persisted = (await storage.readAll()).entries.single;
+      final record = jsonDecode(persisted.value) as Map<String, Object?>;
+      expect(
+        record.keys,
+        unorderedEquals(['identity', 'refresh_token', 'revision']),
+      );
+      expect(persisted.value, isNot(contains(_memoryAccess)));
       expect((await first.read())?.identity.role, DeviceRole.kitchen);
       expect(await second.read(), isNull);
+      expect((await first.read())?.refresh, _firstRefresh);
       await first.clear();
       expect(await first.read(), isNull);
+      // The vault may restart with an older file after an asynchronous write.
+      // Its revision must match the durable file before a token can be used.
+      await storage.write(key: persisted.key, value: persisted.value);
+      final loaded = await first.read();
+      expect(loaded?.identity.role, DeviceRole.kitchen);
+      expect(loaded?.refresh, isNull);
     },
   );
 
@@ -269,8 +382,36 @@ void main() {
       await tester.tap(unlock);
       await tester.pumpAndSettle();
       expect(tester.widget<FilledButton>(unlock).onPressed, isNull);
+      expect(vault.saved?.refresh, _secondRefresh);
       await tester.pump(const Duration(seconds: 10));
       expect(tester.widget<FilledButton>(unlock).onPressed, isNotNull);
     },
   );
+
+  testWidgets('workspace lock uses only the remaining access time', (
+    tester,
+  ) async {
+    var now = Duration.zero;
+    const ttl = Duration(seconds: 3);
+    final grant = _grant(DeviceRole.kitchen, _firstRefresh);
+    final vault = _Vault()
+      ..saved = DeviceCredential(grant.identity, grant.refresh);
+    final api = _DeviceApi(_grant(DeviceRole.kitchen, _secondRefresh, ttl: ttl))
+      ..onIdentify = () => now += const Duration(seconds: 2);
+    await tester.pumpWidget(
+      NativeDeviceApp(
+        session: DeviceSession(api, vault, monotonicNow: () => now),
+        platform: 'android',
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextFormField), '516209');
+    await tester.tap(find.widgetWithText(FilledButton, 'ປົດລັອກ'));
+    await tester.pumpAndSettle();
+    expect(find.text('ຄົວ'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pumpAndSettle();
+    expect(find.text('ຄົວ'), findsNothing);
+    expect(find.byType(TextFormField), findsOneWidget);
+  });
 }

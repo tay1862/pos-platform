@@ -7,9 +7,12 @@ enum DeviceRole { staff, kitchen }
 enum DeviceAuthIssue {
   rejected,
   rateLimited,
+  connectionUnavailable,
   storageUnavailable,
   unavailable,
   malformedResponse,
+  activationRequired,
+  sessionExpired,
 }
 
 final class DeviceAuthFailure implements Exception {
@@ -119,13 +122,17 @@ abstract interface class DeviceApi {
 }
 
 final class HttpDeviceApi implements DeviceApi {
-  HttpDeviceApi(String origin, {HttpClient? client})
-    : origin = _httpsOrigin(origin),
-      _client = client ?? HttpClient();
+  HttpDeviceApi(
+    String origin, {
+    HttpClient? client,
+    Duration requestTimeout = const Duration(seconds: 8),
+  }) : origin = _httpsOrigin(origin),
+       _client = client ?? HttpClient(),
+       _timeout = requestTimeout;
 
   final Uri origin;
   final HttpClient _client;
-  static const _timeout = Duration(seconds: 8);
+  final Duration _timeout;
 
   @override
   Future<DeviceGrant> activate({
@@ -183,15 +190,27 @@ final class HttpDeviceApi implements DeviceApi {
     int expected = 200,
     Map<String, Object?>? data,
   }) async {
+    final elapsed = Stopwatch()..start();
+    final opening = _client.openUrl(method, origin.resolve(path));
+    final HttpClientRequest request;
+    try {
+      request = await opening.timeout(_timeout);
+    } on TimeoutException {
+      unawaited(opening.then<void>(_abort, onError: (Object _) {}));
+      throw const DeviceAuthFailure(DeviceAuthIssue.connectionUnavailable);
+    } on IOException {
+      throw const DeviceAuthFailure(DeviceAuthIssue.connectionUnavailable);
+    }
+
     try {
       return await _exchange(
-        method,
-        path,
+        request,
         access,
         expected,
         data,
-      ).timeout(_timeout);
+      ).timeout(_timeout - elapsed.elapsed);
     } on TimeoutException {
+      _abort(request);
       throw const DeviceAuthFailure(DeviceAuthIssue.unavailable);
     } on IOException {
       throw const DeviceAuthFailure(DeviceAuthIssue.unavailable);
@@ -201,13 +220,11 @@ final class HttpDeviceApi implements DeviceApi {
   }
 
   Future<Map<String, Object?>> _exchange(
-    String method,
-    String path,
+    HttpClientRequest request,
     String? access,
     int expected,
     Map<String, Object?>? data,
   ) async {
-    final request = await _client.openUrl(method, origin.resolve(path));
     request.followRedirects = false;
     request.headers.set(HttpHeaders.acceptHeader, 'application/json');
     if (access != null) {
@@ -242,6 +259,11 @@ final class HttpDeviceApi implements DeviceApi {
   }
 
   void close() => _client.close(force: true);
+}
+
+void _abort(HttpClientRequest request) {
+  unawaited(request.done.then<void>((_) {}, onError: (Object _) {}));
+  request.abort();
 }
 
 Duration? _retryAfter(HttpHeaders headers) {
