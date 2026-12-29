@@ -8,6 +8,8 @@ On restart the app restores a current device record into its locked state. Befor
 
 Successful unlock saves the new refresh record, checks the PIN with the server and confirms current identity with `/v1/me`. The new identity must match the device, user, membership and store. The verified role selects Sales or Kitchen. A bound role or permission change takes effect on successful unlock. Access expiry starts from a monotonic timestamp taken before the grant request, so the network, storage and verification time counts against it. Backgrounding, five minutes of inactivity or the access grant's expiry locks the screen.
 
+Sign-out clears the local session before requesting server revocation. The PIN screen logout uses a server grant in memory to revoke its session family. The app reports when revocation could not be confirmed. A restart after the local clear opens activation.
+
 The initial configuration uses online unlock and has no offline verifier. Blueprint §5.2 allows offline unlock after OS-bound key, local protection and grant expiry have been verified. Real authorization-filtered projections, draft quarantine and cached workspace behavior belong to OPS-04. This session layer only reads and writes its credential record.
 
 A build without `POS_API_ORIGIN` keeps the synthetic gallery workflow. An Android or iOS build with the configured HTTPS origin runs the native activation and unlock screens. This checkpoint covers Staff and Kitchen. Owner authentication and workspace selection use the Owner session contract in the remaining CORE-05 work.

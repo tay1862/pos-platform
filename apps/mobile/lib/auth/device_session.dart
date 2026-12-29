@@ -116,15 +116,27 @@ final class DeviceSession extends ChangeNotifier {
   }
 
   Future<void> signOut() async {
-    if (_busy || _stored == null) return;
-    final previous = _active;
+    final previous = _stored;
+    if (_busy || previous == null) return;
+    final access = _active?.access;
     lock();
     await _run(() async {
+      await _forget();
+      _emit();
       try {
-        final grant = previous ?? (await _rotate()).grant;
-        await _api.revoke(grant.access);
-      } finally {
-        await _forget();
+        if (access != null) {
+          await _api.revoke(access);
+        } else if (previous.refresh case final refresh?) {
+          final grant = await _api.refresh(refresh);
+          if (!previous.identity.matchesDevice(grant.identity)) {
+            throw const DeviceAuthFailure(DeviceAuthIssue.rejected);
+          }
+          await _api.revoke(grant.access);
+        } else {
+          throw const DeviceAuthFailure(DeviceAuthIssue.rejected);
+        }
+      } on DeviceAuthFailure {
+        throw const DeviceAuthFailure(DeviceAuthIssue.signOutUnconfirmed);
       }
     });
   }

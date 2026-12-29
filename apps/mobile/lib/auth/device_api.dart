@@ -13,6 +13,7 @@ enum DeviceAuthIssue {
   malformedResponse,
   activationRequired,
   sessionExpired,
+  signOutUnconfirmed,
 }
 
 final class DeviceAuthFailure implements Exception {

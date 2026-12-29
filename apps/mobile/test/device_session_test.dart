@@ -64,6 +64,7 @@ class _DeviceApi implements DeviceApi {
   Duration? retryAfter;
   VoidCallback? onRefresh;
   VoidCallback? onIdentify;
+  Future<void> Function()? onRevoke;
   final activeRefreshes = <String>[];
   final revocations = <String>[];
 
@@ -107,7 +108,10 @@ class _DeviceApi implements DeviceApi {
   }
 
   @override
-  Future<void> revoke(String access) async => revocations.add(access);
+  Future<void> revoke(String access) async {
+    revocations.add(access);
+    await onRevoke?.call();
+  }
 }
 
 Future<void> _activate(DeviceSession session) => session.activate(
@@ -219,6 +223,48 @@ void main() {
     expect(session.failure?.issue, DeviceAuthIssue.rejected);
     expect(vault.saved, isNull);
   });
+
+  for (final locked in [false, true]) {
+    test(
+      'logout from the ${locked ? 'PIN screen' : 'workspace'} survives a restart before revocation',
+      () async {
+        final grant = _grant(DeviceRole.staff, _firstRefresh);
+        final vault = _Vault();
+        final api = _DeviceApi(grant);
+        final session = DeviceSession(api, vault);
+        addTearDown(session.dispose);
+        await session.restore();
+        await _activate(session);
+        if (locked) session.lock();
+
+        final entered = Completer<void>();
+        final release = Completer<void>();
+        api.current = _grant(DeviceRole.staff, _secondRefresh);
+        api.onRevoke = () {
+          entered.complete();
+          return release.future;
+        };
+        final signingOut = session.signOut();
+        await entered.future;
+        expect(session.step, DeviceSessionStep.activation);
+        expect(session.identity, isNull);
+        expect(vault.saved, isNull);
+        expect(api.activeRefreshes, locked ? [_firstRefresh] : isEmpty);
+
+        final restarted = DeviceSession(api, vault);
+        addTearDown(restarted.dispose);
+        await restarted.restore();
+        expect(restarted.step, DeviceSessionStep.activation);
+        expect(restarted.identity, isNull);
+        release.completeError(
+          const DeviceAuthFailure(DeviceAuthIssue.unavailable),
+        );
+        await signingOut;
+        expect(session.failure?.issue, DeviceAuthIssue.signOutUnconfirmed);
+        expect(vault.saved, isNull);
+      },
+    );
+  }
 
   for (final issue in [
     DeviceAuthIssue.unavailable,

@@ -325,6 +325,11 @@ class _NativeDeviceAppState extends State<NativeDeviceApp> {
         'The session expired. Enter your PIN to unlock again.',
         'เซสชันหมดอายุ กรอก PIN เพื่อปลดล็อกอีกครั้ง',
       ),
+      DeviceAuthIssue.signOutUnconfirmed => context.tr(
+        'ອອກຈາກລະບົບໃນເຄື່ອງນີ້ແລ້ວ. ຍັງຢືນຢັນການປິດເຊສຊັນຢູ່ເຊີບເວີບໍ່ໄດ້.',
+        'Signed out on this device. The server did not confirm revocation.',
+        'ออกจากระบบบนอุปกรณ์นี้แล้ว ยังยืนยันการเพิกถอนจากเซิร์ฟเวอร์ไม่ได้',
+      ),
     };
     return Semantics(
       liveRegion: true,
