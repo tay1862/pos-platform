@@ -72,6 +72,7 @@ pub fn sessions(device: Option<PgDeviceAuth>, owner: Option<PgOwnerAuth>) -> Rou
         .route("/v1/auth/logout", post(logout))
         .route("/v1/auth/refresh", post(refresh))
         .route("/v1/auth/select-store", post(select_store))
+        .route("/v1/stores", get(list_stores))
         .route("/v1/me", get(me))
         .route("/v1/activation-codes", post(issue_activation))
         .route("/v1/auth/pin/reset", post(reset_employee_pin))
@@ -137,6 +138,14 @@ struct Status {
 struct SelectStore {
     tenant_id: Uuid,
     store_id: Uuid,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct OwnerStoreQuery {
+    after_tenant_id: Option<Uuid>,
+    after_store_id: Option<Uuid>,
+    limit: Option<u16>,
 }
 
 #[derive(Serialize)]
@@ -494,6 +503,26 @@ async fn select_store(
         .select_store(token, input.tenant_id, input.store_id, request)
         .await?;
     Ok(success(request, OwnerIdentityData::from(identity)))
+}
+
+async fn list_stores(
+    State(sessions): State<Sessions>,
+    headers: HeaderMap,
+    query: std::result::Result<Query<OwnerStoreQuery>, QueryRejection>,
+) -> std::result::Result<Response, Failure> {
+    let owner = sessions.owner.ok_or(AuthError::Rejected)?;
+    check_origin(&headers, &owner, false)?;
+    let token = cookie(&headers, SESSION_COOKIE)?.ok_or(AuthError::Rejected)?;
+    let Query(query) = query.map_err(|_| AuthError::InvalidRequest)?;
+    let after = match (query.after_tenant_id, query.after_store_id) {
+        (None, None) => None,
+        (Some(tenant), Some(store)) => Some((tenant, store)),
+        _ => return Err(AuthError::InvalidRequest.into()),
+    };
+    let stores = owner
+        .store_choices(token, after, query.limit.unwrap_or(25))
+        .await?;
+    Ok(success(Uuid::new_v4(), stores))
 }
 
 async fn refresh(

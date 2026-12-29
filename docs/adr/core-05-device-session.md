@@ -12,4 +12,4 @@ Sign-out clears the local session before requesting server revocation. The PIN s
 
 The initial configuration uses online unlock and has no offline verifier. Blueprint §5.2 allows offline unlock after OS-bound key, local protection and grant expiry have been verified. Real authorization-filtered projections, draft quarantine and cached workspace behavior belong to OPS-04. This session layer only reads and writes its credential record.
 
-A build without `POS_API_ORIGIN` keeps the synthetic gallery workflow. An Android or iOS build with the configured HTTPS origin runs the native activation and unlock screens. This checkpoint covers Staff and Kitchen. Owner authentication and workspace selection use the Owner session contract in the remaining CORE-05 work.
+A build without `POS_API_ORIGIN` keeps the synthetic gallery workflow. An Android or iOS build with the configured HTTPS origin runs the native activation and unlock screens. This native checkpoint covers Staff and Kitchen. The linked [Owner web decision](core-05-owner-web.md) records the browser sign-in and branch selection.

@@ -31,4 +31,6 @@ The [CORE-04 catalog decision](core-04-catalog.md) records branch versions, effe
 
 The [CORE-05 native device session decision](core-05-device-session.md) records the TLS boundary, secure refresh storage, verified PIN unlock and role entry.
 
+The [CORE-05 Owner web decision](core-05-owner-web.md) records the supported passkey flow and server-verified branch selection.
+
 For any approved architecture change, record the ADR, update the Master Blueprint with the owner-approved change, and review task, contract and deployment impact together.

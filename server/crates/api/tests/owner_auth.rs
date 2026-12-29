@@ -36,6 +36,7 @@ const VERIFY: &str = "/v1/auth/mfa/verify";
 const LOGOUT: &str = "/v1/auth/logout";
 const ME: &str = "/v1/me";
 const SELECT_STORE: &str = "/v1/auth/select-store";
+const STORES: &str = "/v1/stores";
 const REFRESH: &str = "/v1/auth/refresh";
 const ACTIVATE: &str = "/v1/auth/activate";
 const ACTIVATION_CODES: &str = "/v1/activation-codes";
@@ -592,6 +593,7 @@ async fn exercise_scope_and_rotation(app: &Router, admin: &PgPool, user: Uuid, s
     );
     let (tenant, store, member) = seed_store(admin, user, "OWNER").await;
     let (other_tenant, other_store, _) = seed_store(admin, user, "STAFF").await;
+    exercise_store_choices(app, admin, user, access, (tenant, store)).await;
     for (candidate_tenant, candidate_store) in [(other_tenant, other_store), (tenant, other_store)]
     {
         let denied = send(
@@ -795,6 +797,86 @@ async fn exercise_scope_and_rotation(app: &Router, admin: &PgPool, user: Uuid, s
     );
 }
 
+async fn exercise_store_choices(
+    app: &Router,
+    admin: &PgPool,
+    user: Uuid,
+    access: &str,
+    first: (Uuid, Uuid),
+) {
+    let (second_tenant, second_store, _) = seed_store(admin, user, "OWNER").await;
+    let (inactive_tenant, inactive_store, _) = seed_store(admin, user, "OWNER").await;
+    sqlx::query("UPDATE pos.stores SET status = 'INACTIVE' WHERE (tenant_id,id) = ($1,$2)")
+        .bind(inactive_tenant)
+        .bind(inactive_store)
+        .execute(admin)
+        .await
+        .unwrap();
+    assert_eq!(
+        send(app, Method::GET, STORES, None, None, Value::Null)
+            .await
+            .status,
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(
+        send(
+            app,
+            Method::GET,
+            STORES,
+            Some(OTHER_ORIGIN),
+            Some(access),
+            Value::Null
+        )
+        .await
+        .status,
+        StatusCode::UNAUTHORIZED
+    );
+    let incomplete = format!("{STORES}?after_tenant_id={}", first.0);
+    assert_eq!(
+        send(
+            app,
+            Method::GET,
+            &incomplete,
+            None,
+            Some(access),
+            Value::Null
+        )
+        .await
+        .status,
+        StatusCode::BAD_REQUEST
+    );
+    let mut expected = [first, (second_tenant, second_store)];
+    expected.sort_unstable();
+    let page = send(
+        app,
+        Method::GET,
+        "/v1/stores?limit=1",
+        None,
+        Some(access),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(page.status, StatusCode::OK, "{}", page.body);
+    let (tenant_id, store_id) = expected[0];
+    assert_eq!(
+        page.body["data"],
+        json!({
+            "items":[{"tenant_id":tenant_id,"store_id":store_id,
+                      "tenant_name":"Synthetic tenant","store_name":"Synthetic store"}],
+            "next":{"tenant_id":tenant_id,"store_id":store_id},
+        })
+    );
+    let next = format!("{STORES}?limit=1&after_tenant_id={tenant_id}&after_store_id={store_id}");
+    let remaining = send(app, Method::GET, &next, None, Some(access), Value::Null).await;
+    assert_eq!(remaining.status, StatusCode::OK, "{}", remaining.body);
+    assert_eq!(
+        remaining.body["data"]["items"][0]["store_id"],
+        json!(expected[1].1)
+    );
+    assert_eq!(remaining.body["data"]["items"].as_array().unwrap().len(), 1);
+    assert_eq!(remaining.body["data"]["next"], Value::Null);
+}
+
 async fn owner_sign_in(app: &Router, key: &mut SoftPasskey, password: &str) -> Reply {
     let challenge = post(app, LOGIN, json!({"email":EMAIL,"password":password})).await;
     assert_eq!(challenge.status, StatusCode::OK, "{}", challenge.body);
@@ -826,6 +908,13 @@ async fn exercise_recovery(
     owner: Uuid,
     key: &mut SoftPasskey,
 ) {
+    let memberships =
+        "SELECT tenant_id,id FROM pos.memberships WHERE user_id = $1 ORDER BY tenant_id,id";
+    let prior_memberships: Vec<(Uuid, Uuid)> = sqlx::query_as(memberships)
+        .bind(owner)
+        .fetch_all(admin)
+        .await
+        .unwrap();
     sqlx::query("UPDATE pos_private.owner_auth_limits SET window_end = now() - INTERVAL '1 second' WHERE kind = 'login_email'")
         .execute(admin).await.unwrap();
     let original = owner_sign_in(app, key, PASSWORD).await;
@@ -1019,16 +1108,20 @@ async fn exercise_recovery(
     let new_access = read_cookie(&reset, "__Host-pos-owner", Some(900));
     let identity = send(app, Method::GET, ME, None, Some(new_access), Value::Null).await;
     assert_eq!(identity.body["data"]["user_id"], json!(owner));
-    let (version, memberships): (i64, i64) = sqlx::query_as(
-        "SELECT credential_version, (SELECT count(*) FROM pos.memberships WHERE user_id = $1)
-         FROM pos.owner_credentials WHERE user_id = $1",
+    let version: i64 = sqlx::query_scalar(
+        "SELECT credential_version FROM pos.owner_credentials WHERE user_id = $1",
     )
     .bind(owner)
     .fetch_one(admin)
     .await
     .unwrap();
+    let retained_memberships: Vec<(Uuid, Uuid)> = sqlx::query_as(memberships)
+        .bind(owner)
+        .fetch_all(admin)
+        .await
+        .unwrap();
     assert_eq!(version, 2);
-    assert_eq!(memberships, 2);
+    assert_eq!(retained_memberships, prior_memberships);
     let recovered: i64 = sqlx::query_scalar("SELECT count(*) FROM pos_private.owner_auth_events WHERE user_id = $1 AND action = 'RECOVERY_COMPLETED'")
         .bind(owner).fetch_one(admin).await.unwrap();
     assert_eq!(recovered, 1);
