@@ -110,6 +110,23 @@ jobs:
           export PGPORT="$(docker port "$POS_CORE01_PG_CONTAINER" 5432/tcp | cut -d: -f2)"
           python tests/integration/core04_catalog_postgres.py
 
+      - name: OPS-01 tickets on pinned PostgreSQL
+        if: ${{ hashFiles('tests/integration/ops01_tickets_postgres.py') != '' }}
+        run: |
+          image="$(docker compose -f deploy/compose/development.yaml config --images)"
+          export PGPASSWORD="$(openssl rand -hex 24)" PGUSER=postgres PGHOST=127.0.0.1
+          export POS_CORE01_PG_CONTAINER="ops01-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          trap 'docker rm -f "$POS_CORE01_PG_CONTAINER" >/dev/null 2>&1 || true' EXIT
+          docker run --rm -d --name "$POS_CORE01_PG_CONTAINER" \
+            -e "POSTGRES_PASSWORD=$PGPASSWORD" -p 127.0.0.1::5432 "$image"
+          for attempt in $(seq 1 45); do
+            docker exec "$POS_CORE01_PG_CONTAINER" pg_isready -h 127.0.0.1 -U postgres && break
+            sleep 1
+          done
+          docker exec "$POS_CORE01_PG_CONTAINER" pg_isready -h 127.0.0.1 -U postgres
+          export PGPORT="$(docker port "$POS_CORE01_PG_CONTAINER" 5432/tcp | cut -d: -f2)"
+          python tests/integration/ops01_tickets_postgres.py
+
   flutter-linux:
     runs-on: ubuntu-24.04
     timeout-minutes: 30

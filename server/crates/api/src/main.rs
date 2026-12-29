@@ -118,6 +118,11 @@ async fn main() -> io::Result<()> {
                 owner.clone(),
             ))
             .merge(pos_api::catalog::routes(
+                authorization.clone(),
+                device.clone(),
+                owner.clone(),
+            ))
+            .merge(pos_api::tickets::routes(
                 authorization,
                 device.clone(),
                 owner.clone(),

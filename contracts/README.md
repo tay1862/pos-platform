@@ -8,7 +8,9 @@ CORE-03 adds the approval list, exact cancellation request, and recent-MFA Owner
 
 CORE-04 adds the branch sales snapshot and versioned Owner catalog commands. A scoped Staff grant also permits branch availability edits. The snapshot carries the committed branch cursor alongside its catalog and routing revisions. [Catalog decision](../docs/adr/core-04-catalog.md)
 
-The [v1 event envelope](events/envelope.v1.schema.json) defines shared fields from §12.4 and the `catalog.updated` invalidation payload. Its aggregate ID is the branch ID and its aggregate version is the branch catalog revision. Catalog changes write that event and its `store_notifications` outbox row in the business transaction. OPS-03 owns production event persistence and the shared publisher. OPS-04 owns authorization-filtered replay and client reconciliation.
+OPS-01 adds named ticket creation (atomic with round 1), independent round appends, ticket rename, ticket reads, and reusable ticket name presets (`/v1/tickets*`, `/v1/ticket-name-presets*`), all denied to Kitchen. [Ticket decision](../docs/adr/ops-01-tickets.md)
+
+The [v1 event envelope](events/envelope.v1.schema.json) defines shared fields from §12.4, the `catalog.updated` invalidation payload, and the `ticket.created`, `ticket.updated` (`round_appended`), and `ticket.renamed` payloads restricted to `OWNER` and `STAFF` (`ticket.read_all`). Catalog and ticket changes write their events and `store_notifications` outbox rows inside the business transaction. OPS-03 owns production jobs, production events, and the shared publisher. OPS-04 owns authorization-filtered replay and client reconciliation.
 
 Run the schema and example checks from the repository root.
 

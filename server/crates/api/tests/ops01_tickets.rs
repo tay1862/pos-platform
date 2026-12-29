@@ -1,0 +1,1324 @@
+use std::env;
+
+use argon2::{Argon2, password_hash::PasswordHasher};
+use axum::{
+    Router,
+    body::{Body, to_bytes},
+    http::{Method, Request, StatusCode, header},
+};
+use pos_application::{authentication::OpaqueToken, owner_factors::OwnerFactors};
+use pos_infrastructure::{
+    authorization::PgAuthorization,
+    device_auth::{Activation, DeviceGrant, PgDeviceAuth},
+    owner_auth::{LoginStep, PgOwnerAuth},
+};
+use serde_json::{Value, json};
+use sqlx::PgPool;
+use tower::ServiceExt;
+use uuid::Uuid;
+use webauthn_authenticator_rs::{WebauthnAuthenticator, softpasskey::SoftPasskey};
+use webauthn_rs::prelude::Url;
+
+const PEPPER: [u8; 32] = [41; 32];
+const OWNER_ORIGIN: &str = "https://tickets.example.test";
+const OWNER_EMAIL: &str = "tickets-owner@example.test";
+const FIXTURE_PASSWORD: &str = "tickets-local-fixture-password";
+
+fn fixture(number: u32) -> Uuid {
+    Uuid::parse_str(&format!("00000000-0000-4000-8000-{number:012}")).unwrap()
+}
+
+async fn activate(
+    admin: &PgPool,
+    auth: &PgDeviceAuth,
+    tenant: Uuid,
+    store: Uuid,
+    member: Uuid,
+) -> DeviceGrant {
+    let code = OpaqueToken::generate().unwrap();
+    sqlx::query(
+        "INSERT INTO pos.activation_codes
+            (tenant_id,store_id,id,membership_id,token_hash,expires_at)
+         VALUES ($1,$2,$3,$4,$5,now() + INTERVAL '15 minutes')",
+    )
+    .bind(tenant)
+    .bind(store)
+    .bind(Uuid::new_v4())
+    .bind(member)
+    .bind(code.hash().as_slice())
+    .execute(admin)
+    .await
+    .unwrap();
+    auth.activate(
+        Activation {
+            code: code.expose_for_delivery().to_string(),
+            pin: "516209".to_owned(),
+            name: "Synthetic ticket device".to_owned(),
+            platform: "android".to_owned(),
+        },
+        "192.0.2.77".parse().unwrap(),
+        Uuid::new_v4(),
+    )
+    .await
+    .unwrap()
+}
+
+async fn owner_session(admin: &PgPool, auth: &PgOwnerAuth) -> String {
+    let verifier = Argon2::default()
+        .hash_password(FIXTURE_PASSWORD.as_bytes())
+        .unwrap()
+        .to_string();
+    sqlx::query("UPDATE pos.owner_credentials SET password_verifier = $2 WHERE user_id = $1")
+        .bind(fixture(910))
+        .bind(verifier)
+        .execute(admin)
+        .await
+        .unwrap();
+    let peer = "192.0.2.78".parse().unwrap();
+    let origin = Url::parse(OWNER_ORIGIN).unwrap();
+    let mut key = SoftPasskey::new(true);
+    let LoginStep::Setup { login, code, .. } = auth
+        .login(OWNER_EMAIL, FIXTURE_PASSWORD.to_owned(), peer)
+        .await
+        .unwrap()
+    else {
+        panic!("expected passkey setup");
+    };
+    let (registration, options) = auth
+        .start_enrollment(
+            &login.expose_for_delivery(),
+            &code.expose_for_delivery(),
+            peer,
+        )
+        .await
+        .unwrap();
+    let credential = key.do_registration(origin.clone(), options).unwrap();
+    auth.finish_enrollment(
+        &registration.expose_for_delivery(),
+        &credential,
+        peer,
+        Uuid::new_v4(),
+    )
+    .await
+    .unwrap();
+    let LoginStep::SignIn { login, options } = auth
+        .login(OWNER_EMAIL, FIXTURE_PASSWORD.to_owned(), peer)
+        .await
+        .unwrap()
+    else {
+        panic!("expected passkey sign-in");
+    };
+    let credential = key.do_authentication(origin, options).unwrap();
+    let grant = auth
+        .verify(
+            &login.expose_for_delivery(),
+            &credential,
+            peer,
+            Uuid::new_v4(),
+        )
+        .await
+        .unwrap();
+    let access = grant.access.expose_for_delivery();
+    auth.select_store(&access, fixture(901), fixture(903), Uuid::new_v4())
+        .await
+        .unwrap();
+    access.to_string()
+}
+
+#[derive(Clone)]
+enum Session {
+    Owner { access: String, origin: bool },
+    Native(String),
+}
+
+async fn send(
+    app: &Router,
+    session: &Session,
+    method: Method,
+    path: &str,
+    input: Option<&Value>,
+    idempotency_key: Option<&str>,
+) -> (StatusCode, Value) {
+    let mut request = Request::builder().method(method).uri(path);
+    match session {
+        Session::Owner { access, origin } => {
+            request = request.header(header::COOKIE, format!("__Host-pos-owner={access}"));
+            if *origin {
+                request = request.header(header::ORIGIN, OWNER_ORIGIN);
+            }
+        }
+        Session::Native(access) => {
+            request = request.header(header::AUTHORIZATION, format!("Bearer {access}"));
+        }
+    }
+    if let Some(key) = idempotency_key {
+        request = request.header("idempotency-key", key);
+    }
+    let body = match input {
+        Some(input) => {
+            request = request.header(header::CONTENT_TYPE, "application/json");
+            Body::from(input.to_string())
+        }
+        None => Body::empty(),
+    };
+    let response = app
+        .clone()
+        .oneshot(request.body(body).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
+    let status = response.status();
+    let body = to_bytes(response.into_body(), 262_144).await.unwrap();
+    (status, serde_json::from_slice(&body).unwrap())
+}
+
+#[track_caller]
+fn expect_status(response: (StatusCode, Value), expected: StatusCode) -> Value {
+    assert_eq!(response.0, expected, "{}", response.1);
+    assert!(Uuid::parse_str(response.1["request_id"].as_str().unwrap()).is_ok());
+    response.1
+}
+
+#[tokio::test]
+#[ignore = "requires disposable PostgreSQL from ops01_tickets_postgres.py"]
+async fn named_tickets_atomic_rounds_concurrency_rename_replay_and_scope() {
+    let admin = PgPool::connect(&env::var("OPS01_ADMIN_DSN").unwrap())
+        .await
+        .unwrap();
+    let device = PgDeviceAuth::connect(&env::var("OPS01_DEVICE_DSN").unwrap(), PEPPER)
+        .await
+        .unwrap();
+    let auth = PgAuthorization::connect(&env::var("OPS01_RUNTIME_DSN").unwrap())
+        .await
+        .unwrap();
+    let owner_auth = PgOwnerAuth::connect(
+        &env::var("OPS01_OWNER_DSN").unwrap(),
+        OwnerFactors::new(OWNER_ORIGIN).unwrap(),
+    )
+    .await
+    .unwrap();
+    let app = Router::new()
+        .merge(pos_api::catalog::routes(
+            auth.clone(),
+            Some(device.clone()),
+            Some(owner_auth.clone()),
+        ))
+        .merge(pos_api::tickets::routes(
+            auth,
+            Some(device.clone()),
+            Some(owner_auth.clone()),
+        ));
+
+    // Seed fixtures match ops01_tickets_postgres.py offset 901.
+    let tenant = fixture(901);
+    let _foreign_tenant = fixture(902);
+    let store_a = fixture(903);
+    let store_b = fixture(904);
+    let _foreign_store = fixture(905);
+    let staff_a_member = fixture(907);
+    let kitchen_member = fixture(909);
+    let staff_b_member = fixture(928);
+    let narrow_member = fixture(930);
+    let wings = fixture(918);
+    let sold_out = fixture(919);
+    let counter = fixture(920);
+    let mod_extra = fixture(924);
+    let unrouted = fixture(931);
+    let station_a = fixture(912);
+    let tax = fixture(917);
+    let category = fixture(915);
+
+    let staff_a = Session::Native(
+        activate(&admin, &device, tenant, store_a, staff_a_member)
+            .await
+            .access
+            .expose_for_delivery()
+            .to_string(),
+    );
+    let staff_a2 = Session::Native(
+        activate(&admin, &device, tenant, store_a, staff_a_member)
+            .await
+            .access
+            .expose_for_delivery()
+            .to_string(),
+    );
+    let staff_b = Session::Native(
+        activate(&admin, &device, tenant, store_b, staff_b_member)
+            .await
+            .access
+            .expose_for_delivery()
+            .to_string(),
+    );
+    let kitchen = Session::Native(
+        activate(&admin, &device, tenant, store_a, kitchen_member)
+            .await
+            .access
+            .expose_for_delivery()
+            .to_string(),
+    );
+    let narrowed = Session::Native(
+        activate(&admin, &device, tenant, store_a, narrow_member)
+            .await
+            .access
+            .expose_for_delivery()
+            .to_string(),
+    );
+    let owner_token = owner_session(&admin, &owner_auth).await;
+    let owner = Session::Owner {
+        access: owner_token.clone(),
+        origin: true,
+    };
+    let owner_no_origin = Session::Owner {
+        access: owner_token,
+        origin: false,
+    };
+
+    let snap_a = expect_status(
+        send(
+            &app,
+            &staff_a,
+            Method::GET,
+            "/v1/catalog/snapshot",
+            None,
+            None,
+        )
+        .await,
+        StatusCode::OK,
+    );
+    let cat_ver = snap_a["data"]["catalog_version"].as_i64().unwrap();
+    let route_ver = snap_a["data"]["routing_version"].as_i64().unwrap();
+    let cat_ver_2 = cat_ver + 2;
+    let snap_b = expect_status(
+        send(
+            &app,
+            &staff_b,
+            Method::GET,
+            "/v1/catalog/snapshot",
+            None,
+            None,
+        )
+        .await,
+        StatusCode::OK,
+    );
+    let cat_ver_b = snap_b["data"]["catalog_version"].as_i64().unwrap();
+    let route_ver_b = snap_b["data"]["routing_version"].as_i64().unwrap();
+
+    // TKT-01: Failed create commits zero tickets.
+    let bad_cases = vec![
+        (
+            StatusCode::CONFLICT,
+            "PRICE_CHANGED",
+            json!({
+                "command_id": Uuid::new_v4(),
+                "ticket_id": Uuid::new_v4(),
+                "name": "Failed Price",
+                "catalog_version": cat_ver,
+                "items": [{
+                    "product_id": wings,
+                    "quantity": 1,
+                    "expected_unit_price_lak": 35000,
+                    "expected_route_version": route_ver,
+                    "modifier_option_ids": [mod_extra]
+                }]
+            }),
+        ),
+        (
+            StatusCode::CONFLICT,
+            "ROUTE_CHANGED",
+            json!({
+                "command_id": Uuid::new_v4(),
+                "ticket_id": Uuid::new_v4(),
+                "name": "Failed Route",
+                "catalog_version": cat_ver,
+                "items": [{
+                    "product_id": unrouted,
+                    "quantity": 1,
+                    "expected_unit_price_lak": 15000,
+                    "expected_route_version": route_ver,
+                    "modifier_option_ids": []
+                }]
+            }),
+        ),
+        (
+            StatusCode::CONFLICT,
+            "PRODUCT_UNAVAILABLE",
+            json!({
+                "command_id": Uuid::new_v4(),
+                "ticket_id": Uuid::new_v4(),
+                "name": "Failed SoldOut",
+                "catalog_version": cat_ver,
+                "items": [{
+                    "product_id": sold_out,
+                    "quantity": 1,
+                    "expected_unit_price_lak": 20000,
+                    "expected_route_version": route_ver,
+                    "modifier_option_ids": []
+                }]
+            }),
+        ),
+        (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "BUSINESS_RULE_VIOLATION",
+            json!({
+                "command_id": Uuid::new_v4(),
+                "ticket_id": Uuid::new_v4(),
+                "name": "Failed Modifier",
+                "catalog_version": cat_ver,
+                "items": [{
+                    "product_id": wings,
+                    "quantity": 1,
+                    "expected_unit_price_lak": 35000,
+                    "expected_route_version": route_ver,
+                    "modifier_option_ids": []
+                }]
+            }),
+        ),
+    ];
+    for (expected_status, expected_code, payload) in bad_cases {
+        let body = expect_status(
+            send(
+                &app,
+                &staff_a,
+                Method::POST,
+                "/v1/tickets",
+                Some(&payload),
+                None,
+            )
+            .await,
+            expected_status,
+        );
+        assert_eq!(body["error"]["code"], expected_code, "{body}");
+    }
+    let ticket_count: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM pos.tickets WHERE (tenant_id, store_id) = ($1, $2)",
+    )
+    .bind(tenant)
+    .bind(store_a)
+    .fetch_one(&admin)
+    .await
+    .unwrap();
+    assert_eq!(ticket_count, 0, "failed create must leave zero tickets");
+
+    // Mismatched Idempotency-Key header returns 400.
+    let mismatch_cmd = Uuid::new_v4();
+    let other_key = Uuid::new_v4().to_string();
+    let mismatch_body = expect_status(
+        send(
+            &app,
+            &staff_a,
+            Method::POST,
+            "/v1/tickets",
+            Some(&json!({
+                "command_id": mismatch_cmd,
+                "ticket_id": Uuid::new_v4(),
+                "name": "Header Mismatch",
+                "catalog_version": cat_ver,
+                "items": [{
+                    "product_id": counter,
+                    "quantity": 1,
+                    "expected_unit_price_lak": 10000,
+                    "expected_route_version": route_ver,
+                    "modifier_option_ids": []
+                }]
+            })),
+            Some(&other_key),
+        )
+        .await,
+        StatusCode::BAD_REQUEST,
+    );
+    assert_eq!(mismatch_body["error"]["code"], "INVALID_REQUEST");
+
+    // TKT-01: Atomic create with Lao name + modifier + no-production counter item.
+    let ticket_id = Uuid::parse_str("11111111-1111-4111-8111-1111111101ab").unwrap();
+    let create_cmd = Uuid::new_v4();
+    let create_payload = json!({
+        "command_id": create_cmd,
+        "ticket_id": ticket_id,
+        "name": "  ສາລາ 05  ",
+        "catalog_version": cat_ver,
+        "items": [
+            {
+                "product_id": wings,
+                "quantity": 2,
+                "expected_unit_price_lak": 37000,
+                "expected_route_version": route_ver,
+                "modifier_option_ids": [mod_extra],
+                "note": " ບໍ່ເອົາເຜັດ "
+            },
+            {
+                "product_id": counter,
+                "quantity": 1,
+                "expected_unit_price_lak": 10000,
+                "expected_route_version": route_ver,
+                "modifier_option_ids": []
+            }
+        ]
+    });
+    let cmd_str = create_cmd.to_string();
+    let created = expect_status(
+        send(
+            &app,
+            &staff_a,
+            Method::POST,
+            "/v1/tickets",
+            Some(&create_payload),
+            Some(&cmd_str),
+        )
+        .await,
+        StatusCode::CREATED,
+    );
+    let data = &created["data"];
+    assert_eq!(data["status"], "committed");
+    assert_eq!(data["ticket_id"], ticket_id.to_string());
+    assert_eq!(data["short_id"], "#01AB");
+    assert_eq!(data["name"], "ສາລາ 05");
+    assert_eq!(data["ticket_version"], 1);
+    assert_eq!(data["round_no"], 1);
+    assert_eq!(data["added_unit_count"], 3);
+    assert_eq!(data["added_total_lak"], 84000);
+    assert_eq!(data["ticket_total_lak"], 84000);
+    assert_eq!(data["lines"][0]["station_id"], station_a.to_string());
+    assert!(data["lines"][1]["station_id"].is_null());
+
+    // SYN-02: Exact replay returns identical receipt with no extra event or row.
+    let replayed = expect_status(
+        send(
+            &app,
+            &staff_a,
+            Method::POST,
+            "/v1/tickets",
+            Some(&create_payload),
+            Some(&cmd_str),
+        )
+        .await,
+        StatusCode::CREATED,
+    );
+    assert_eq!(replayed["data"], created["data"]);
+    let event_count: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM pos.store_event_stream WHERE (tenant_id, store_id, aggregate_id) = ($1, $2, $3)",
+    )
+    .bind(tenant)
+    .bind(store_a)
+    .bind(ticket_id)
+    .fetch_one(&admin)
+    .await
+    .unwrap();
+    assert_eq!(event_count, 1);
+
+    // SYN-02: Reused command_id with changed payload conflicts; different store/actor conflicts.
+    let mut altered = create_payload.clone();
+    altered["name"] = json!("Different");
+    let conflict = expect_status(
+        send(
+            &app,
+            &staff_a,
+            Method::POST,
+            "/v1/tickets",
+            Some(&altered),
+            None,
+        )
+        .await,
+        StatusCode::CONFLICT,
+    );
+    assert_eq!(conflict["error"]["code"], "IDEMPOTENCY_CONFLICT");
+
+    let cross_store_payload = json!({
+        "command_id": create_cmd,
+        "ticket_id": Uuid::new_v4(),
+        "name": "Store B Ticket",
+        "catalog_version": cat_ver_b,
+        "items": [{
+            "product_id": wings,
+            "quantity": 1,
+            "expected_unit_price_lak": 32000,
+            "expected_route_version": route_ver_b,
+            "modifier_option_ids": [mod_extra]
+        }]
+    });
+    let cross_store_conflict = expect_status(
+        send(
+            &app,
+            &staff_b,
+            Method::POST,
+            "/v1/tickets",
+            Some(&cross_store_payload),
+            None,
+        )
+        .await,
+        StatusCode::CONFLICT,
+    );
+    assert_eq!(
+        cross_store_conflict["error"]["code"],
+        "IDEMPOTENCY_CONFLICT"
+    );
+    let store_b_tickets: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM pos.tickets WHERE (tenant_id, store_id) = ($1, $2)",
+    )
+    .bind(tenant)
+    .bind(store_b)
+    .fetch_one(&admin)
+    .await
+    .unwrap();
+    assert_eq!(
+        store_b_tickets, 0,
+        "cross-store idempotency conflict must roll back store_b ticket"
+    );
+
+    // Duplicate active name warning returns existing ticket details; allow_duplicate_name permits it.
+    let dup_payload = json!({
+        "command_id": Uuid::new_v4(),
+        "ticket_id": Uuid::new_v4(),
+        "name": "ສາລາ 05",
+        "catalog_version": cat_ver,
+        "items": [{
+            "product_id": counter,
+            "quantity": 1,
+            "expected_unit_price_lak": 10000,
+            "expected_route_version": route_ver,
+            "modifier_option_ids": []
+        }]
+    });
+    let dup_res = expect_status(
+        send(
+            &app,
+            &staff_a,
+            Method::POST,
+            "/v1/tickets",
+            Some(&dup_payload),
+            None,
+        )
+        .await,
+        StatusCode::CONFLICT,
+    );
+    assert_eq!(dup_res["error"]["code"], "DUPLICATE_TICKET_NAME");
+    assert_eq!(
+        dup_res["error"]["details"][0]["existing_ticket_id"],
+        ticket_id.to_string()
+    );
+    assert_eq!(dup_res["error"]["details"][0]["existing_short_id"], "#01AB");
+
+    // Concurrent duplicate-name creates: exactly one 201 and one 409 DUPLICATE_TICKET_NAME.
+    let race_name = "VIP Race";
+    let r1 = json!({
+        "command_id": Uuid::new_v4(),
+        "ticket_id": Uuid::new_v4(),
+        "name": race_name,
+        "catalog_version": cat_ver,
+        "items": [{ "product_id": counter, "quantity": 1, "expected_unit_price_lak": 10000, "expected_route_version": route_ver, "modifier_option_ids": [] }]
+    });
+    let r2 = json!({
+        "command_id": Uuid::new_v4(),
+        "ticket_id": Uuid::new_v4(),
+        "name": "  vip race ",
+        "catalog_version": cat_ver,
+        "items": [{ "product_id": counter, "quantity": 1, "expected_unit_price_lak": 10000, "expected_route_version": route_ver, "modifier_option_ids": [] }]
+    });
+    let (res1, res2) = tokio::join!(
+        send(&app, &staff_a, Method::POST, "/v1/tickets", Some(&r1), None),
+        send(
+            &app,
+            &staff_a2,
+            Method::POST,
+            "/v1/tickets",
+            Some(&r2),
+            None
+        ),
+    );
+    let statuses = [res1.0, res2.0];
+    assert!(
+        statuses.contains(&StatusCode::CREATED) && statuses.contains(&StatusCode::CONFLICT),
+        "expected one 201 and one 409, got {statuses:?}"
+    );
+    let conflict_body = if res1.0 == StatusCode::CONFLICT {
+        res1.1
+    } else {
+        res2.1
+    };
+    assert_eq!(conflict_body["error"]["code"], "DUPLICATE_TICKET_NAME");
+
+    // Explicit allow_duplicate_name succeeds and disambiguates by short_id.
+    let dup_allowed_id = Uuid::new_v4();
+    let dup_allowed = json!({
+        "command_id": Uuid::new_v4(),
+        "ticket_id": dup_allowed_id,
+        "name": "ສາລາ 05",
+        "allow_duplicate_name": true,
+        "catalog_version": cat_ver,
+        "items": [{ "product_id": counter, "quantity": 1, "expected_unit_price_lak": 10000, "expected_route_version": route_ver, "modifier_option_ids": [] }]
+    });
+    expect_status(
+        send(
+            &app,
+            &staff_a,
+            Method::POST,
+            "/v1/tickets",
+            Some(&dup_allowed),
+            None,
+        )
+        .await,
+        StatusCode::CREATED,
+    );
+
+    // Search by Lao name and by short_id suffix.
+    let list_by_short = expect_status(
+        send(
+            &app,
+            &staff_a,
+            Method::GET,
+            "/v1/tickets?query=%2301ab",
+            None,
+            None,
+        )
+        .await,
+        StatusCode::OK,
+    );
+    assert_eq!(
+        list_by_short["data"]["tickets"].as_array().unwrap().len(),
+        1
+    );
+    assert_eq!(
+        list_by_short["data"]["tickets"][0]["ticket_id"],
+        ticket_id.to_string()
+    );
+
+    // Set bill_requested=true and run two concurrent appends from expected_version=1 (SYN-01).
+    sqlx::query("UPDATE pos.tickets SET bill_requested = true WHERE (tenant_id, store_id, id) = ($1, $2, $3)")
+        .bind(tenant)
+        .bind(store_a)
+        .bind(ticket_id)
+        .execute(&admin)
+        .await
+        .unwrap();
+    let a1 = json!({
+        "command_id": Uuid::new_v4(),
+        "expected_version": 1,
+        "catalog_version": cat_ver,
+        "items": [{ "product_id": counter, "quantity": 2, "expected_unit_price_lak": 10000, "expected_route_version": route_ver, "modifier_option_ids": [] }]
+    });
+    let a2 = json!({
+        "command_id": Uuid::new_v4(),
+        "expected_version": 1,
+        "catalog_version": cat_ver,
+        "items": [{ "product_id": counter, "quantity": 1, "expected_unit_price_lak": 10000, "expected_route_version": route_ver, "modifier_option_ids": [] }]
+    });
+    let rounds_path = format!("/v1/tickets/{ticket_id}/rounds");
+    let (ar1, ar2) = tokio::join!(
+        send(&app, &staff_a, Method::POST, &rounds_path, Some(&a1), None,),
+        send(&app, &staff_a2, Method::POST, &rounds_path, Some(&a2), None,),
+    );
+    let av1 = expect_status(ar1, StatusCode::OK);
+    let av2 = expect_status(ar2, StatusCode::OK);
+    assert_eq!(av1["data"]["bill_requested"], false);
+    assert_eq!(av2["data"]["bill_requested"], false);
+    let mut round_nos = vec![
+        av1["data"]["round_no"].as_i64().unwrap(),
+        av2["data"]["round_no"].as_i64().unwrap(),
+    ];
+    round_nos.sort();
+    assert_eq!(round_nos, vec![2, 3]);
+    let detail_after_append = expect_status(
+        send(
+            &app,
+            &staff_a,
+            Method::GET,
+            &format!("/v1/tickets/{ticket_id}"),
+            None,
+            None,
+        )
+        .await,
+        StatusCode::OK,
+    );
+    assert_eq!(detail_after_append["data"]["version"], 3);
+    assert_eq!(detail_after_append["data"]["gross_total_lak"], 114000);
+    assert_eq!(detail_after_append["data"]["active_unit_count"], 6);
+    assert_eq!(detail_after_append["data"]["bill_requested"], false);
+
+    // ADM-02: Change branch price and tax profile; round 1 snapshot stays immutable.
+    let price_edit = json!({
+        "command_id": Uuid::new_v4(),
+        "expected_version": 1,
+        "data": { "kind": "override", "price_lak": 40000 }
+    });
+    expect_status(
+        send(
+            &app,
+            &owner,
+            Method::PUT,
+            &format!("/v1/products/{wings}/store-price"),
+            Some(&price_edit),
+            None,
+        )
+        .await,
+        StatusCode::OK,
+    );
+    let tax_edit = json!({
+        "command_id": Uuid::new_v4(),
+        "expected_version": 1,
+        "data": { "name": "Updated tax", "rate_bps": 1000, "inclusive": true, "rounding_policy": "synthetic_half_up" }
+    });
+    expect_status(
+        send(
+            &app,
+            &owner,
+            Method::PATCH,
+            &format!("/v1/tax-profiles/{tax}"),
+            Some(&tax_edit),
+            None,
+        )
+        .await,
+        StatusCode::OK,
+    );
+    let snap_a2 = expect_status(
+        send(
+            &app,
+            &staff_a,
+            Method::GET,
+            "/v1/catalog/snapshot",
+            None,
+            None,
+        )
+        .await,
+        StatusCode::OK,
+    );
+    assert_eq!(snap_a2["data"]["catalog_version"], cat_ver_2);
+    let stale_after_price = expect_status(
+        send(
+            &app,
+            &staff_a,
+            Method::POST,
+            &format!("/v1/tickets/{ticket_id}/rounds"),
+            Some(&json!({
+                "command_id": Uuid::new_v4(),
+                "expected_version": 3,
+                "catalog_version": cat_ver_2,
+                "items": [{
+                    "product_id": wings,
+                    "quantity": 1,
+                    "expected_unit_price_lak": 37000,
+                    "expected_route_version": route_ver,
+                    "modifier_option_ids": [mod_extra]
+                }]
+            })),
+            None,
+        )
+        .await,
+        StatusCode::CONFLICT,
+    );
+    assert_eq!(stale_after_price["error"]["code"], "PRICE_CHANGED");
+    let detail_immutable = expect_status(
+        send(
+            &app,
+            &staff_a,
+            Method::GET,
+            &format!("/v1/tickets/{ticket_id}"),
+            None,
+            None,
+        )
+        .await,
+        StatusCode::OK,
+    );
+    let wings_line = detail_immutable["data"]["rounds"][0]["lines"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|line| line["product_id"] == wings.to_string())
+        .expect("wings line present in round 1");
+    assert_eq!(wings_line["unit_price_lak"], 37000);
+    assert_eq!(wings_line["tax_snapshot"]["rate_bps"], 700);
+    assert_eq!(detail_immutable["data"]["gross_total_lak"], 114000);
+
+    // TKT-03: Rename requires exact expected_version and emits ticket.renamed.
+    let stale_rename = expect_status(
+        send(
+            &app,
+            &staff_a,
+            Method::POST,
+            &format!("/v1/tickets/{ticket_id}/rename"),
+            Some(&json!({
+                "command_id": Uuid::new_v4(),
+                "expected_version": 1,
+                "name": "Stale Rename"
+            })),
+            None,
+        )
+        .await,
+        StatusCode::CONFLICT,
+    );
+    assert_eq!(stale_rename["error"]["code"], "VERSION_CONFLICT");
+
+    let rename_cmd = Uuid::new_v4();
+    let rename_payload = json!({
+        "command_id": rename_cmd,
+        "expected_version": 3,
+        "name": "VIP Window"
+    });
+    let renamed = expect_status(
+        send(
+            &app,
+            &staff_a,
+            Method::POST,
+            &format!("/v1/tickets/{ticket_id}/rename"),
+            Some(&rename_payload),
+            None,
+        )
+        .await,
+        StatusCode::OK,
+    );
+    assert_eq!(renamed["data"]["name"], "VIP Window");
+    assert_eq!(renamed["data"]["ticket_version"], 4);
+    assert_eq!(renamed["data"]["ticket_id"], ticket_id.to_string());
+    let renamed_replay = expect_status(
+        send(
+            &app,
+            &staff_a,
+            Method::POST,
+            &format!("/v1/tickets/{ticket_id}/rename"),
+            Some(&rename_payload),
+            None,
+        )
+        .await,
+        StatusCode::OK,
+    );
+    assert_eq!(renamed_replay["data"], renamed["data"]);
+
+    // Stale append from version 3 after intervening rename (version 4) MUST fail!
+    let stale_after_rename = expect_status(
+        send(
+            &app,
+            &staff_a,
+            Method::POST,
+            &format!("/v1/tickets/{ticket_id}/rounds"),
+            Some(&json!({
+                "command_id": Uuid::new_v4(),
+                "expected_version": 3,
+                "catalog_version": cat_ver_2,
+                "items": [{ "product_id": counter, "quantity": 1, "expected_unit_price_lak": 10000, "expected_route_version": route_ver, "modifier_option_ids": [] }]
+            })),
+            None,
+        )
+        .await,
+        StatusCode::CONFLICT,
+    );
+    assert_eq!(stale_after_rename["error"]["code"], "VERSION_CONFLICT");
+
+    // Stale append from version 4 after CHECKOUT returns TICKET_LOCKED; after CLOSED returns VERSION_CONFLICT.
+    sqlx::query(
+        "UPDATE pos.tickets SET status = 'CHECKOUT' WHERE (tenant_id, store_id, id) = ($1, $2, $3)",
+    )
+    .bind(tenant)
+    .bind(store_a)
+    .bind(ticket_id)
+    .execute(&admin)
+    .await
+    .unwrap();
+    let locked = expect_status(
+        send(
+            &app,
+            &staff_a,
+            Method::POST,
+            &format!("/v1/tickets/{ticket_id}/rounds"),
+            Some(&json!({
+                "command_id": Uuid::new_v4(),
+                "expected_version": 4,
+                "catalog_version": cat_ver_2,
+                "items": [{ "product_id": counter, "quantity": 1, "expected_unit_price_lak": 10000, "expected_route_version": route_ver, "modifier_option_ids": [] }]
+            })),
+            None,
+        )
+        .await,
+        StatusCode::CONFLICT,
+    );
+    assert_eq!(locked["error"]["code"], "TICKET_LOCKED");
+
+    // Close ticket; append returns VERSION_CONFLICT and its name can be reused freely.
+    sqlx::query("UPDATE pos.tickets SET status = 'CLOSED', closed_at = now() WHERE (tenant_id, store_id, id) = ($1, $2, $3)")
+        .bind(tenant)
+        .bind(store_a)
+        .bind(ticket_id)
+        .execute(&admin)
+        .await
+        .unwrap();
+    let closed_append = expect_status(
+        send(
+            &app,
+            &staff_a,
+            Method::POST,
+            &format!("/v1/tickets/{ticket_id}/rounds"),
+            Some(&json!({
+                "command_id": Uuid::new_v4(),
+                "expected_version": 4,
+                "catalog_version": cat_ver_2,
+                "items": [{ "product_id": counter, "quantity": 1, "expected_unit_price_lak": 10000, "expected_route_version": route_ver, "modifier_option_ids": [] }]
+            })),
+            None,
+        )
+        .await,
+        StatusCode::CONFLICT,
+    );
+    assert_eq!(closed_append["error"]["code"], "VERSION_CONFLICT");
+
+    expect_status(
+        send(
+            &app,
+            &staff_a,
+            Method::POST,
+            "/v1/tickets",
+            Some(&json!({
+                "command_id": Uuid::new_v4(),
+                "ticket_id": Uuid::new_v4(),
+                "name": "VIP Window",
+                "catalog_version": cat_ver_2,
+                "items": [{ "product_id": counter, "quantity": 1, "expected_unit_price_lak": 10000, "expected_route_version": route_ver, "modifier_option_ids": [] }]
+            })),
+            None,
+        )
+        .await,
+        StatusCode::CREATED,
+    );
+
+    // Stale append blocked when ticket_adjustments exist on the ticket.
+    let adj_ticket = Uuid::new_v4();
+    expect_status(
+        send(
+            &app,
+            &staff_a,
+            Method::POST,
+            "/v1/tickets",
+            Some(&json!({
+                "command_id": Uuid::new_v4(),
+                "ticket_id": adj_ticket,
+                "name": "Adjusted Ticket",
+                "catalog_version": cat_ver_2,
+                "items": [{ "product_id": counter, "quantity": 1, "expected_unit_price_lak": 10000, "expected_route_version": route_ver, "modifier_option_ids": [] }]
+            })),
+            None,
+        )
+        .await,
+        StatusCode::CREATED,
+    );
+    expect_status(
+        send(
+            &app,
+            &staff_a,
+            Method::POST,
+            &format!("/v1/tickets/{adj_ticket}/rounds"),
+            Some(&json!({
+                "command_id": Uuid::new_v4(),
+                "expected_version": 1,
+                "catalog_version": cat_ver_2,
+                "items": [{ "product_id": counter, "quantity": 1, "expected_unit_price_lak": 10000, "expected_route_version": route_ver, "modifier_option_ids": [] }]
+            })),
+            None,
+        )
+        .await,
+        StatusCode::OK,
+    );
+    sqlx::query(
+        "INSERT INTO pos.ticket_adjustments (tenant_id, store_id, id, origin_ticket_id, kind, amount, policy_snapshot, actor_id)
+         VALUES ($1, $2, $3, $4, 'DISCOUNT', 1000, '{}'::jsonb, $5)",
+    )
+    .bind(tenant)
+    .bind(store_a)
+    .bind(Uuid::new_v4())
+    .bind(adj_ticket)
+    .bind(staff_a_member)
+    .execute(&admin)
+    .await
+    .unwrap();
+    let stale_after_adj = expect_status(
+        send(
+            &app,
+            &staff_a,
+            Method::POST,
+            &format!("/v1/tickets/{adj_ticket}/rounds"),
+            Some(&json!({
+                "command_id": Uuid::new_v4(),
+                "expected_version": 1,
+                "catalog_version": cat_ver_2,
+                "items": [{ "product_id": counter, "quantity": 1, "expected_unit_price_lak": 10000, "expected_route_version": route_ver, "modifier_option_ids": [] }]
+            })),
+            None,
+        )
+        .await,
+        StatusCode::CONFLICT,
+    );
+    assert_eq!(stale_after_adj["error"]["code"], "VERSION_CONFLICT");
+
+    // SEC-01 & SEC-02: Kitchen denied on every ticket/preset endpoint; Staff narrowed denied create; cross-store 404.
+    let kitchen_checks = [
+        (Method::GET, "/v1/tickets".to_owned(), None),
+        (Method::GET, format!("/v1/tickets/{ticket_id}"), None),
+        (
+            Method::POST,
+            "/v1/tickets".to_owned(),
+            Some(dup_payload.clone()),
+        ),
+        (
+            Method::POST,
+            format!("/v1/tickets/{ticket_id}/rounds"),
+            Some(a1),
+        ),
+        (
+            Method::POST,
+            format!("/v1/tickets/{ticket_id}/rename"),
+            Some(rename_payload),
+        ),
+        (Method::GET, "/v1/ticket-name-presets".to_owned(), None),
+    ];
+    for (method, path, body) in kitchen_checks {
+        let res = expect_status(
+            send(&app, &kitchen, method, &path, body.as_ref(), None).await,
+            StatusCode::FORBIDDEN,
+        );
+        assert_eq!(res["error"]["code"], "PERMISSION_DENIED");
+    }
+    let narrowed_create = expect_status(
+        send(
+            &app,
+            &narrowed,
+            Method::POST,
+            "/v1/tickets",
+            Some(&json!({
+                "command_id": Uuid::new_v4(),
+                "ticket_id": Uuid::new_v4(),
+                "name": "Denied",
+                "catalog_version": cat_ver_2,
+                "items": [{ "product_id": counter, "quantity": 1, "expected_unit_price_lak": 10000, "expected_route_version": route_ver, "modifier_option_ids": [] }]
+            })),
+            None,
+        )
+        .await,
+        StatusCode::FORBIDDEN,
+    );
+    assert_eq!(narrowed_create["error"]["code"], "PERMISSION_DENIED");
+    let cross_store_get = expect_status(
+        send(
+            &app,
+            &staff_b,
+            Method::GET,
+            &format!("/v1/tickets/{ticket_id}"),
+            None,
+            None,
+        )
+        .await,
+        StatusCode::NOT_FOUND,
+    );
+    assert_eq!(cross_store_get["error"]["code"], "RESOURCE_NOT_FOUND");
+
+    // Verify all emitted ticket events carry strictly OWNER/STAFF audience and zero Kitchen audience.
+    let bad_audiences: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM pos.store_event_stream
+         WHERE tenant_id = $1 AND store_id = $2
+           AND event_type IN ('ticket.created', 'ticket.updated', 'ticket.renamed')
+           AND audience <> '{\"roles\":[\"OWNER\",\"STAFF\"],\"capability\":\"ticket.read_all\"}'::jsonb",
+    )
+    .bind(tenant)
+    .bind(store_a)
+    .fetch_one(&admin)
+    .await
+    .unwrap();
+    assert_eq!(bad_audiences, 0);
+
+    // Presets: Owner creates/updates (Origin required); Staff reads active-only; Kitchen denied.
+    let preset_id = Uuid::new_v4();
+    let preset_create_cmd = Uuid::new_v4();
+    let preset_create = json!({
+        "command_id": preset_create_cmd,
+        "id": preset_id,
+        "name": "ສາລາ 01",
+        "sort_order": 1,
+        "active": true
+    });
+    expect_status(
+        send(
+            &app,
+            &owner_no_origin,
+            Method::POST,
+            "/v1/ticket-name-presets",
+            Some(&preset_create),
+            None,
+        )
+        .await,
+        StatusCode::UNAUTHORIZED,
+    );
+    expect_status(
+        send(
+            &app,
+            &staff_a,
+            Method::POST,
+            "/v1/ticket-name-presets",
+            Some(&preset_create),
+            None,
+        )
+        .await,
+        StatusCode::FORBIDDEN,
+    );
+    let preset_created = expect_status(
+        send(
+            &app,
+            &owner,
+            Method::POST,
+            "/v1/ticket-name-presets",
+            Some(&preset_create),
+            None,
+        )
+        .await,
+        StatusCode::CREATED,
+    );
+    assert_eq!(preset_created["data"]["version"], 1);
+    let preset_replay = expect_status(
+        send(
+            &app,
+            &owner,
+            Method::POST,
+            "/v1/ticket-name-presets",
+            Some(&preset_create),
+            None,
+        )
+        .await,
+        StatusCode::CREATED,
+    );
+    assert_eq!(preset_replay["data"], preset_created["data"]);
+
+    // Duplicate preset name fails with 409 DUPLICATE_TICKET_NAME.
+    let dup_preset = expect_status(
+        send(
+            &app,
+            &owner,
+            Method::POST,
+            "/v1/ticket-name-presets",
+            Some(&json!({
+                "command_id": Uuid::new_v4(),
+                "id": Uuid::new_v4(),
+                "name": "  ສາລາ 01 ",
+                "sort_order": 2,
+                "active": true
+            })),
+            None,
+        )
+        .await,
+        StatusCode::CONFLICT,
+    );
+    assert_eq!(dup_preset["error"]["code"], "DUPLICATE_TICKET_NAME");
+
+    // Deactivate preset; Staff active-only list hides it and include_inactive=true is 403 for Staff.
+    let preset_updated = expect_status(
+        send(
+            &app,
+            &owner,
+            Method::PATCH,
+            &format!("/v1/ticket-name-presets/{preset_id}"),
+            Some(&json!({
+                "command_id": Uuid::new_v4(),
+                "expected_version": 1,
+                "name": "ສາລາ 01 (Closed)",
+                "sort_order": 5,
+                "active": false
+            })),
+            None,
+        )
+        .await,
+        StatusCode::OK,
+    );
+    assert_eq!(preset_updated["data"]["version"], 2);
+    assert_eq!(preset_updated["data"]["active"], false);
+
+    let staff_presets = expect_status(
+        send(
+            &app,
+            &staff_a,
+            Method::GET,
+            "/v1/ticket-name-presets",
+            None,
+            None,
+        )
+        .await,
+        StatusCode::OK,
+    );
+    assert_eq!(staff_presets["data"].as_array().unwrap().len(), 0);
+    expect_status(
+        send(
+            &app,
+            &staff_a,
+            Method::GET,
+            "/v1/ticket-name-presets?include_inactive=true",
+            None,
+            None,
+        )
+        .await,
+        StatusCode::FORBIDDEN,
+    );
+    let owner_presets = expect_status(
+        send(
+            &app,
+            &owner,
+            Method::GET,
+            "/v1/ticket-name-presets?include_inactive=true",
+            None,
+            None,
+        )
+        .await,
+        StatusCode::OK,
+    );
+    assert_eq!(owner_presets["data"].as_array().unwrap().len(), 1);
+
+    // Silence unused fixture lint warning cleanly while confirming category fixture exists.
+    assert!(!category.is_nil());
+    let outbox_count: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM pos.outbox_events o
+         JOIN pos.store_event_stream e
+           ON (e.tenant_id, e.store_id, e.event_id) = (o.tenant_id, o.store_id, o.event_id)
+         WHERE o.tenant_id = $1 AND o.store_id = $2
+           AND e.event_type IN ('ticket.created', 'ticket.updated', 'ticket.renamed')
+           AND o.consumer = 'store_notifications'",
+    )
+    .bind(tenant)
+    .bind(store_a)
+    .fetch_one(&admin)
+    .await
+    .unwrap();
+    assert!(
+        outbox_count >= 7,
+        "expected >= 7 ticket outbox events, got {outbox_count}"
+    );
+
+    // Ensure pagination works cleanly with limit=2 and after cursor.
+    let page1 = expect_status(
+        send(
+            &app,
+            &staff_a,
+            Method::GET,
+            "/v1/tickets?status=all&limit=2",
+            None,
+            None,
+        )
+        .await,
+        StatusCode::OK,
+    );
+    assert_eq!(page1["data"]["tickets"].as_array().unwrap().len(), 2);
+    let next_cursor = page1["data"]["next"].as_str().unwrap();
+    let page2 = expect_status(
+        send(
+            &app,
+            &staff_a,
+            Method::GET,
+            &format!("/v1/tickets?status=all&limit=2&after={next_cursor}"),
+            None,
+            None,
+        )
+        .await,
+        StatusCode::OK,
+    );
+    let page2_ids: Vec<&str> = page2["data"]["tickets"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["ticket_id"].as_str().unwrap())
+        .collect();
+    assert!(!page2_ids.contains(&next_cursor));
+    assert!(!page2_ids.is_empty());
+
+    println!(
+        "PASS OPS-01 atomic tickets, concurrent appends, rename, replay, presets, immutability and scope"
+    );
+}
