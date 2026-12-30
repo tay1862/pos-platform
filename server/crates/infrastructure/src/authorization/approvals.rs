@@ -415,14 +415,15 @@ impl StoreAuthorization<'_> {
             return Err(ApprovalError::VersionConflict);
         }
         let unit_ids: Vec<Uuid> = operation.units.iter().map(|unit| unit.unit_id).collect();
-        let rows: Vec<UnitRow> = sqlx::query_as(
+        // Production commands lock the same jobs in job UUID order.
+        let mut rows: Vec<UnitRow> = sqlx::query_as(
             "SELECT u.id, j.id, j.version, j.status, l.product_name, l.unit_price
              FROM pos.order_units u JOIN pos.production_jobs j
                     ON (j.tenant_id,j.store_id,j.order_unit_id) = (u.tenant_id,u.store_id,u.id)
                 JOIN pos.order_lines l ON (l.tenant_id,l.store_id,l.id) = (u.tenant_id,u.store_id,u.order_line_id)
              WHERE (u.tenant_id,u.store_id,u.current_ticket_id) = ($1,$2,$3)
                AND u.id = ANY($4) AND u.voided_at IS NULL
-             ORDER BY u.id FOR UPDATE OF u, j",
+             ORDER BY j.id FOR UPDATE OF u, j",
         )
         .bind(self.actor.tenant_id).bind(self.actor.store_id).bind(operation.target_id).bind(unit_ids)
         .fetch_all(self.tx.as_mut()).await.map_err(db_error)?;
@@ -433,6 +434,8 @@ impl StoreAuthorization<'_> {
         {
             return Err(ApprovalError::VersionConflict);
         }
+        // Approval details retain the canonical unit order used by existing requests.
+        rows.sort_unstable_by_key(|row| row.0);
         let mut units = Vec::with_capacity(rows.len());
         let mut gross_lak = 0i64;
         let mut started_lak = 0i64;

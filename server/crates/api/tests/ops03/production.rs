@@ -421,16 +421,45 @@ pub(super) async fn verify(f: Fixture<'_>) {
     assert!(still_visible.iter().all(
         |j| j["ticket_name"] == "Current label" && j["round_id"] == created["data"]["round_id"]
     ));
+    let staff_ticket = f
+        .get(f.staff, &format!("/v1/tickets/{ticket}"), StatusCode::OK)
+        .await;
+    let staff_units: Vec<_> = staff_ticket["data"]["rounds"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|round| round["lines"].as_array().unwrap())
+        .flat_map(|line| line["units"].as_array().unwrap())
+        .collect();
+    let ready_unit = staff_units
+        .iter()
+        .find(|unit| unit["production_job_id"] == json!(first))
+        .expect("the authorized ticket includes the Ready job for serving");
+    assert_eq!(ready_unit["production_status"], "READY");
+    assert_eq!(ready_unit["production_job_version"], 5);
+    assert_eq!(
+        staff_units
+            .iter()
+            .filter(|unit| unit["production_job_id"].is_null()
+                && unit["production_job_version"].is_null())
+            .count(),
+        1,
+    );
+    let staff_job_id = ready_unit["production_job_id"].as_str().unwrap();
+    let staff_job_version = ready_unit["production_job_version"].as_i64().unwrap();
     let served = f
         .command(
             f.staff,
             Method::POST,
-            &serve_path,
-            &single(5),
+            &format!("/v1/jobs/{staff_job_id}/served"),
+            &single(staff_job_version),
             StatusCode::OK,
         )
         .await;
     assert_eq!(served["data"]["jobs"][0]["status"], "SERVED");
+    println!(
+        "PASS OPS-03 Staff serves using the job ID and version from the authorized ticket view"
+    );
     f.command(
         f.staff,
         Method::POST,

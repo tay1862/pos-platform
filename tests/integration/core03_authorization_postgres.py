@@ -69,12 +69,14 @@ def owner_guard(db):
           "shared user accounts and concurrent removal at two isolation levels")
 
 
-def approval_fixture(db, first, email):
+def approval_fixture(db, first, email, *, reverse_job_order=False):
     (tenant, store, owner_user, owner, staff_user, staff, other_user, other, kitchen_user, kitchen,
      station, category, product, ticket, command, order_round, line, unit, job, other_store,
      waiting_line, waiting_unit, waiting_job, alternate_line) = map(
         core.id_, range(first, first + 24)
     )
+    if reverse_job_order:
+        job, waiting_job = waiting_job, job
     core.sql(db, f"""
         INSERT INTO pos.tenants (id,name,status) VALUES ({tenant},'Approval fixture','ACTIVE');
         INSERT INTO pos.stores (tenant_id,id,name,timezone,day_cutoff,status) VALUES
@@ -131,6 +133,7 @@ def main():
     owner_guard(core.UPGRADE)
     approval_fixture(core.UPGRADE, 401, "core03-owner@example.test")
     approval_fixture(core.UPGRADE, 501, "core03-concurrency-owner@example.test")
+    approval_fixture(core.UPGRADE, 601, "ops03-lock-order-owner@example.test", reverse_job_order=True)
     device_login = f"core03_device_{core.SUFFIX}"
     owner_login = f"core03_owner_{core.SUFFIX}"
     core.sql("postgres", f"""
@@ -148,7 +151,7 @@ def main():
     )
     print(core.run([
         "cargo", "test", "--manifest-path", str(core.ROOT / "server/Cargo.toml"),
-        "--locked", "-p", "pos-api", "--test", "core03_authorization", "--", "--ignored",
+        "--locked", "-p", "pos-api", "--test", "core03_authorization", "--", "--ignored", "--show-output",
     ], env=env))
     print("PASS real PostgreSQL staff grants, Kitchen station and printer scope, permission epochs, and exact approvals")
 

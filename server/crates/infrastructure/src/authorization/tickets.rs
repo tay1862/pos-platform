@@ -37,6 +37,8 @@ pub struct OrderUnitDetail {
     pub voided_at: Option<String>,
     pub void_reason: Option<String>,
     pub production_status: Option<String>,
+    pub production_job_id: Option<Uuid>,
+    pub production_job_version: Option<i64>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -833,7 +835,9 @@ impl StoreAuthorization<'_> {
                                                      THEN to_char(u.voided_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"')
                                                  END,
                                                  'void_reason', u.void_reason,
-                                                 'production_status', pj.status
+                                                 'production_status', pj.status,
+                                                 'production_job_id', pj.id,
+                                                 'production_job_version', pj.version
                                              ) ORDER BY u.unit_no ASC
                                          )
                                          FROM pos.order_units u

@@ -2520,7 +2520,7 @@ components:
           $ref: '#/components/schemas/ProductionSummary'
     OrderUnitDetail:
       type: object
-      required: [unit_id, unit_no, current_ticket_id, allocated_here, voided_at, void_reason, production_status]
+      required: [unit_id, unit_no, current_ticket_id, allocated_here, voided_at, void_reason, production_status, production_job_id, production_job_version]
       properties:
         unit_id:
           type: string
@@ -2540,6 +2540,14 @@ components:
           type: [string, 'null']
         production_status:
           type: [string, 'null']
+        production_job_id:
+          type: [string, 'null']
+          format: uuid
+          description: Stable job ID for an authorized handoff. Null for a unit with no production job.
+        production_job_version:
+          type: [integer, 'null']
+          minimum: 1
+          description: Current job version for a versioned production command. Null for a unit with no production job.
     OrderLineDetail:
       type: object
       required: [line_id, product_id, product_name, sku, quantity, unit_price_lak, station_id, tax_snapshot, modifiers_snapshot, note, units]
