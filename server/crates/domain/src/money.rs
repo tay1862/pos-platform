@@ -225,20 +225,19 @@ impl SignedLak {
         Self::try_from_i128(diff)
     }
 
+    /// Applies the JSON-safe bound after all signed values have been combined.
     pub fn checked_sum<I>(values: I) -> MoneyResult<Self>
     where
         I: IntoIterator<Item = Self>,
     {
-        let mut acc: i128 = 0;
-        for value in values {
-            acc = acc
-                .checked_add(i128::from(value.0))
-                .ok_or(MoneyError::Overflow)?;
-            if acc < i128::from(MIN_SAFE_SIGNED_LAK) || acc > i128::from(MAX_SAFE_LAK) {
-                return Err(MoneyError::AmountOutOfBounds);
-            }
-        }
-        Self::try_from_i128(acc)
+        Self::try_from_i128(Self::checked_sum_i128(values)?)
+    }
+
+    fn checked_sum_i128(values: impl IntoIterator<Item = Self>) -> MoneyResult<i128> {
+        values.into_iter().try_fold(0_i128, |sum, value| {
+            sum.checked_add(i128::from(value.0))
+                .ok_or(MoneyError::Overflow)
+        })
     }
 
     pub(crate) fn try_from_i128(raw: i128) -> MoneyResult<Self> {
@@ -270,12 +269,7 @@ pub fn compute_unit_price(
     base_price: Lak,
     modifier_deltas: &[SignedLak],
 ) -> MoneyResult<(Lak, SignedLak)> {
-    let mut delta_acc: i128 = 0;
-    for delta in modifier_deltas {
-        delta_acc = delta_acc
-            .checked_add(i128::from(delta.get()))
-            .ok_or(MoneyError::Overflow)?;
-    }
+    let delta_acc = SignedLak::checked_sum_i128(modifier_deltas.iter().copied())?;
     let total_delta = SignedLak::try_from_i128(delta_acc)?;
     let raw_unit = i128::from(base_price.get())
         .checked_add(delta_acc)

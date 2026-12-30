@@ -323,7 +323,7 @@ pub fn reconcile_shift_cash(
     let mut cash_in_lak = Lak::ZERO;
     let mut cash_refunds_lak = Lak::ZERO;
     let mut cash_out_lak = Lak::ZERO;
-    let mut net_adjustments_lak = SignedLak::ZERO;
+    let mut net_adjustments = 0_i128;
 
     for movement in movements {
         let raw = movement.signed_amount_lak.get();
@@ -358,28 +358,32 @@ pub fn reconcile_shift_cash(
                 if raw == 0 {
                     return Err(MoneyError::InvalidCashMovementSign);
                 }
-                net_adjustments_lak =
-                    net_adjustments_lak.checked_add(movement.signed_amount_lak)?;
+                net_adjustments = net_adjustments
+                    .checked_add(i128::from(raw))
+                    .ok_or(MoneyError::Overflow)?;
             }
         }
     }
 
-    let expected_i128 = i128::from(opening_cash_lak.get())
-        + i128::from(cash_sales_lak.get())
-        + i128::from(cash_in_lak.get())
-        - i128::from(cash_refunds_lak.get())
-        - i128::from(cash_out_lak.get())
-        + i128::from(net_adjustments_lak.get());
+    let net_adjustments_lak = SignedLak::try_from_i128(net_adjustments)?;
+    let opening_cash = i128::from(opening_cash_lak.get());
+    let expected_i128 =
+        opening_cash + i128::from(cash_sales_lak.get()) + i128::from(cash_in_lak.get())
+            - i128::from(cash_refunds_lak.get())
+            - i128::from(cash_out_lak.get())
+            + net_adjustments;
     let expected_cash_lak = SignedLak::try_from_i128(expected_i128)?;
 
     let variance_i128 = i128::from(actual_cash_lak.get()) - expected_i128;
     let variance_lak = SignedLak::try_from_i128(variance_i128)?;
 
-    // Cross-check against direct signed sum of movements + opening.
+    // Include the opening cash before comparing the independently summed ledger.
     let direct_movements_sum =
-        SignedLak::checked_sum(movements.iter().map(|m| m.signed_amount_lak))?;
-    if SignedLak::from_lak(opening_cash_lak).checked_add(direct_movements_sum)? != expected_cash_lak
-    {
+        SignedLak::checked_sum_i128(movements.iter().map(|m| m.signed_amount_lak))?;
+    let direct_expected = opening_cash
+        .checked_add(direct_movements_sum)
+        .ok_or(MoneyError::Overflow)?;
+    if direct_expected != expected_i128 {
         return Err(MoneyError::ConservationViolation);
     }
 

@@ -288,6 +288,67 @@ fn blueprint_section_9_2_shift_cash_reconciliation_example() {
 }
 
 #[test]
+fn signed_sum_checks_safe_bounds_on_the_final_total() {
+    for (boundary, delta) in [(MAX_SAFE_LAK, 1), (MIN_SAFE_SIGNED_LAK, -1)] {
+        assert_eq!(
+            SignedLak::checked_sum([slak(boundary), slak(delta), slak(-delta)]),
+            Ok(slak(boundary))
+        );
+        assert_eq!(
+            SignedLak::checked_sum([slak(boundary), slak(-delta), slak(delta)]),
+            Ok(slak(boundary))
+        );
+        assert_eq!(
+            SignedLak::checked_sum([slak(boundary), slak(delta)]),
+            Err(MoneyError::AmountOutOfBounds)
+        );
+    }
+}
+
+#[test]
+fn shift_reconciliation_accepts_wide_intermediate_totals() {
+    let entry = |kind, amount| CashMovementEntry {
+        kind,
+        signed_amount_lak: slak(amount),
+    };
+    let mut movements = [
+        entry(CashMovementKind::Adjustment, MAX_SAFE_LAK),
+        entry(CashMovementKind::CashOut, -MAX_SAFE_LAK),
+        entry(CashMovementKind::CashIn, 10),
+        entry(CashMovementKind::Adjustment, 1),
+        entry(CashMovementKind::Adjustment, -1),
+    ];
+    let original = reconcile_shift_cash(Lak::ZERO, &movements, lak(10));
+    movements.swap(3, 4);
+    let reordered = reconcile_shift_cash(Lak::ZERO, &movements, lak(10)).unwrap();
+    assert_eq!(original, Ok(reordered));
+    assert_eq!(reordered.net_adjustments_lak, slak(MAX_SAFE_LAK));
+    assert_eq!(reordered.expected_cash_lak, slak(10));
+    assert_eq!(reordered.variance_lak, SignedLak::ZERO);
+}
+
+#[test]
+fn shift_ledger_cross_check_includes_opening_before_applying_the_safe_bound() {
+    let movements = [
+        CashMovementEntry {
+            kind: CashMovementKind::Refund,
+            signed_amount_lak: slak(-MAX_SAFE_LAK),
+        },
+        CashMovementEntry {
+            kind: CashMovementKind::CashOut,
+            signed_amount_lak: slak(-1),
+        },
+    ];
+    let reconciliation = reconcile_shift_cash(Lak::MAX, &movements, Lak::ZERO).unwrap();
+    assert_eq!(reconciliation.expected_cash_lak, slak(-1));
+    assert_eq!(reconciliation.variance_lak, slak(1));
+    assert_eq!(
+        reconcile_shift_cash(Lak::ZERO, &movements, Lak::ZERO),
+        Err(MoneyError::AmountOutOfBounds)
+    );
+}
+
+#[test]
 fn checked_bounds_json_deserialization_and_modifier_overflow_guards() {
     assert_eq!(Lak::new(MAX_SAFE_LAK).unwrap().get(), MAX_SAFE_LAK);
     assert_eq!(Lak::new(-1), Err(MoneyError::NegativeAmount));
@@ -684,6 +745,129 @@ fn split_merge_and_settlement_negative_guards() {
         ),
         Err(MoneyError::InvalidCashMovementSign)
     );
+}
+
+#[test]
+fn conserved_units_reject_invalid_tax_profile_identity() {
+    let policy = TaxPolicySnapshot::new(
+        Uuid::from_u128(85),
+        2,
+        bps(1000),
+        false,
+        TaxScope::Group,
+        RoundingMode::HalfUp,
+    )
+    .unwrap();
+    let quote = quote_ticket(
+        CURRENCY_LAK,
+        &[UnitInput::active(
+            Uuid::from_u128(1),
+            lak(100),
+            vec![],
+            Some(policy),
+        )],
+        DiscountPolicy::None,
+    )
+    .unwrap();
+    for (invalid_policy, expected) in [
+        (
+            TaxPolicySnapshot {
+                version: 0,
+                ..policy
+            },
+            MoneyError::InvalidPolicyVersion,
+        ),
+        (
+            TaxPolicySnapshot {
+                profile_id: Uuid::nil(),
+                ..policy
+            },
+            MoneyError::InvalidUnitId,
+        ),
+    ] {
+        let mut unit = quote.active_units[0];
+        unit.tax_policy = Some(invalid_policy);
+        assert_eq!(
+            TicketFinancialQuote::from_conserved_units(CURRENCY_LAK, vec![unit], vec![]),
+            Err(expected)
+        );
+    }
+}
+
+#[test]
+fn conserved_units_reject_impossible_tax_amounts() {
+    for (gross, rate, invalid_tax, inclusive) in [
+        (100, 0, 10, false),
+        (100, 0, 10, true),
+        (0, 1000, 1, false),
+        (1, 10_000, 2, false),
+    ] {
+        let policy = TaxPolicySnapshot::new(
+            Uuid::from_u128(85),
+            1,
+            bps(rate),
+            inclusive,
+            TaxScope::Group,
+            RoundingMode::HalfUp,
+        )
+        .unwrap();
+        let quote = quote_ticket(
+            CURRENCY_LAK,
+            &[UnitInput::active(
+                Uuid::from_u128(1),
+                lak(gross),
+                vec![],
+                Some(policy),
+            )],
+            DiscountPolicy::None,
+        )
+        .unwrap();
+        let mut unit = quote.active_units[0];
+        unit.tax_lak = lak(invalid_tax);
+        if inclusive {
+            unit.net_ex_tax_lak = lak(gross - invalid_tax);
+        } else {
+            unit.total_due_lak = lak(gross + invalid_tax);
+        }
+        assert_eq!(
+            TicketFinancialQuote::from_conserved_units(CURRENCY_LAK, vec![unit], vec![]),
+            Err(MoneyError::ConservationViolation)
+        );
+    }
+}
+
+#[test]
+fn adding_a_new_round_preserves_the_tax_kip_from_a_split() {
+    let policy = TaxPolicySnapshot::new(
+        Uuid::from_u128(85),
+        1,
+        bps(1000),
+        false,
+        TaxScope::Group,
+        RoundingMode::HalfUp,
+    )
+    .unwrap();
+    let first = Uuid::from_u128(1);
+    let original = quote_ticket(
+        CURRENCY_LAK,
+        &[
+            UnitInput::active(first, lak(3), vec![], Some(policy)),
+            UnitInput::active(Uuid::from_u128(2), lak(3), vec![], Some(policy)),
+        ],
+        DiscountPolicy::None,
+    )
+    .unwrap();
+    let (_, moved) = split_ticket_quote(&original, &[first]).unwrap();
+    let added = quote_ticket(
+        CURRENCY_LAK,
+        &[UnitInput::active(Uuid::from_u128(3), lak(1), vec![], None)],
+        DiscountPolicy::None,
+    )
+    .unwrap();
+    let combined = merge_ticket_quotes(&[moved.clone(), added]).unwrap();
+    assert_eq!(combined.active_units[0], moved.active_units[0]);
+    assert_eq!(combined.tax_lak, lak(1));
+    assert_eq!(combined.total_due_lak, lak(5));
 }
 
 fn random_rounding(rng: &mut SplitMix64) -> RoundingMode {

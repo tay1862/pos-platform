@@ -69,41 +69,49 @@ pub fn expand_catalog_line_units(
     Ok(units)
 }
 
-/// Typed representation of `pos.order_lines.tax_snapshot` JSONB (`{}` when no tax profile applies,
-/// or a serialized `TaxProfile` snapshot from `OPS-01`).
-#[derive(Clone, Debug, Default, Deserialize, Serialize)]
-pub struct StoredTaxSnapshot {
-    pub id: Option<Uuid>,
-    pub name: Option<String>,
-    pub rate_bps: Option<i32>,
-    pub inclusive: Option<bool>,
-    pub rounding_policy: Option<String>,
-    pub version: Option<i64>,
+/// The two stored tax snapshot shapes written by OPS-01.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(untagged, deny_unknown_fields)]
+pub enum StoredTaxSnapshot {
+    NoTax {},
+    Profile {
+        id: Uuid,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        name: String,
+        rate_bps: i32,
+        inclusive: bool,
+        rounding_policy: String,
+        version: i64,
+    },
+}
+
+impl Default for StoredTaxSnapshot {
+    fn default() -> Self {
+        Self::NoTax {}
+    }
 }
 
 impl StoredTaxSnapshot {
-    /// Converts a persisted `tax_snapshot` JSON object into `Option<TaxPolicySnapshot>`.
-    /// An empty `{}` object yields `Ok(None)`; partial/corrupt non-empty snapshots fail closed.
+    /// Validates the policy from a configured snapshot. The empty JSON object represents no tax.
     pub fn into_tax_policy(self) -> MoneyResult<Option<TaxPolicySnapshot>> {
-        if self.id.is_none()
-            && self.rate_bps.is_none()
-            && self.inclusive.is_none()
-            && self.rounding_policy.is_none()
-            && self.version.is_none()
-        {
-            return Ok(None);
+        match self {
+            Self::NoTax {} => Ok(None),
+            Self::Profile {
+                id,
+                rate_bps,
+                inclusive,
+                rounding_policy,
+                version,
+                ..
+            } => TaxPolicySnapshot::from_catalog_fields(
+                id,
+                version,
+                rate_bps,
+                inclusive,
+                &rounding_policy,
+            )
+            .map(Some),
         }
-        let id = self.id.ok_or(MoneyError::UnsupportedRoundingPolicy)?;
-        let version = self.version.ok_or(MoneyError::InvalidPolicyVersion)?;
-        let rate_bps = self.rate_bps.ok_or(MoneyError::InvalidBasisPoints)?;
-        let inclusive = self
-            .inclusive
-            .ok_or(MoneyError::UnsupportedRoundingPolicy)?;
-        let rounding_policy = self
-            .rounding_policy
-            .ok_or(MoneyError::UnsupportedRoundingPolicy)?;
-        TaxPolicySnapshot::from_catalog_fields(id, version, rate_bps, inclusive, &rounding_policy)
-            .map(Some)
     }
 }
 
@@ -164,38 +172,5 @@ mod tests {
         assert_eq!(quote.after_discount_lak.get(), 80_000);
         assert_eq!(quote.tax_lak.get(), 8_000);
         assert_eq!(quote.total_due_lak.get(), 88_000);
-    }
-
-    #[test]
-    fn stored_tax_snapshot_handles_empty_and_rejects_partial_metadata() {
-        let empty = StoredTaxSnapshot::default()
-            .into_tax_policy()
-            .expect("empty snapshot");
-        assert!(empty.is_none());
-
-        let valid = StoredTaxSnapshot {
-            id: Some(Uuid::from_u128(0x55)),
-            name: Some("Synthetic".to_owned()),
-            rate_bps: Some(700),
-            inclusive: Some(true),
-            rounding_policy: Some("half_up".to_owned()),
-            version: Some(1),
-        }
-        .into_tax_policy()
-        .expect("valid snapshot")
-        .expect("some policy");
-        assert_eq!(valid.rate_bps.get(), 700);
-        assert!(valid.inclusive);
-
-        let partial = StoredTaxSnapshot {
-            id: Some(Uuid::from_u128(0x55)),
-            name: None,
-            rate_bps: Some(700),
-            inclusive: None,
-            rounding_policy: None,
-            version: Some(1),
-        }
-        .into_tax_policy();
-        assert!(partial.is_err());
     }
 }

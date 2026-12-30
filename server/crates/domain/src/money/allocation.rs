@@ -152,20 +152,26 @@ impl TaxPolicySnapshot {
         scope: TaxScope,
         rounding: RoundingMode,
     ) -> MoneyResult<Self> {
-        if profile_id.is_nil() {
-            return Err(MoneyError::InvalidUnitId);
-        }
-        if version < 1 {
-            return Err(MoneyError::InvalidPolicyVersion);
-        }
-        Ok(Self {
+        let policy = Self {
             profile_id,
             version,
             rate_bps,
             inclusive,
             scope,
             rounding,
-        })
+        };
+        policy.validate()?;
+        Ok(policy)
+    }
+
+    fn validate(&self) -> MoneyResult<()> {
+        if self.profile_id.is_nil() {
+            return Err(MoneyError::InvalidUnitId);
+        }
+        if self.version < 1 {
+            return Err(MoneyError::InvalidPolicyVersion);
+        }
+        Ok(())
     }
 
     /// Builds a validated `TaxPolicySnapshot` from catalog / order-line `tax_snapshot` columns.
@@ -288,10 +294,11 @@ impl UnitAllocation {
         if self.gross_lak.checked_sub(self.discount_lak)? != self.after_discount_lak {
             return Err(MoneyError::ConservationViolation);
         }
+        // The rate cap of 100% bounds each allocated tax to its discounted base.
+        if self.tax_lak > self.after_discount_lak {
+            return Err(MoneyError::ConservationViolation);
+        }
         if self.tax_inclusive {
-            if self.tax_lak > self.after_discount_lak {
-                return Err(MoneyError::ConservationViolation);
-            }
             if self.after_discount_lak.checked_sub(self.tax_lak)? != self.net_ex_tax_lak {
                 return Err(MoneyError::ConservationViolation);
             }
@@ -381,7 +388,10 @@ impl TicketFinancialQuote {
                 return Err(MoneyError::DuplicateUnitId);
             }
             if let Some(policy) = unit.tax_policy {
-                if policy.inclusive != unit.tax_inclusive {
+                policy.validate()?;
+                if policy.inclusive != unit.tax_inclusive
+                    || (policy.rate_bps == BasisPoints::ZERO && !unit.tax_lak.is_zero())
+                {
                     return Err(MoneyError::ConservationViolation);
                 }
                 match seen_profiles.get(&(policy.profile_id, policy.version)) {
@@ -517,14 +527,7 @@ pub fn quote_ticket(
         }
         if let Some(policy) = unit.tax_policy {
             // Re-validate in case constructed via deserialization.
-            TaxPolicySnapshot::new(
-                policy.profile_id,
-                policy.version,
-                policy.rate_bps,
-                policy.inclusive,
-                policy.scope,
-                policy.rounding,
-            )?;
+            policy.validate()?;
             match seen_profiles.get(&(policy.profile_id, policy.version)) {
                 Some(existing) if *existing != policy => {
                     return Err(MoneyError::ConflictingTaxProfile);
