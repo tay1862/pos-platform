@@ -6,6 +6,7 @@ use uuid::Uuid;
 use crate::authentication::AuthError;
 
 pub mod editing;
+pub mod media;
 
 pub const MAX_LAK: i64 = 9_007_199_254_740_991;
 const MAX_UNITS_PER_LINE: u32 = 100;
