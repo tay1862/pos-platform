@@ -27,7 +27,7 @@ Check each listed dependency and the relevant gate before implementation. Record
 | CORE-05 | Flutter / FND-02, CORE-02, CORE-03 | Login, secure storage, one-app workspace, bounded offline grant; role/device tests. | REVIEW in its own branch |
 | [OPS-01](qa/OPS-01.md) | Rust / CORE-03, CORE-04 | Named ticket, atomic first round, immutable lines/units, append/rename; no floor dependency. | VERIFIED on the reviewed source |
 | [FIN-01](qa/FIN-01.md) | Rust / OPS-01 | Checked integer money and deterministic allocations, tax fixtures; property tests conserve every kip. | VERIFIED on the reviewed source |
-| [OPS-02](qa/OPS-02.md) | Rust / OPS-01, FIN-01, OPS-03 | Merge/split/cancel/bill/void and approval; stable jobs and amounts, concurrency tests. | REVIEW |
+| [OPS-02](qa/OPS-02.md) | Rust / OPS-01, FIN-01, OPS-03 | Merge/split/cancel/bill/void and approval; stable jobs and amounts, concurrency tests. | VERIFIED on the reviewed backend source |
 | [OPS-03](qa/OPS-03.md) | Rust / OPS-01, CORE-04 | Station jobs, state transitions, transactional cursor/outbox; no duplicate jobs, correct audience. | VERIFIED on the reviewed backend source |
 | OPS-04 | Flutter+Rust / OPS-01, OPS-03, CORE-05 | Persistent command queue, snapshots, filtered replay, WSS, conflict handling; fault injection and cache purge. | TODO |
 | OPS-05 | Flutter / FND-02, FND-03, CORE-05, OPS-02, OPS-04 | Real Sales/Tickets UI against staging; complete staff flow on both OS. | TODO |
@@ -49,7 +49,7 @@ Check each listed dependency and the relevant gate before implementation. Record
 | QA-05 | Owner+QA / QA-04 | Three-day suggested synthetic pilot, staff feedback and owner acceptance; no critical defects. | TODO |
 | REL-01 | DevOps+Owner / QA-05 | Confirm tax/compliance/production budget, signed release, monitoring and owner approval; no real-money test sale. | TODO |
 
-Independent review accepted OPS-01 at `9e4c0c57908348881a3388db43a1d577b14af26e`, FIN-01 at `277f0a678f5a35d8baf8c620a1f0d30c5bae5cba` and OPS-03 at `3c988f189cf5543289b7f8d337c5ca4cbcfcd5a3`. OPS-02 implementation and local PostgreSQL evidence are submitted for independent review; its three task dependencies are satisfied on their reviewed sources. The [pre-FIN-02 tax compatibility candidate](qa/pre-fin02-tax-alignment.md) is submitted for review; FIN-02 requires both independently accepted OPS-02 and the tax compatibility gate. [OPS-01 and FIN-01 reviews](https://github.com/tay1862/pos-platform/issues/13#issuecomment-8212025811) · [OPS-03 review evidence](qa/OPS-03.md)
+Independent review accepted OPS-01 at `9e4c0c57908348881a3388db43a1d577b14af26e`, FIN-01 at `277f0a678f5a35d8baf8c620a1f0d30c5bae5cba` and OPS-03 at `3c988f189cf5543289b7f8d337c5ca4cbcfcd5a3`. OPS-02 exact backend source `1cbafa7a26d396830144d43ffb921a6d9416d7a6` is independently approved with native PostgreSQL and hosted CI 4/4; [cross-test](https://github.com/tay1862/pos-platform/issues/13#issuecomment-8230213077). Its three task dependencies are satisfied on their reviewed sources. The [pre-FIN-02 tax compatibility candidate](qa/pre-fin02-tax-alignment.md) is submitted for review; FIN-02 requires both independently accepted OPS-02 and the tax compatibility gate. [OPS-01 and FIN-01 reviews](https://github.com/tay1862/pos-platform/issues/13#issuecomment-8212025811) · [OPS-03 review evidence](qa/OPS-03.md)
 
 ## Sequence and gates
 
