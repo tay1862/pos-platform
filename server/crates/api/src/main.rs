@@ -132,6 +132,10 @@ async fn main() -> io::Result<()> {
                 owner.clone(),
                 media,
             ))
+            .merge(pos_api::owner_auth::module_routes(
+                authorization.clone(),
+                owner.clone(),
+            ))
             .merge(pos_api::registers::routes(
                 authorization.clone(),
                 device.clone(),

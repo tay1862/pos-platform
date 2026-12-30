@@ -1224,6 +1224,27 @@ paths:
               schema: { $ref: '#/components/schemas/StoreSettingsEnvelope' }
         '409': { $ref: '#/components/responses/OwnerAuthError' }
         default: { $ref: '#/components/responses/OwnerAuthError' }
+  /v1/modules:
+    get:
+      operationId: listOwnerModuleMetadata
+      summary: Read current selected Owner tenant's configured module records
+      description: Read-only metadata, not an authorization or billing decision. Empty results do not mean that baseline V1 modules are disabled. No caller tenant ID or module mutation.
+      security:
+        - ownerWeb: []
+      parameters:
+        - name: after
+          in: query
+          schema: {type: string, minLength: 1, maxLength: 128}
+        - name: limit
+          in: query
+          schema: {type: integer, minimum: 1, maximum: 100, default: 50}
+      responses:
+        '200':
+          description: Configured records in ascending module key order; no-store
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/OwnerModulePageEnvelope'}
+        default: {$ref: '#/components/responses/OwnerAuthError'}
   /v1/owner-invitations:
     post:
       operationId: issueOwnerInvitation
@@ -3454,6 +3475,29 @@ components:
               maxItems: 100
               items: { $ref: '#/components/schemas/RegisterView' }
             next_after: { type: [string, 'null'], format: uuid }
+    OwnerModulePageEnvelope:
+      type: object
+      additionalProperties: false
+      required: [request_id, data]
+      properties:
+        request_id: {type: string, format: uuid}
+        data:
+          type: object
+          additionalProperties: false
+          required: [items, next_after]
+          properties:
+            items:
+              type: array
+              maxItems: 100
+              items:
+                type: object
+                additionalProperties: false
+                required: [module_key, enabled, limits]
+                properties:
+                  module_key: {type: string, minLength: 1, maxLength: 128}
+                  enabled: {type: boolean}
+                  limits: {type: object}
+            next_after: {type: [string, 'null'], minLength: 1, maxLength: 128}
     StoreSettingsEdit:
       type: object
       additionalProperties: false
