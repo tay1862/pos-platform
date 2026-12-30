@@ -45,6 +45,58 @@
   },
   "allOf": [
     {
+      "if": { "properties": { "type": { "const": "refund.committed" } }, "required": ["type"] },
+      "then": {
+        "properties": {
+          "audience": { "const": {"roles": ["OWNER", "STAFF"], "capability": "receipt.read"} },
+          "payload": {
+            "type": "object", "additionalProperties": false,
+            "required": ["refund_id", "receipt_id", "shift_id", "status"],
+            "properties": {
+              "refund_id": {"type": "string", "format": "uuid"},
+              "receipt_id": {"type": "string", "format": "uuid"},
+              "shift_id": {"type": "string", "format": "uuid"},
+              "status": {"enum": ["COMMITTED"]}
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": { "properties": { "type": { "const": "refund.changed" } }, "required": ["type"] },
+      "then": {
+        "properties": {
+          "audience": { "const": {"roles": ["OWNER"], "capability": "payment.refund"} },
+          "payload": {
+            "type": "object", "additionalProperties": false,
+            "required": ["refund_id", "receipt_id", "shift_id", "status"],
+            "properties": {
+              "refund_id": {"type": "string", "format": "uuid"},
+              "receipt_id": {"type": "string", "format": "uuid"},
+              "shift_id": {"type": "string", "format": "uuid"},
+              "status": {"enum": ["PENDING", "REVIEW", "CANCELLED"]}
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": { "properties": { "type": { "const": "shift.changed" } }, "required": ["type"] },
+      "then": {
+        "properties": {
+          "audience": { "const": {"roles": ["OWNER", "STAFF"], "capability": "shift.expected_cash.read"} },
+          "payload": {
+            "type": "object", "additionalProperties": false,
+            "required": ["shift_id", "change"],
+            "properties": {
+              "shift_id": {"type": "string", "format": "uuid"},
+              "change": {"enum": ["shift.open", "shift.cash_move", "shift.close"]}
+            }
+          }
+        }
+      }
+    },
+    {
       "if": { "properties": { "type": { "const": "device.register_changed" } }, "required": ["type"] },
       "then": {
         "properties": {

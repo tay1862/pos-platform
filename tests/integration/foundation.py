@@ -188,6 +188,37 @@ def check_contracts(openapi):
     assert not receipts.is_valid(page({**receipt_row,"settlement":{}}))
     print("PASS immutable receipt history summary and 4 invalid variants",flush=True)
 
+    def finance_validator(name):
+        return Draft202012Validator({"$ref": f"#/components/schemas/{name}",
+            "components": openapi["components"]}, format_checker=FormatChecker())
+
+    shift_open = finance_validator("ShiftOpenCommand")
+    opening = {"command_id":reg["command_id"],"shift_id":reg["id"],"register_id":reg["id"],
+               "opening_cash_lak":500000}
+    shift_open.validate(opening)
+    assert not shift_open.is_valid({**opening,"opening_cash_lak":-1})
+    assert not shift_open.is_valid({**opening,"tenant_id":reg["id"]})
+    shift_close = finance_validator("ShiftCloseCommand")
+    counted = {"command_id":reg["command_id"],"expected_version":2,"actual_cash_lak":300000,"confirmed":True}
+    shift_close.validate(counted)
+    assert not shift_close.is_valid({**counted,"expected_cash_lak":350000})
+    assert not shift_close.is_valid({**counted,"confirmed":False})
+
+    refund = finance_validator("RefundReturnCommand")
+    refund_identity = {"command_id":reg["command_id"],"refund_id":reg["id"]}
+    refund.validate({**refund_identity,"action":"PREPARE","register_id":reg["id"],
+                     "shift_id":reg["id"],"reason":"Synthetic full return"})
+    refund.validate({**refund_identity,"action":"REVIEW","expected_version":1,"reason":"Uncertain"})
+    refund.validate({**refund_identity,"action":"CANCEL","expected_version":2,"reason":"Confirmed no return",
+                     "no_funds_returned":True})
+    returned = {**refund_identity,"action":"COMMIT","expected_version":2,"confirmed":True,"cash_returned":True,
+                "transfer_returns":[{"original_tender_id":reg["id"],"reference":"Synthetic outbound reference"}]}
+    refund.validate(returned)
+    assert not refund.is_valid({**returned,"amount_lak":100})
+    assert not refund.is_valid({**returned,"transfer_returns":[{"reference":"No original tender"}]})
+    assert not refund.is_valid({**returned,"confirmed":False})
+    print("PASS FIN-03 shift and refund contracts (6 valid, 7 invalid)", flush=True)
+
 
 
 
@@ -475,10 +506,23 @@ def check_contracts(openapi):
     binding = {**example, "type": "device.register_changed",
                "audience": {"roles": ["OWNER"], "capability": "settings.manage"},
                "payload": {"device_id": example["aggregate_id"], "register_id": None, "version": 2}}
-    fixtures = (binding, register, payment_event, checkout_event, ticket_created, ticket_updated, ticket_renamed, bill_requested, production, label, station, ticket_voided, production_cancelled, units_cancelled, merged, split, transfer_station, split_target_first_round)
+    refund_payload = {"refund_id":example["aggregate_id"],"receipt_id":example["event_id"],
+                      "shift_id":example["event_id"],"status":"COMMITTED"}
+    refund_event = {**example,"type":"refund.committed","audience":payment_event["audience"],
+                    "payload":refund_payload}
+    review_event = {**example,"type":"refund.changed","audience":{"roles":["OWNER"],"capability":"payment.refund"},
+                    "payload":{**refund_payload,"status":"REVIEW"}}
+    shift_event = {**example,"type":"shift.changed",
+                   "audience":{"roles":["OWNER","STAFF"],"capability":"shift.expected_cash.read"},
+                   "payload":{"shift_id":example["aggregate_id"],"change":"shift.close"}}
+    fixtures = (refund_event, review_event, shift_event, binding, register, payment_event, checkout_event, ticket_created, ticket_updated, ticket_renamed, bill_requested, production, label, station, ticket_voided, production_cancelled, units_cancelled, merged, split, transfer_station, split_target_first_round)
     for valid in fixtures:
         validator.validate(valid)
     invalid_fixtures = (
+        {**refund_event,"payload":{**refund_payload,"reference":"private"}},
+        {**refund_event,"payload":{**refund_payload,"status":"REVIEW"}},
+        {**review_event,"audience":payment_event["audience"]},
+        {**shift_event,"payload":{**shift_event["payload"],"actual_cash_lak":300000}},
         {**payment_event, "audience": ticket_audience},
         {**checkout_event, "audience": station_audience},
         {**checkout_event, "payload": {**checkout_event["payload"], "amount_lak": 1000}},

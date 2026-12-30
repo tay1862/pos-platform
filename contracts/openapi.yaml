@@ -2868,6 +2868,264 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/ReceiptPageEnvelope'}
         default: {$ref: '#/components/responses/TicketError'}
+  /v1/shifts:
+    get:
+      operationId: listFinanceShifts
+      summary: Read current-store shift history with authorized expected cash
+      security:
+        - ownerWeb: []
+        - nativeDevice: []
+      parameters:
+        - name: register_id
+          in: query
+          schema: { type: string, format: uuid }
+        - name: after
+          in: query
+          schema: { type: string, format: uuid }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100, default: 50 }
+      responses:
+        '200':
+          description: Authorized shift or refund result.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FinanceShiftPageEnvelope'
+        '400':
+          $ref: '#/components/responses/TicketError'
+        '401':
+          $ref: '#/components/responses/TicketError'
+        '403':
+          $ref: '#/components/responses/TicketError'
+        '404':
+          $ref: '#/components/responses/TicketError'
+        '409':
+          $ref: '#/components/responses/TicketError'
+        '422':
+          $ref: '#/components/responses/TicketError'
+        '503':
+          $ref: '#/components/responses/TicketError'
+  /v1/shifts/open:
+    post:
+      operationId: openFinanceShift
+      summary: Open an active register shift and record its counted float
+      security:
+        - ownerWeb: []
+        - nativeDevice: []
+      parameters:
+        - $ref: '#/components/parameters/CatalogMutationOrigin'
+        - $ref: '#/components/parameters/ApprovalIdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ShiftOpenCommand'
+      responses:
+        '200':
+          description: Authorized shift or refund result.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FinanceShiftEnvelope'
+        '400':
+          $ref: '#/components/responses/TicketError'
+        '401':
+          $ref: '#/components/responses/TicketError'
+        '403':
+          $ref: '#/components/responses/TicketError'
+        '404':
+          $ref: '#/components/responses/TicketError'
+        '409':
+          $ref: '#/components/responses/TicketError'
+        '422':
+          $ref: '#/components/responses/TicketError'
+        '503':
+          $ref: '#/components/responses/TicketError'
+  /v1/shifts/{id}/movements:
+    post:
+      operationId: moveFinanceCash
+      summary: Record versioned cash-in, cash-out or an Owner-approved adjustment
+      security:
+        - ownerWeb: []
+        - nativeDevice: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - $ref: '#/components/parameters/CatalogMutationOrigin'
+        - $ref: '#/components/parameters/ApprovalIdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ShiftMoveCommand'
+      responses:
+        '200':
+          description: Authorized shift or refund result.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FinanceShiftEnvelope'
+        '400':
+          $ref: '#/components/responses/TicketError'
+        '401':
+          $ref: '#/components/responses/TicketError'
+        '403':
+          $ref: '#/components/responses/TicketError'
+        '404':
+          $ref: '#/components/responses/TicketError'
+        '409':
+          $ref: '#/components/responses/TicketError'
+        '422':
+          $ref: '#/components/responses/TicketError'
+        '503':
+          $ref: '#/components/responses/TicketError'
+  /v1/shifts/{id}/close:
+    post:
+      operationId: closeFinanceShift
+      summary: Record a confirmed count and reconcile the locked shift
+      security:
+        - ownerWeb: []
+        - nativeDevice: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - $ref: '#/components/parameters/CatalogMutationOrigin'
+        - $ref: '#/components/parameters/ApprovalIdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ShiftCloseCommand'
+      responses:
+        '200':
+          description: Authorized shift or refund result.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FinanceShiftEnvelope'
+        '400':
+          $ref: '#/components/responses/TicketError'
+        '401':
+          $ref: '#/components/responses/TicketError'
+        '403':
+          $ref: '#/components/responses/TicketError'
+        '404':
+          $ref: '#/components/responses/TicketError'
+        '409':
+          $ref: '#/components/responses/TicketError'
+        '422':
+          $ref: '#/components/responses/TicketError'
+        '503':
+          $ref: '#/components/responses/TicketError'
+  /v1/receipts/{id}/refund:
+    get:
+      operationId: readCurrentFullRefundStatus
+      summary: Recover the current return by original receipt ID without prompting another return
+      security:
+        - ownerWeb: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Current Owner-authorized refund status.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RefundReturnEnvelope'
+        '401':
+          $ref: '#/components/responses/TicketError'
+        '403':
+          $ref: '#/components/responses/TicketError'
+        '404':
+          $ref: '#/components/responses/TicketError'
+        '503':
+          $ref: '#/components/responses/TicketError'
+    post:
+      operationId: commandFullRefund
+      summary: Prepare, hold, cancel or commit an Owner-confirmed full refund
+      security:
+        - ownerWeb: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - $ref: '#/components/parameters/CatalogMutationOrigin'
+        - $ref: '#/components/parameters/ApprovalIdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RefundReturnCommand'
+      responses:
+        '200':
+          description: Authorized shift or refund result.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RefundReturnEnvelope'
+        '400':
+          $ref: '#/components/responses/TicketError'
+        '401':
+          $ref: '#/components/responses/TicketError'
+        '403':
+          $ref: '#/components/responses/TicketError'
+        '404':
+          $ref: '#/components/responses/TicketError'
+        '409':
+          $ref: '#/components/responses/TicketError'
+        '422':
+          $ref: '#/components/responses/TicketError'
+        '503':
+          $ref: '#/components/responses/TicketError'
+  /v1/receipts/{id}/refunds/{refund_id}:
+    get:
+      operationId: readFullRefundStatus
+      summary: Read an Owner-authorized refund return request and its immutable outcome
+      security:
+        - ownerWeb: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: refund_id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Authorized shift or refund result.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RefundReturnEnvelope'
+        '400':
+          $ref: '#/components/responses/TicketError'
+        '401':
+          $ref: '#/components/responses/TicketError'
+        '403':
+          $ref: '#/components/responses/TicketError'
+        '404':
+          $ref: '#/components/responses/TicketError'
+        '409':
+          $ref: '#/components/responses/TicketError'
+        '422':
+          $ref: '#/components/responses/TicketError'
+        '503':
+          $ref: '#/components/responses/TicketError'
   /v1/receipts/{id}:
     get:
       operationId: getImmutableReceipt
@@ -3276,6 +3534,172 @@ components:
         default: 25
   schemas:
 
+    FinanceSignedLak:
+      type: integer
+      minimum: -9007199254740991
+      maximum: 9007199254740991
+    RefundReturnCommand:
+      oneOf:
+        - $ref: '#/components/schemas/RefundPrepare'
+        - $ref: '#/components/schemas/RefundReview'
+        - $ref: '#/components/schemas/RefundCancel'
+        - $ref: '#/components/schemas/RefundCommit'
+    FinanceShiftEnvelope:
+      type: object
+      required: [request_id, data]
+      properties:
+        request_id: { type: string, format: uuid }
+        data:
+          type: object
+          required: [shift_id, version]
+          properties:
+            shift_id: { type: string, format: uuid }
+            version: { type: integer, minimum: 1, maximum: 9007199254740991 }
+            reconciliation:
+              type: object
+              required: [opening_cash_lak, cash_sales_lak, cash_in_lak, cash_refunds_lak, cash_out_lak, net_adjustments_lak, expected_cash_lak, actual_cash_lak, variance_lak]
+              properties:
+                actual_cash_lak: { $ref: '#/components/schemas/CheckoutLak' }
+                expected_cash_lak: { $ref: '#/components/schemas/FinanceSignedLak' }
+                variance_lak: { $ref: '#/components/schemas/FinanceSignedLak' }
+    FinanceShiftPageEnvelope:
+      type: object
+      required: [request_id, data]
+      properties:
+        request_id: { type: string, format: uuid }
+        data:
+          type: object
+          required: [items, next_after]
+          properties:
+            items:
+              type: array
+              items:
+                type: object
+                required: [shift_id, register_id, version, opening_cash_lak]
+                properties:
+                  shift_id: { type: string, format: uuid }
+                  register_id: { type: string, format: uuid }
+                  version: { type: integer, minimum: 1 }
+                  opening_cash_lak: { $ref: '#/components/schemas/CheckoutLak' }
+            next_after: { type: [string, 'null'], format: uuid }
+    RefundReturnEnvelope:
+      type: object
+      required: [request_id, data]
+      properties:
+        request_id: { type: string, format: uuid }
+        data:
+          type: object
+          required: [refund_id, receipt_id, register_id, shift_id, version, reason, status, plan, refund_receipt, start_return_allowed]
+          properties:
+            refund_id: { type: string, format: uuid }
+            receipt_id: { type: string, format: uuid }
+            register_id: { type: string, format: uuid }
+            shift_id: { type: string, format: uuid }
+            version: { type: integer, minimum: 1 }
+            reason: { type: string }
+            status: { enum: [PENDING, REVIEW, CANCELLED, COMMITTED] }
+            start_return_allowed:
+              type: boolean
+              description: True only on the original successful PREPARE response. Recovery and replay never invite a new physical return.
+            plan:
+              type: object
+              required: [refund_total_lak, cash_refund_lak, transfer_refund_lak, tenders, cash_ledger_delta_lak]
+              properties:
+                refund_total_lak: { $ref: '#/components/schemas/CheckoutLak' }
+                cash_refund_lak: { $ref: '#/components/schemas/CheckoutLak' }
+                transfer_refund_lak: { $ref: '#/components/schemas/CheckoutLak' }
+                cash_ledger_delta_lak: { $ref: '#/components/schemas/FinanceSignedLak' }
+                tenders:
+                  type: array
+                  items:
+                    type: object
+                    required: [original_tender_id, method, refund_amount_lak]
+                    properties:
+                      original_tender_id: { type: string, format: uuid }
+                      method: { enum: [CASH, TRANSFER] }
+                      refund_amount_lak: { $ref: '#/components/schemas/CheckoutLak' }
+            refund_receipt:
+              type: [object, 'null']
+    ShiftOpenCommand:
+      type: object
+      additionalProperties: false
+      required: [command_id, shift_id, register_id, opening_cash_lak]
+      properties:
+        command_id: { type: string, format: uuid }
+        shift_id: { type: string, format: uuid }
+        register_id: { type: string, format: uuid }
+        opening_cash_lak: { $ref: '#/components/schemas/CheckoutLak' }
+    ShiftCloseCommand:
+      type: object
+      additionalProperties: false
+      required: [command_id, expected_version, actual_cash_lak, confirmed]
+      properties:
+        command_id: { type: string, format: uuid }
+        expected_version: { type: integer, minimum: 1, maximum: 9007199254740991 }
+        actual_cash_lak: { $ref: '#/components/schemas/CheckoutLak' }
+        confirmed: { const: true }
+    ShiftMoveCommand:
+      type: object
+      additionalProperties: false
+      required: [command_id, expected_version, kind, signed_amount_lak, reason]
+      properties:
+        command_id: { type: string, format: uuid }
+        expected_version: { type: integer, minimum: 1, maximum: 9007199254740991 }
+        kind: { enum: ['IN', 'OUT', ADJUSTMENT] }
+        signed_amount_lak: { $ref: '#/components/schemas/FinanceSignedLak' }
+        reason: { type: string, minLength: 1, maxLength: 240 }
+    RefundPrepare:
+      type: object
+      additionalProperties: false
+      required: [action, command_id, refund_id, register_id, shift_id, reason]
+      properties:
+        action: { const: PREPARE }
+        command_id: { type: string, format: uuid }
+        refund_id: { type: string, format: uuid }
+        register_id: { type: string, format: uuid }
+        shift_id: { type: string, format: uuid }
+        reason: { type: string, minLength: 1, maxLength: 240 }
+    RefundReview:
+      type: object
+      additionalProperties: false
+      required: [action, command_id, refund_id, expected_version, reason]
+      properties:
+        action: { const: REVIEW }
+        command_id: { type: string, format: uuid }
+        refund_id: { type: string, format: uuid }
+        expected_version: { type: integer, minimum: 1, maximum: 9007199254740991 }
+        reason: { type: string, minLength: 1, maxLength: 240 }
+    RefundCancel:
+      type: object
+      additionalProperties: false
+      required: [action, command_id, refund_id, expected_version, no_funds_returned, reason]
+      properties:
+        action: { const: CANCEL }
+        command_id: { type: string, format: uuid }
+        refund_id: { type: string, format: uuid }
+        expected_version: { type: integer, minimum: 1, maximum: 9007199254740991 }
+        no_funds_returned: { const: true }
+        reason: { type: string, minLength: 1, maxLength: 240 }
+    RefundCommit:
+      type: object
+      additionalProperties: false
+      required: [action, command_id, refund_id, expected_version, confirmed, cash_returned, transfer_returns]
+      properties:
+        action: { const: COMMIT }
+        command_id: { type: string, format: uuid }
+        refund_id: { type: string, format: uuid }
+        expected_version: { type: integer, minimum: 1, maximum: 9007199254740991 }
+        confirmed: { const: true }
+        cash_returned: { type: boolean }
+        transfer_returns: { type: array, maxItems: 16, items: { $ref: '#/components/schemas/RefundTransferReturn' } }
+        reconciliation_reason: { type: [string, 'null'], minLength: 1, maxLength: 240 }
+    RefundTransferReturn:
+      type: object
+      additionalProperties: false
+      required: [original_tender_id, reference]
+      properties:
+        original_tender_id: { type: string, format: uuid }
+        reference: { type: string, minLength: 1, maxLength: 240 }
     CheckoutLak:
       type: integer
       minimum: 0

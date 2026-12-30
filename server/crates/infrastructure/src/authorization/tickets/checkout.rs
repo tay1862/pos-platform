@@ -97,7 +97,7 @@ impl StoreAuthorization<'_> {
         .ok_or(TicketError::NotFound)
     }
 
-    async fn require_register_binding(&mut self, register_id: Uuid) -> TicketResult<()> {
+    pub(super) async fn require_register_binding(&mut self, register_id: Uuid) -> TicketResult<()> {
         if let Some(device) = self.actor.device_id {
             let bound: Option<Uuid> = sqlx::query_scalar(
                 "SELECT register_id FROM pos.devices
@@ -343,6 +343,7 @@ impl StoreAuthorization<'_> {
             let current = self.checkout_record(view.checkout_id, false).await?;
             return self.recover_checkout(current).await;
         }
+        self.lock_finance_store_time().await?;
         let (status, version, _) = self.checkout_ticket(ticket).await?;
         if status != "OPEN" {
             return Err(TicketError::TicketLocked);
@@ -454,6 +455,7 @@ impl StoreAuthorization<'_> {
             }
             return Ok(result);
         }
+        self.lock_finance_store_time().await?;
         let (ticket_status, ticket_version, name) =
             self.checkout_ticket(first.view.ticket_id).await?;
         let row = self.checkout_record(id, true).await?;
