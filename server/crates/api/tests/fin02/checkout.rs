@@ -23,6 +23,29 @@ async fn get(app: &Router, who: &Session, path: &str, status: StatusCode) -> Val
     expect_status(send(app, who, Method::GET, path, None, None).await, status)
 }
 
+async fn post_binding(
+    app: &Router,
+    owner: &Session,
+    device: Uuid,
+    register: Uuid,
+    expected: i64,
+) -> Value {
+    let input =
+        json!({"command_id":Uuid::new_v4(),"expected_version":expected,"register_id":register});
+    expect_status(
+        send(
+            app,
+            owner,
+            Method::PATCH,
+            &format!("/v1/devices/{device}/register"),
+            Some(&input),
+            None,
+        )
+        .await,
+        StatusCode::OK,
+    )
+}
+
 pub(super) async fn exercise(f: Fixture<'_>) {
     let Fixture {
         app,
@@ -38,14 +61,18 @@ pub(super) async fn exercise(f: Fixture<'_>) {
     let store = fixture(903);
     let register = Uuid::new_v4();
     let shift = Uuid::new_v4();
-    let series = Uuid::new_v4();
     let printer = Uuid::new_v4();
     let member = fixture(907);
     let other_member = fixture(928);
-    sqlx::query("INSERT INTO pos.receipt_series (tenant_id,store_id,id,document_type) VALUES ($1,$2,$3,'RECEIPT')")
-        .bind(tenant).bind(store).bind(series).execute(admin).await.unwrap();
-    sqlx::query("INSERT INTO pos.registers (tenant_id,store_id,id,name,receipt_series_id) VALUES ($1,$2,$3,'QA register',$4)")
-        .bind(tenant).bind(store).bind(register).bind(series).execute(admin).await.unwrap();
+    let created = post(
+        app,
+        owner,
+        "/v1/registers",
+        &json!({"id":register,"command_id":Uuid::new_v4(),"name":"QA register"}),
+        StatusCode::CREATED,
+    )
+    .await;
+    let series = Uuid::parse_str(created["data"]["receipt_series_id"].as_str().unwrap()).unwrap();
     sqlx::query(
         "INSERT INTO pos.shifts (tenant_id,store_id,id,register_id,opened_by,opening_cash)
                  VALUES ($1,$2,$3,$4,$5,500)",
@@ -89,13 +116,9 @@ pub(super) async fn exercise(f: Fixture<'_>) {
                 .bind(tenant).bind(id).bind(branch).bind(capability).execute(admin).await.unwrap();
         }
     }
-    let staff = Session::Native(
-        activate(admin, device, tenant, store, member)
-            .await
-            .access
-            .expose_for_delivery()
-            .to_string(),
-    );
+    let staff_grant = activate(admin, device, tenant, store, member).await;
+    let staff_id = staff_grant.identity.device_id;
+    let staff = Session::Native(staff_grant.access.expose_for_delivery().to_string());
     let other = Session::Native(
         activate(admin, device, tenant, fixture(904), other_member)
             .await
@@ -107,16 +130,15 @@ pub(super) async fn exercise(f: Fixture<'_>) {
     let id = Uuid::new_v4();
     let start = json!({"command_id":Uuid::new_v4(),"checkout_id":id,"expected_version":split["source_version"],"register_id":register,"shift_id":shift});
     post(app, &staff, &start_path, &start, StatusCode::FORBIDDEN).await;
-    sqlx::query(
-        "UPDATE pos.devices SET register_id=$4 WHERE (tenant_id,store_id,membership_id)=($1,$2,$3)",
-    )
-    .bind(tenant)
-    .bind(store)
-    .bind(member)
-    .bind(register)
-    .execute(admin)
-    .await
-    .unwrap();
+    let bound = post_binding(app, owner, staff_id, register, 1).await;
+    assert_eq!(bound["data"]["version"], 2);
+    assert_eq!(
+        get(app, &staff, "/v1/me", StatusCode::OK).await["data"]["register_id"],
+        json!(register)
+    );
+    println!(
+        "PASS integrated Owner self-service register and Staff-device binding before actual synthetic checkout"
+    );
     post(app, kitchen, &start_path, &start, StatusCode::FORBIDDEN).await;
     post(app, &other, &start_path, &start, StatusCode::NOT_FOUND).await;
     post(app, &staff, &start_path, &json!({"command_id":Uuid::new_v4(),"checkout_id":Uuid::new_v4(),
@@ -672,15 +694,10 @@ impl CheckoutContext<'_> {
         .execute(self.admin)
         .await
         .unwrap();
-        let staff = Session::Native(
-            activate(self.admin, self.device, fixture(901), fixture(903), member)
-                .await
-                .access
-                .expose_for_delivery()
-                .to_string(),
-        );
-        sqlx::query("UPDATE pos.devices SET register_id=$4 WHERE (tenant_id,store_id,membership_id)=($1,$2,$3)")
-            .bind(fixture(901)).bind(fixture(903)).bind(member).bind(self.register).execute(self.admin).await.unwrap();
+        let grant = activate(self.admin, self.device, fixture(901), fixture(903), member).await;
+        let staff_id = grant.identity.device_id;
+        let staff = Session::Native(grant.access.expose_for_delivery().to_string());
+        post_binding(self.app, self.owner, staff_id, self.register, 1).await;
         let id = Uuid::new_v4();
         let path = format!("/v1/tickets/{ticket}/checkout");
         let mut request = self.request(id, 1);

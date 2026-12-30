@@ -213,8 +213,17 @@ async fn named_tickets_atomic_rounds_concurrency_rename_replay_and_scope() {
             Some(device.clone()),
             Some(owner_auth.clone()),
         ))
+        .merge(pos_api::registers::routes(
+            auth.clone(),
+            Some(device.clone()),
+            Some(owner_auth.clone()),
+        ))
         .merge(pos_api::tickets::routes(
             auth,
+            Some(device.clone()),
+            Some(owner_auth.clone()),
+        ))
+        .merge(pos_api::owner_auth::sessions(
             Some(device.clone()),
             Some(owner_auth.clone()),
         ));

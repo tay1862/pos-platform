@@ -216,6 +216,8 @@ struct DeviceList {
 struct ManagedDevice {
     id: Uuid,
     membership_id: Uuid,
+    register_id: Option<Uuid>,
+    register_binding_version: i64,
     name: String,
     platform: String,
     status: String,
@@ -226,6 +228,8 @@ impl From<DeviceListItem> for ManagedDevice {
         Self {
             id: device.id,
             membership_id: device.membership_id,
+            register_id: device.register_id,
+            register_binding_version: device.register_binding_version,
             name: device.name,
             platform: device.platform,
             status: device.status,

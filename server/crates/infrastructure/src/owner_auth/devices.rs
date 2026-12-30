@@ -23,9 +23,13 @@ struct DeviceAudit {
     request_id: Uuid,
 }
 
+type DeviceListRow = (Uuid, Uuid, String, String, String, Option<Uuid>, i64);
+
 pub struct DeviceListItem {
     pub id: Uuid,
     pub membership_id: Uuid,
+    pub register_id: Option<Uuid>,
+    pub register_binding_version: i64,
     pub name: String,
     pub platform: String,
     pub status: String,
@@ -42,8 +46,8 @@ impl PgOwnerAuth {
             return Err(AuthError::InvalidRequest);
         }
         let (mut tx, scope) = self.device_transaction(access, false).await?;
-        let devices: Vec<(Uuid, Uuid, String, String, String)> = sqlx::query_as(
-            "SELECT id, membership_id, name, platform, status FROM pos.devices
+        let devices: Vec<DeviceListRow> = sqlx::query_as(
+            "SELECT id, membership_id, name, platform, status, register_id, register_binding_version FROM pos.devices
              WHERE tenant_id = $1 AND store_id = $2 AND ($3::uuid IS NULL OR id > $3)
              ORDER BY id LIMIT $4",
         )
@@ -58,9 +62,19 @@ impl PgOwnerAuth {
         Ok(devices
             .into_iter()
             .map(
-                |(id, membership_id, name, platform, status)| DeviceListItem {
+                |(
                     id,
                     membership_id,
+                    name,
+                    platform,
+                    status,
+                    register_id,
+                    register_binding_version,
+                )| DeviceListItem {
+                    id,
+                    membership_id,
+                    register_id,
+                    register_binding_version,
                     name,
                     platform,
                     status,
