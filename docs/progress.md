@@ -11,7 +11,7 @@ The [Master Blueprint v1.0](blueprint/POS_Master_Blueprint_v1.0.md) is the appro
 | Verified development source | The independent reviewer approved CORE-02 at `ce4756dc3413d707df3e8cf50333a8ebb5f6c544`. All four Foundation CI jobs passed on that source, stacked on verified CORE-01. [CORE-02 PR](https://github.com/tay1862/pos-platform/pull/9) · [Foundation CI](https://github.com/tay1862/pos-platform/actions/runs/52210881555) |
 | Verified authorization | The independent reviewer approved CORE-03 at `360bf6d7b610df9ae7b516b3ec8c27d0c4b64946`. All four Foundation CI jobs passed. [CORE-03 PR](https://github.com/tay1862/pos-platform/pull/10) · [Foundation CI](https://github.com/tay1862/pos-platform/actions/runs/52258447381) |
 | Verified catalog | The independent reviewer approved CORE-04 at `fc6ca76b8524e51ff20e8cec82b654ff28501879`. All four Foundation CI jobs passed at `1b58f29fbc3e0ec55598105a4d37b2932c2cac0a`, which adds the QA documentation to that source. [CORE-04 PR](https://github.com/tay1862/pos-platform/pull/11) · [Foundation CI](https://github.com/tay1862/pos-platform/actions/runs/52309646876) |
-| Development task counts at this checkpoint | 6 VERIFIED, 2 REVIEW and 24 TODO. Pending physical evidence keeps Gate A open. |
+| Development task counts across branches | 8 VERIFIED, 4 REVIEW and 20 TODO. Pending physical evidence keeps Gate A open. |
 
 | Task | Development status | What has been demonstrated |
 |---|---|---|
@@ -23,9 +23,13 @@ The [Master Blueprint v1.0](blueprint/POS_Master_Blueprint_v1.0.md) is the appro
 | CORE-02 | VERIFIED | Independent review accepted the revised device PIN limits, auth-login privilege checks and current-scope PIN reset replays. PostgreSQL, Chromium, Caddy and hosted CI evidence passed. [Evidence](qa/CORE-02.md) |
 | CORE-03 | VERIFIED | Independent review accepted current authority after lock waits, per-state mixed cancellation amounts, exact payload binding, membership epoch changes and native refresh corrections. [Evidence](qa/CORE-03.md) |
 | CORE-04 | VERIFIED | Branch sales and Owner catalog management passed PostgreSQL and independent review. All four hosted jobs passed at the evidence commit, including the iOS simulator. [Evidence](qa/CORE-04.md) |
-| CORE-05 onward | TODO | Client, operations, finance, management and release follow the dependency graph in the backlog. |
+| CORE-05 | REVIEW | Owner logout corrections accepted. Native Owner, offline authorization and physical evidence remain open. [Review](https://github.com/tay1862/pos-platform/pull/12#issuecomment-8192801732) |
+| OPS-01 | VERIFIED | Independent review accepted the corrected coherent ticket detail, label disambiguation and latest-change timestamp. [Review](https://github.com/tay1862/pos-platform/pull/15#issuecomment-8212025594) |
+| FIN-01 | VERIFIED | Independent review accepted checked integer LAK, allocation and the correction suite on the finance branch. [Review](https://github.com/tay1862/pos-platform/pull/16#issuecomment-8212025327) |
+| OPS-03 | REVIEW | Unit-to-station routing, redacted inbox, versioned transitions and PostgreSQL outbox demonstrated on disposable data. [Evidence](qa/OPS-03.md) |
+| Later tasks | TODO | OPS-02 can follow OPS-03 acceptance. Checkout, refunds, shifts, sync, printing and management follow the backlog dependencies. |
 
-The combined app currently demonstrates the Lao-first gallery and synthetic local drafts, and the backend serves operational health probes over the verified database foundation. Operational tickets, payments, reports, and printer dispatch still require their designated implementation and acceptance tasks.
+The development branches demonstrate the Lao-first gallery, synthetic local drafts, scoped backend identity and catalog, and named tickets. OPS-03 adds the kitchen workflow on its review branch. Payment, production sync to devices, printer dispatch and reporting remain scheduled in the backlog.
 
 ## Gates
 
