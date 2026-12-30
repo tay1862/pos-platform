@@ -63,6 +63,14 @@ impl StoreAuthorization<'_> {
             .await
             .map_err(unavailable)?;
         self.authorize_catalog_change(capability).await?;
+        // The CATALOG configuration gate covers prospective CatalogWrite.
+        // Operational availability and station routing keep their own
+        // existing capabilities; do not interrupt a restaurant's sold-out
+        // handling or change PRODUCTION entitlement policy in this slice.
+        let guarded = capability == Capability::CatalogWrite;
+        if guarded {
+            self.require_catalog_write_entitlement().await?;
+        }
         let saved = match change {
             CatalogChange::Category(data) => self.save_category(id, expected, data).await?,
             CatalogChange::Product(data) => self.save_product(id, expected, data).await?,
@@ -92,6 +100,9 @@ impl StoreAuthorization<'_> {
             .await
             .map_err(unavailable)?;
         self.authorize_catalog_change(capability).await?;
+        if guarded {
+            self.require_catalog_write_entitlement().await?;
+        }
         Ok(result)
     }
 
@@ -479,8 +490,18 @@ impl StoreAuthorization<'_> {
             .map_err(unavailable)?;
         self.authorize_catalog_change(Capability::CatalogWrite)
             .await?;
+        // A pure branch availability batch is operational, but a mixed
+        // price/availability batch or any shared configuration edit is gated.
+        let guarded = !input.patch.is_branch() || input.patch.branch_price.is_some();
+        if guarded {
+            self.require_catalog_write_entitlement().await?;
+        }
         if input.patch.is_branch() {
-            return self.apply_bulk_branch(input, result, request).await;
+            let outcome = self.apply_bulk_branch(input, result, request).await?;
+            if guarded {
+                self.require_catalog_write_entitlement().await?;
+            }
+            return Ok(outcome);
         }
         if let Some(category) = input.patch.category_id {
             let exists: Option<Uuid> = sqlx::query_scalar(
@@ -555,6 +576,7 @@ impl StoreAuthorization<'_> {
         }
         self.authorize_catalog_change(Capability::CatalogWrite)
             .await?;
+        self.require_catalog_write_entitlement().await?;
         Ok(BulkProductOutcome::Applied(result))
     }
     async fn apply_bulk_branch(
@@ -658,11 +680,12 @@ impl StoreAuthorization<'_> {
         Ok(())
     }
 
-    async fn require_media_entitlement(&mut self) -> CatalogResult<()> {
+    async fn require_catalog_write_entitlement(&mut self) -> CatalogResult<()> {
         use pos_application::entitlements::V1Module;
         // No commercial limit policy exists yet. Only explicitly initialized,
         // enabled baseline CATALOG with empty (unconfigured) limits qualifies
-        // for a new upload. Existing immutable reads/recovery are separate.
+        // for a new configuration change/upload. Current authorized reads and
+        // exact committed command recovery are separate.
         let allowed: Option<bool> = sqlx::query_scalar(
             "SELECT enabled AND limits='{}'::jsonb FROM pos.tenant_modules
              WHERE tenant_id=$1 AND module_key=$2",
@@ -731,7 +754,7 @@ impl StoreAuthorization<'_> {
             false
         };
         if !replay {
-            self.require_media_entitlement().await?;
+            self.require_catalog_write_entitlement().await?;
         }
         if !replay && archived {
             return Err(CatalogError::ProductUnavailable);
@@ -785,7 +808,7 @@ impl StoreAuthorization<'_> {
             return Ok(Some(saved));
         }
         // No current matching receipt: this is a prospective new operation.
-        self.require_media_entitlement().await?;
+        self.require_catalog_write_entitlement().await?;
         Ok(None)
     }
 
@@ -828,7 +851,7 @@ impl StoreAuthorization<'_> {
         // Recheck prospective new attach after the existing tenant catalog
         // serialization lock. Future administrative entitlement mutation must
         // share this lifecycle ordering before toggles are introduced.
-        self.require_media_entitlement().await?;
+        self.require_catalog_write_entitlement().await?;
         let version:Option<i64>=sqlx::query_scalar(
             "UPDATE pos.products SET image_key=$4,version=version+1 WHERE (tenant_id,id,version)=($1,$2,$3)
              AND archived_at IS NULL RETURNING version",
