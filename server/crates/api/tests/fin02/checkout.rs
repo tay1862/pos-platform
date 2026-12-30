@@ -159,6 +159,7 @@ pub(super) async fn exercise(f: Fixture<'_>) {
     let id = Uuid::new_v4();
     let start = json!({"command_id":Uuid::new_v4(),"checkout_id":id,"expected_version":split["source_version"],"register_id":register,"shift_id":shift});
     post(app, &staff, &start_path, &start, StatusCode::FORBIDDEN).await;
+    get(app, &staff, "/v1/receipts", StatusCode::FORBIDDEN).await;
     let bound = post_binding(app, owner, staff_id, register, 1).await;
     assert_eq!(bound["data"]["version"], 2);
     assert_eq!(
@@ -368,6 +369,42 @@ pub(super) async fn exercise(f: Fixture<'_>) {
     let receipt_path = format!("/v1/receipts/{receipt_id}");
     let receipt = get(app, &staff, &receipt_path, StatusCode::OK).await;
     get(app, &other, &receipt_path, StatusCode::NOT_FOUND).await;
+    let listed = get(app, &staff, "/v1/receipts?limit=1", StatusCode::OK).await;
+    let item = &listed["data"]["items"][0];
+    assert_eq!(item["receipt_id"], json!(receipt_id));
+    assert_eq!(item["series_id"], json!(series));
+    assert_eq!(item["total_lak"], json!(due));
+    assert_eq!(item["currency"], "LAK");
+    assert_eq!(item["business_date"], receipt["data"]["business_date"]);
+    assert!(item.get("settlement").is_none());
+    assert_eq!(
+        get(app, owner, "/v1/receipts?limit=1", StatusCode::OK).await["data"],
+        listed["data"]
+    );
+    let other_list = get(app, &other, "/v1/receipts", StatusCode::OK).await;
+    assert!(
+        !other_list["data"]["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|r| r["receipt_id"] == json!(receipt_id))
+    );
+    get(
+        app,
+        &other,
+        &format!("/v1/receipts?after={receipt_id}"),
+        StatusCode::NOT_FOUND,
+    )
+    .await;
+    get(app, kitchen, "/v1/receipts", StatusCode::FORBIDDEN).await;
+    get(app, owner, "/v1/receipts?limit=0", StatusCode::BAD_REQUEST).await;
+    get(
+        app,
+        owner,
+        "/v1/receipts?store_id=ignored",
+        StatusCode::BAD_REQUEST,
+    )
+    .await;
     assert_eq!(receipt["data"]["quote"], frozen["data"]["quote"]);
     let replay_create = post(app, &staff, &start_path, &start, StatusCode::OK).await;
     assert_eq!(replay_create["data"]["status"], "COMMITTED");
@@ -457,6 +494,26 @@ pub(super) async fn exercise(f: Fixture<'_>) {
     context.authorize_free_sale().await;
     context.staff_discount_limit().await;
     context.bulk_catalog_checkout().await;
+    let first = get(app, owner, "/v1/receipts?limit=1", StatusCode::OK).await;
+    let cursor = first["data"]["next_after"].as_str().unwrap();
+    let second = get(
+        app,
+        owner,
+        &format!("/v1/receipts?limit=1&after={cursor}"),
+        StatusCode::OK,
+    )
+    .await;
+    assert_ne!(
+        first["data"]["items"][0]["receipt_id"],
+        second["data"]["items"][0]["receipt_id"]
+    );
+    assert!(
+        first["data"]["items"][0]["committed_at"].as_str().unwrap()
+            >= second["data"]["items"][0]["committed_at"].as_str().unwrap()
+    );
+    println!(
+        "PASS FIN-02 current-store receipt history grant, immutable stored amounts and stable cursor"
+    );
 }
 
 struct CheckoutContext<'a> {

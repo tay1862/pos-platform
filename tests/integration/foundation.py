@@ -175,6 +175,20 @@ def check_contracts(openapi):
     assert not audit.is_valid(page({**audit_row,"action":""}))
     print("PASS selected-store audit metadata response and 4 invalid variants",flush=True)
 
+    receipts = Draft202012Validator({"$ref":"#/components/schemas/ReceiptPageEnvelope",
+        "components":openapi["components"]},format_checker=FormatChecker())
+    receipt_row={"receipt_id":reg["id"],"series_id":reg["id"],"receipt_no":1,
+                 "ticket_id":reg["id"],"business_date":"2026-12-30",
+                 "committed_at":"2026-12-30T12:00:00.000000Z","currency":"LAK",
+                 "subtotal_lak":1000,"discount_lak":100,"tax_lak":0,"total_lak":900}
+    receipts.validate(page(receipt_row))
+    assert not receipts.is_valid(page({**receipt_row,"currency":"USD"}))
+    assert not receipts.is_valid(page({**receipt_row,"total_lak":-1}))
+    assert not receipts.is_valid(page({**receipt_row,"receipt_no":0}))
+    assert not receipts.is_valid(page({**receipt_row,"settlement":{}}))
+    print("PASS immutable receipt history summary and 4 invalid variants",flush=True)
+
+
 
 
     media_saved=Draft202012Validator({"$ref":"#/components/schemas/ProductMediaSaved",

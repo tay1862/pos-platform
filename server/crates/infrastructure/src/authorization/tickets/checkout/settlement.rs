@@ -1,6 +1,27 @@
 //! Commit a checked settlement and durable receipt work in the existing SQL transaction.
 use super::*;
 
+#[derive(Serialize)]
+pub struct ReceiptSummary {
+    pub receipt_id: Uuid,
+    pub series_id: Uuid,
+    pub receipt_no: i64,
+    pub ticket_id: Uuid,
+    pub business_date: String,
+    pub committed_at: String,
+    pub currency: &'static str,
+    pub subtotal_lak: i64,
+    pub discount_lak: i64,
+    pub tax_lak: i64,
+    pub total_lak: i64,
+}
+
+#[derive(Serialize)]
+pub struct ReceiptPage {
+    pub items: Vec<ReceiptSummary>,
+    pub next_after: Option<Uuid>,
+}
+
 impl StoreAuthorization<'_> {
     pub(super) async fn settle_checkout(
         &mut self,
@@ -135,6 +156,119 @@ impl StoreAuthorization<'_> {
             .bind(tenant).bind(store).bind(receipt)
             .execute(self.tx.as_mut()).await.map_err(ticket_write_error)?.rows_affected();
         Ok(routes == 0)
+    }
+
+    pub async fn list_receipts(
+        &mut self,
+        after: Option<Uuid>,
+        limit: u16,
+    ) -> TicketResult<ReceiptPage> {
+        if self
+            .check(Capability::ReceiptRead, Target::Store, None)
+            .await?
+            != Decision::Allowed
+        {
+            return Err(AuthError::Forbidden.into());
+        }
+        if !(1..=100).contains(&limit) || after.is_some_and(|id| id.is_nil()) {
+            return Err(AuthError::InvalidRequest.into());
+        }
+        if let Some(cursor) = after {
+            let exists:bool=sqlx::query_scalar(
+                "SELECT EXISTS(SELECT 1 FROM pos.receipts WHERE (tenant_id,store_id,id)=($1,$2,$3))"
+            ).bind(self.actor.tenant_id).bind(self.actor.store_id).bind(cursor)
+                .fetch_one(self.tx.as_mut()).await.map_err(unavailable)?;
+            if !exists {
+                return Err(TicketError::NotFound);
+            }
+        }
+        // Immutable stored receipt totals only, not live catalog or current
+        // business timezone. Receipt numbers are unique within their series.
+        type Row = (
+            Uuid,
+            Uuid,
+            i64,
+            Uuid,
+            String,
+            String,
+            i64,
+            i64,
+            i64,
+            i64,
+            i64,
+        );
+        let rows: Vec<Row> = sqlx::query_as(
+            r#"SELECT r.id,r.series_id,r.receipt_no,p.ticket_id,
+                    to_char(r.business_date,'YYYY-MM-DD'),
+                    to_char(p.committed_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"'),
+                    r.subtotal,r.discount,r.tax,r.total,p.amount
+               FROM pos.payments p JOIN pos.receipts r
+                 ON (r.tenant_id,r.store_id,r.payment_id)=(p.tenant_id,p.store_id,p.id)
+              WHERE (p.tenant_id,p.store_id)=($1,$2)
+                AND ($3::uuid IS NULL OR (p.committed_at,p.id)<(
+                   SELECT cp.committed_at,cp.id FROM pos.receipts cr JOIN pos.payments cp
+                     ON (cr.tenant_id,cr.store_id,cr.payment_id)=(cp.tenant_id,cp.store_id,cp.id)
+                    WHERE (cr.tenant_id,cr.store_id,cr.id)=($1,$2,$3)
+                ))
+              ORDER BY p.committed_at DESC,p.id DESC LIMIT $4"#,
+        )
+        .bind(self.actor.tenant_id)
+        .bind(self.actor.store_id)
+        .bind(after)
+        .bind(i64::from(limit) + 1)
+        .fetch_all(self.tx.as_mut())
+        .await
+        .map_err(unavailable)?;
+        let has_more = rows.len() > usize::from(limit);
+        let mut items = Vec::with_capacity(rows.len());
+        for (
+            receipt_id,
+            series_id,
+            receipt_no,
+            ticket_id,
+            business_date,
+            committed_at,
+            subtotal_lak,
+            discount_lak,
+            tax_lak,
+            total_lak,
+            payment_amount,
+        ) in rows.into_iter().take(usize::from(limit))
+        {
+            if !(1..=MAX_LAK).contains(&receipt_no)
+                || [
+                    subtotal_lak,
+                    discount_lak,
+                    tax_lak,
+                    total_lak,
+                    payment_amount,
+                ]
+                .iter()
+                .any(|v| !(0..=MAX_LAK).contains(v))
+                || total_lak != payment_amount
+            {
+                return Err(TicketError::PaymentReviewRequired);
+            }
+            items.push(ReceiptSummary {
+                receipt_id,
+                series_id,
+                receipt_no,
+                ticket_id,
+                business_date,
+                committed_at,
+                currency: CURRENCY_LAK,
+                subtotal_lak,
+                discount_lak,
+                tax_lak,
+                total_lak,
+            });
+        }
+        let next_after = if has_more {
+            items.last().map(|v| v.receipt_id)
+        } else {
+            None
+        };
+        Ok(ReceiptPage { items, next_after })
     }
 
     pub async fn checkout_receipt(&mut self, id: Uuid) -> TicketResult<Value> {

@@ -13,6 +13,7 @@ pub(super) fn routes() -> Router<Routes> {
         .route("/v1/checkouts/{id}/cancel", post(change::<CancelCheckout>))
         .route("/v1/checkouts/{id}/review", post(change::<ReviewCheckout>))
         .route("/v1/checkouts/{id}/commit", post(change::<CommitCheckout>))
+        .route("/v1/receipts", get(receipt_list))
         .route("/v1/receipts/{id}", get(receipt))
 }
 
@@ -89,4 +90,25 @@ async fn receipt(
         Uuid::new_v4(),
         scope.checkout_receipt(id).await?,
     ))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ReceiptQuery {
+    after: Option<Uuid>,
+    limit: Option<u16>,
+}
+async fn receipt_list(
+    State(state): State<Routes>,
+    headers: HeaderMap,
+    query: Result<Query<ReceiptQuery>, QueryRejection>,
+) -> Result<Response, Failure> {
+    let actor = state.read_actor(&headers).await?;
+    let Query(page) = query.map_err(|_| AuthError::InvalidRequest)?;
+    let mut scope = state.auth.begin(actor).await?;
+    let items = scope
+        .list_receipts(page.after, page.limit.unwrap_or(50))
+        .await?;
+    scope.commit().await?;
+    Ok(success(StatusCode::OK, Uuid::new_v4(), items))
 }
