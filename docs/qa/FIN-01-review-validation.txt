@@ -1,0 +1,505 @@
+FIN-01 review correction validation
+Correction code commit 17ff8d7d001155e80a7836d8cbf9236745f34736
+Review baseline f0ce5eb0829d36d7150065afc5bada0510aaafad
+The correction checkout was clean at the start of exact-source validation.
+
+Regression baseline with tests applied to the old source
+Base f0ce5eb0829d36d7150065afc5bada0510aaafad with only new regression tests applied
+ M server/crates/domain/tests/fin01_money_properties.rs
+?? server/crates/api/tests/fin01_tax_snapshot.rs
+
+Domain regression baseline
+   Compiling proc-macro2 v1.0.112
+   Compiling serde_core v1.0.230
+   Compiling quote v1.0.47
+   Compiling getrandom v0.4.4
+   Compiling syn v3.0.10
+   Compiling uuid v1.30.0
+   Compiling serde_json v1.0.157
+   Compiling serde_derive v1.0.230
+   Compiling serde v1.0.230
+   Compiling pos-domain v0.1.0 (/workspace/pos-platform-fin-fix/server/crates/domain)
+    Finished `test` profile [unoptimized] target(s) in 9.42s
+     Running tests/fin01_money_properties.rs (/workspace/scratch/pos-continuation/cargo-target/debug/build/pos-domain/efb55898bc6b3de0/out/fin01_money_properties-efb55898bc6b3de0)
+
+running 14 tests
+test blueprint_section_9_1_examples_a_b_c_and_inclusive_tax_fixtures ... ok
+test blueprint_section_9_2_shift_cash_reconciliation_example ... ok
+test adding_a_new_round_preserves_the_tax_kip_from_a_split ... ok
+test checked_bounds_json_deserialization_and_modifier_overflow_guards ... ok
+test conserved_units_reject_impossible_tax_amounts ... FAILED
+test post_split_partial_discount_void_exclusion_and_historical_tax_versions ... ok
+test conserved_units_reject_invalid_tax_profile_identity ... FAILED
+test property_conserves_tenders_refunds_and_shift_ledger_across_2000_trials ... ok
+test rounding_modes_and_uuid_tie_break_determinism ... ok
+test shift_ledger_cross_check_includes_opening_before_applying_the_safe_bound ... FAILED
+test shift_reconciliation_accepts_wide_intermediate_totals ... FAILED
+test signed_sum_checks_safe_bounds_on_the_final_total ... FAILED
+test split_merge_and_settlement_negative_guards ... ok
+test property_conserves_every_kip_across_5000_randomized_quotes_permutations_splits_and_merges ... ok
+
+failures:
+
+---- conserved_units_reject_impossible_tax_amounts stdout ----
+
+thread 'conserved_units_reject_impossible_tax_amounts' (9115) panicked at crates/domain/tests/fin01_money_properties.rs:813:9:
+assertion `left == right` failed
+  left: Ok(TicketFinancialQuote { currency: "LAK", active_units: [UnitAllocation { unit_id: 00000000-0000-0000-0000-000000000001, base_price_lak: Lak(100), modifier_delta_lak: SignedLak(0), gross_lak: Lak(100), prior_discount_lak: Lak(0), new_discount_lak: Lak(0), discount_lak: Lak(0), after_discount_lak: Lak(100), net_ex_tax_lak: Lak(100), tax_lak: Lak(10), tax_inclusive: false, tax_policy: Some(TaxPolicySnapshot { profile_id: 00000000-0000-0000-0000-000000000055, version: 1, rate_bps: BasisPoints(0), inclusive: false, scope: Group, rounding: HalfUp }), total_due_lak: Lak(110) }], excluded_voided_unit_ids: [], tax_groups: [TaxGroupSummary { policy: TaxPolicySnapshot { profile_id: 00000000-0000-0000-0000-000000000055, version: 1, rate_bps: BasisPoints(0), inclusive: false, scope: Group, rounding: HalfUp }, unit_count: 1, after_discount_base_lak: Lak(100), taxable_net_ex_tax_lak: Lak(100), tax_lak: Lak(10), total_due_lak: Lak(110) }], gross_lak: Lak(100), prior_discount_lak: Lak(0), new_discount_lak: Lak(0), discount_lak: Lak(0), after_discount_lak: Lak(100), net_ex_tax_lak: Lak(100), exclusive_tax_lak: Lak(10), inclusive_tax_lak: Lak(0), tax_lak: Lak(10), total_due_lak: Lak(110) })
+ right: Err(ConservationViolation)
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- conserved_units_reject_invalid_tax_profile_identity stdout ----
+
+thread 'conserved_units_reject_invalid_tax_profile_identity' (9116) panicked at crates/domain/tests/fin01_money_properties.rs:776:9:
+assertion `left == right` failed
+  left: Ok(TicketFinancialQuote { currency: "LAK", active_units: [UnitAllocation { unit_id: 00000000-0000-0000-0000-000000000001, base_price_lak: Lak(100), modifier_delta_lak: SignedLak(0), gross_lak: Lak(100), prior_discount_lak: Lak(0), new_discount_lak: Lak(0), discount_lak: Lak(0), after_discount_lak: Lak(100), net_ex_tax_lak: Lak(100), tax_lak: Lak(10), tax_inclusive: false, tax_policy: Some(TaxPolicySnapshot { profile_id: 00000000-0000-0000-0000-000000000055, version: 0, rate_bps: BasisPoints(1000), inclusive: false, scope: Group, rounding: HalfUp }), total_due_lak: Lak(110) }], excluded_voided_unit_ids: [], tax_groups: [TaxGroupSummary { policy: TaxPolicySnapshot { profile_id: 00000000-0000-0000-0000-000000000055, version: 0, rate_bps: BasisPoints(1000), inclusive: false, scope: Group, rounding: HalfUp }, unit_count: 1, after_discount_base_lak: Lak(100), taxable_net_ex_tax_lak: Lak(100), tax_lak: Lak(10), total_due_lak: Lak(110) }], gross_lak: Lak(100), prior_discount_lak: Lak(0), new_discount_lak: Lak(0), discount_lak: Lak(0), after_discount_lak: Lak(100), net_ex_tax_lak: Lak(100), exclusive_tax_lak: Lak(10), inclusive_tax_lak: Lak(0), tax_lak: Lak(10), total_due_lak: Lak(110) })
+ right: Err(InvalidPolicyVersion)
+
+---- shift_ledger_cross_check_includes_opening_before_applying_the_safe_bound stdout ----
+
+thread 'shift_ledger_cross_check_includes_opening_before_applying_the_safe_bound' (9121) panicked at crates/domain/tests/fin01_money_properties.rs:342:80:
+called `Result::unwrap()` on an `Err` value: AmountOutOfBounds
+
+---- shift_reconciliation_accepts_wide_intermediate_totals stdout ----
+
+thread 'shift_reconciliation_accepts_wide_intermediate_totals' (9122) panicked at crates/domain/tests/fin01_money_properties.rs:324:5:
+assertion `left == right` failed
+  left: Err(AmountOutOfBounds)
+ right: Ok(ShiftReconciliation { opening_cash_lak: Lak(0), cash_sales_lak: Lak(0), cash_in_lak: Lak(10), cash_refunds_lak: Lak(0), cash_out_lak: Lak(9007199254740991), net_adjustments_lak: SignedLak(9007199254740991), expected_cash_lak: SignedLak(10), actual_cash_lak: Lak(10), variance_lak: SignedLak(0) })
+
+---- signed_sum_checks_safe_bounds_on_the_final_total stdout ----
+
+thread 'signed_sum_checks_safe_bounds_on_the_final_total' (9123) panicked at crates/domain/tests/fin01_money_properties.rs:293:9:
+assertion `left == right` failed
+  left: Err(AmountOutOfBounds)
+ right: Ok(SignedLak(9007199254740991))
+
+
+failures:
+    conserved_units_reject_impossible_tax_amounts
+    conserved_units_reject_invalid_tax_profile_identity
+    shift_ledger_cross_check_includes_opening_before_applying_the_safe_bound
+    shift_reconciliation_accepts_wide_intermediate_totals
+    signed_sum_checks_safe_bounds_on_the_final_total
+
+test result: FAILED. 9 passed; 5 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.85s
+
+error: test failed, to rerun pass `-p pos-domain --test fin01_money_properties`
+Domain baseline exit 101
+
+Tax snapshot regression baseline
+   Compiling pos-domain v0.1.0 (/workspace/pos-platform-fin-fix/server/crates/domain)
+   Compiling pos-application v0.1.0 (/workspace/pos-platform-fin-fix/server/crates/application)
+   Compiling pos-infrastructure v0.1.0 (/workspace/pos-platform-fin-fix/server/crates/infrastructure)
+   Compiling pos-api v0.1.0 (/workspace/pos-platform-fin-fix/server/crates/api)
+    Finished `test` profile [unoptimized] target(s) in 20.39s
+     Running tests/fin01_tax_snapshot.rs (/workspace/scratch/pos-continuation/cargo-target/debug/build/pos-api/4c735f66597c62aa/out/fin01_tax_snapshot-4c735f66597c62aa)
+
+running 3 tests
+test complete_snapshots_still_validate_their_policy_values ... ok
+test reads_the_catalog_snapshot_written_to_order_lines ... FAILED
+test only_an_empty_object_decodes_as_no_tax ... FAILED
+
+failures:
+
+---- reads_the_catalog_snapshot_written_to_order_lines stdout ----
+
+thread 'reads_the_catalog_snapshot_written_to_order_lines' (9250) panicked at crates/api/tests/fin01_tax_snapshot.rs:59:9:
+assertion failed: serde_json::from_value::<StoredTaxSnapshot>(malformed).is_err()
+
+---- only_an_empty_object_decodes_as_no_tax stdout ----
+
+thread 'only_an_empty_object_decodes_as_no_tax' (9249) panicked at crates/api/tests/fin01_tax_snapshot.rs:34:5:
+accepted malformed snapshots ["{\"name\":\"Synthetic tax\"}", "{\"rate_bps\":null}", "{\"rate_bps_typo\":1000}", "{\"inclusive\":false}"]
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    only_an_empty_object_decodes_as_no_tax
+    reads_the_catalog_snapshot_written_to_order_lines
+
+test result: FAILED. 1 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+error: test failed, to rerun pass `-p pos-api --test fin01_tax_snapshot`
+Snapshot baseline exit 101
+
+Locked Rust validation on the correction commit
+Correction commit 17ff8d7d001155e80a7836d8cbf9236745f34736
+Source tree 21e16bcf1c69f7ac21c8a78aab6e37b3c096a70b
+cargo 1.101.0 (6b5fa4792 2026-12-16)
+
+Command cargo fmt --manifest-path server/Cargo.toml --all -- --check
+PASS command
+
+Command cargo clippy --manifest-path server/Cargo.toml --workspace --all-targets --locked -- -D warnings
+    Checking pos-domain v0.1.0 (/workspace/pos-platform-fin-fix/server/crates/domain)
+    Checking pos-application v0.1.0 (/workspace/pos-platform-fin-fix/server/crates/application)
+    Checking pos-infrastructure v0.1.0 (/workspace/pos-platform-fin-fix/server/crates/infrastructure)
+    Checking pos-api v0.1.0 (/workspace/pos-platform-fin-fix/server/crates/api)
+    Checking pos-worker v0.1.0 (/workspace/pos-platform-fin-fix/server/crates/worker)
+    Finished `dev` profile [unoptimized] target(s) in 11.15s
+PASS command
+
+Command cargo test --manifest-path server/Cargo.toml --workspace --locked
+   Compiling pos-domain v0.1.0 (/workspace/pos-platform-fin-fix/server/crates/domain)
+   Compiling pos-worker v0.1.0 (/workspace/pos-platform-fin-fix/server/crates/worker)
+   Compiling pos-application v0.1.0 (/workspace/pos-platform-fin-fix/server/crates/application)
+   Compiling pos-infrastructure v0.1.0 (/workspace/pos-platform-fin-fix/server/crates/infrastructure)
+   Compiling pos-api v0.1.0 (/workspace/pos-platform-fin-fix/server/crates/api)
+    Finished `test` profile [unoptimized] target(s) in 31.23s
+     Running unittests src/lib.rs (/workspace/scratch/pos-continuation/cargo-target/debug/build/pos-api/265294f316a12c5f/out/pos_api-265294f316a12c5f)
+
+running 4 tests
+test auth_peer::tests::a_trusted_proxy_supplies_a_single_canonical_client_address ... ok
+test auth_peer::tests::a_trusted_proxy_cannot_fall_back_to_a_shared_or_ambiguous_address ... ok
+test auth_peer::tests::forwarding_headers_do_not_change_an_untrusted_peer_address ... ok
+test tests::liveness_does_not_require_a_database_connection ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running unittests src/main.rs (/workspace/scratch/pos-continuation/cargo-target/debug/build/pos-api/66fd3b53fc4e8a34/out/pos_api-66fd3b53fc4e8a34)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/core03_authorization.rs (/workspace/scratch/pos-continuation/cargo-target/debug/build/pos-api/16c7b581238a4dbc/out/core03_authorization-16c7b581238a4dbc)
+
+running 3 tests
+test approval_rechecks_locked_amount_details_and_authority_after_waits ... ignored, requires disposable PostgreSQL roles from core03_authorization_postgres.py
+test current_staff_grants_kitchen_scope_and_permission_epoch ... ignored, requires disposable PostgreSQL roles from core03_authorization_postgres.py
+test exact_started_cancellation_approval_checks_scope_mfa_versions_expiry_and_single_use ... ignored, requires disposable PostgreSQL roles from core03_authorization_postgres.py
+
+test result: ok. 0 passed; 0 failed; 3 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/core04_catalog.rs (/workspace/scratch/pos-continuation/cargo-target/debug/build/pos-api/7e017f49f565d2ff/out/core04_catalog-7e017f49f565d2ff)
+
+running 2 tests
+test authorized_sales_catalog_and_historical_price_snapshot ... ignored, requires disposable PostgreSQL from core04_catalog_postgres.py
+test owner_catalog_commands_conflict_replay_scope_and_availability_controls ... ignored, requires disposable PostgreSQL from core04_catalog_postgres.py
+
+test result: ok. 0 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/device_auth.rs (/workspace/scratch/pos-continuation/cargo-target/debug/build/pos-api/1796a29043cdecdd/out/device_auth-1796a29043cdecdd)
+
+running 2 tests
+test native_device_pin_activation_rotation_and_revocation ... ignored, requires a disposable PostgreSQL database from core02_enrollment_postgres.py
+test pin_verification_limits_are_independent_by_device_and_peer_and_shared_by_membership ... ignored, requires a disposable PostgreSQL database from core02_enrollment_postgres.py
+
+test result: ok. 0 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/fin01_tax_snapshot.rs (/workspace/scratch/pos-continuation/cargo-target/debug/build/pos-api/4c735f66597c62aa/out/fin01_tax_snapshot-4c735f66597c62aa)
+
+running 3 tests
+test only_an_empty_object_decodes_as_no_tax ... ok
+test complete_snapshots_still_validate_their_policy_values ... ok
+test reads_the_catalog_snapshot_written_to_order_lines ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/ops01_tickets.rs (/workspace/scratch/pos-continuation/cargo-target/debug/build/pos-api/820a0bec60f0359c/out/ops01_tickets-820a0bec60f0359c)
+
+running 1 test
+test named_tickets_atomic_rounds_concurrency_rename_replay_and_scope ... ignored, requires disposable PostgreSQL from ops01_tickets_postgres.py
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/owner_auth.rs (/workspace/scratch/pos-continuation/cargo-target/debug/build/pos-api/2d8118631ccb6eb6/out/owner_auth-2d8118631ccb6eb6)
+
+running 2 tests
+test auth_startup_rejects_mixed_roles_and_direct_sensitive_column_grants ... ignored, requires disposable real PostgreSQL roles from core02_enrollment_postgres.py
+test owner_passkey_sessions_devices_and_two_proof_recovery ... ignored, requires disposable real PostgreSQL roles from core02_enrollment_postgres.py
+
+test result: ok. 0 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/owner_browser.rs (/workspace/scratch/pos-continuation/cargo-target/debug/build/pos-api/dddd425405cf2b45/out/owner_browser-dddd425405cf2b45)
+
+running 1 test
+test owner_passkeys_and_session_cookies_work_in_chromium ... ignored, requires Chromium, Node and disposable PostgreSQL; use core02_enrollment_postgres.py --browser
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/owner_enrollment.rs (/workspace/scratch/pos-continuation/cargo-target/debug/build/pos-api/06014b99e356eeaf/out/owner_enrollment-06014b99e356eeaf)
+
+running 1 test
+test owner_email_proof_is_expiring_one_time_and_never_grants_a_session ... ignored, requires two disposable PostgreSQL logins provisioned by core02_enrollment_postgres.py
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (/workspace/scratch/pos-continuation/cargo-target/debug/build/pos-application/630bffda9036f243/out/pos_application-630bffda9036f243)
+
+running 13 tests
+test approval::tests::approval_hash_binds_target_version_reason_and_job_versions ... ok
+test authentication::tests::opaque_token_roundtrip_keeps_only_a_stable_digest ... ok
+test authorization::tests::amounts_and_station_dispatch_remain_bound_to_the_requested_operation ... ok
+test authorization::tests::blueprint_roles_and_default_permissions ... ok
+test device_auth::tests::rejects_common_pin_sequences_and_non_ascii_digits ... ok
+test owner_enrollment::tests::canonicalizes_a_single_address_and_rejects_header_injection ... ok
+test owner_enrollment::tests::proof_accepts_only_canonical_256_bit_url_safe_tokens ... ok
+test tickets::tests::checked_lak_math_guards_safe_integer_bounds ... ok
+test tickets::tests::item_note_trims_blank_and_enforces_bounds ... ok
+test finance::tests::expands_catalog_line_with_modifiers_and_tax_snapshot_into_domain_quote ... ok
+test tickets::tests::round_validation_enforces_item_unit_and_modifier_bounds ... ok
+test tickets::tests::short_id_uses_last_two_uuid_bytes_uppercase ... ok
+test tickets::tests::ticket_name_accepts_lao_text_and_rejects_invalid_labels ... ok
+
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (/workspace/scratch/pos-continuation/cargo-target/debug/build/pos-domain/f4a17e87932b6f23/out/pos_domain-f4a17e87932b6f23)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/fin01_money_properties.rs (/workspace/scratch/pos-continuation/cargo-target/debug/build/pos-domain/89ae05becfb4a0f4/out/fin01_money_properties-89ae05becfb4a0f4)
+
+running 14 tests
+test blueprint_section_9_1_examples_a_b_c_and_inclusive_tax_fixtures ... ok
+test adding_a_new_round_preserves_the_tax_kip_from_a_split ... ok
+test blueprint_section_9_2_shift_cash_reconciliation_example ... ok
+test conserved_units_reject_impossible_tax_amounts ... ok
+test conserved_units_reject_invalid_tax_profile_identity ... ok
+test checked_bounds_json_deserialization_and_modifier_overflow_guards ... ok
+test post_split_partial_discount_void_exclusion_and_historical_tax_versions ... ok
+test property_conserves_tenders_refunds_and_shift_ledger_across_2000_trials ... ok
+test rounding_modes_and_uuid_tie_break_determinism ... ok
+test shift_ledger_cross_check_includes_opening_before_applying_the_safe_bound ... ok
+test shift_reconciliation_accepts_wide_intermediate_totals ... ok
+test signed_sum_checks_safe_bounds_on_the_final_total ... ok
+test split_merge_and_settlement_negative_guards ... ok
+test property_conserves_every_kip_across_5000_randomized_quotes_permutations_splits_and_merges ... ok
+
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.86s
+
+     Running unittests src/lib.rs (/workspace/scratch/pos-continuation/cargo-target/debug/build/pos-infrastructure/f605ba5f1b8c0e8a/out/pos_infrastructure-f605ba5f1b8c0e8a)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (/workspace/scratch/pos-continuation/cargo-target/debug/build/pos-worker/9299b52344cfbe14/out/pos_worker-9299b52344cfbe14)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests pos_api
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests pos_application
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests pos_domain
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests pos_infrastructure
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests pos_worker
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+PASS command
+
+Command cargo build --manifest-path server/Cargo.toml --workspace --locked
+   Compiling pos-application v0.1.0 (/workspace/pos-platform-fin-fix/server/crates/application)
+   Compiling pos-infrastructure v0.1.0 (/workspace/pos-platform-fin-fix/server/crates/infrastructure)
+   Compiling pos-api v0.1.0 (/workspace/pos-platform-fin-fix/server/crates/api)
+    Finished `dev` profile [unoptimized] target(s) in 17.67s
+PASS command
+
+Original cross-test and catalog compatibility probes on the correction commit
+Archived correction source 17ff8d7d001155e80a7836d8cbf9236745f34736
+
+Command cargo test --manifest-path server/Cargo.toml --locked -p pos-api --test fin01_cross_review_edges -- --nocapture
+   Compiling pos-api v0.1.0 (/dev/shm/fin01-review-fixed.mrcBO7/server/crates/api)
+    Finished `test` profile [unoptimized] target(s) in 0.85s
+     Running tests/fin01_cross_review_edges.rs (/workspace/scratch/pos-continuation/cargo-target/debug/build/pos-api/c6cbdacfc22af3ce/out/fin01_cross_review_edges-c6cbdacfc22af3ce)
+
+running 6 tests
+Preserving saved allocation -> 5 due; raw re-quote -> 4 due
+test adding_a_new_untaxed_round_to_a_conserved_quote_preserves_its_tax_kip ... ok
+Version-zero synthetic tax snapshot accepted = false
+test invalid_tax_policy_version_in_conserved_unit_fails_closed ... ok
+Expected cash and variance by order -> Ok((10, 0)), Ok((10, 0))
+Synthetic tax snapshot {"name":"Example tax"} -> Err(Error("data did not match any variant of untagged enum StoredTaxSnapshot", line: 0, column: 0))
+Synthetic tax snapshot {"rate_bps":null} -> Err(Error("data did not match any variant of untagged enum StoredTaxSnapshot", line: 0, column: 0))
+Synthetic tax snapshot {"rate_bps_typo":1000} -> Err(Error("data did not match any variant of untagged enum StoredTaxSnapshot", line: 0, column: 0))
+test shift_adjustment_totals_remain_valid_in_either_order ... ok
+test malformed_nonempty_tax_snapshots_must_not_be_zero_tax ... ok
+[MAX, 1, -1] -> Ok(SignedLak(9007199254740991)); [MAX, -1, 1] -> Ok(SignedLak(9007199254740991))
+Zero-rate synthetic snapshot -> Err(ConservationViolation)
+test signed_sum_is_permutation_invariant_when_the_final_total_fits ... ok
+test zero_rate_snapshot_must_not_rehydrate_nonzero_tax ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+PASS command
+
+Command cargo test --manifest-path server/Cargo.toml --locked -p pos-api --test fin01_catalog_policy_compat -- --nocapture
+   Compiling pos-api v0.1.0 (/dev/shm/fin01-review-fixed.mrcBO7/server/crates/api)
+    Finished `test` profile [unoptimized] target(s) in 0.38s
+     Running tests/fin01_catalog_policy_compat.rs (/workspace/scratch/pos-continuation/cargo-target/debug/build/pos-api/787b33c3171b379d/out/fin01_catalog_policy_compat-787b33c3171b379d)
+
+running 1 test
+clean control: catalog valid = true, finance = Ok(TaxPolicySnapshot { profile_id: 00000000-0000-0000-0000-000000000003, version: 1, rate_bps: BasisPoints(1000), inclusive: false, scope: Group, rounding: HalfUp })
+unknown rounding: catalog valid = true, finance = Err(UnsupportedRoundingPolicy)
+unsupported rate: catalog valid = true, finance = Err(InvalidBasisPoints)
+test catalog_tax_edit_validation_accepts_profiles_the_finance_engine_rejects ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+PASS command
+
+Contracts and Git checks
+Correction commit 17ff8d7d001155e80a7836d8cbf9236745f34736
+PASS OpenAPI 3.1 and 3 response examples
+PASS event envelope schema, 5 valid fixtures and 12 invalid fixtures
+PASS actionlint
+PASS unchanged blueprint, contracts, migration and dependency lock across correction
+de8a31e415beffbbb9543bcf308c2e4b67f3a6749ef50c4f26db2e03336faa12  docs/blueprint/POS_Master_Blueprint_v1.0.md
+
+Disposable native PostgreSQL and HTTP recovery
+Source commit 17ff8d7d001155e80a7836d8cbf9236745f34736
+pg_ctl (PostgreSQL) 17.12 (Debian 17.12-1.pgdg13+1)
+PASS PostgreSQL 17.12 probe role lacks SUPERUSER and BYPASSRLS
+PASS /v1/health/live HTTP 200 live
+PASS /v1/health/ready HTTP 200 ready
+PASS /v1/health/ready HTTP 503 TEMPORARY_UNAVAILABLE
+PASS /v1/health/live HTTP 200 live
+PASS /v1/health/ready HTTP 200 ready
+
+CORE-01 PostgreSQL migration and isolation
+Running core01_postgres.py
+Source commit 17ff8d7d001155e80a7836d8cbf9236745f34736
+pg_ctl (PostgreSQL) 17.12 (Debian 17.12-1.pgdg13+1)
+sqlx-cli 0.9.1
+PASS exact 69-table clean and FND-01 upgrade; SQLx migrations and repeat no-op; health preserved
+PASS modified checksum rejection and failed migration rollback
+PASS direct-login roles, scope, pooled-connection reset, composite constraints and immutable history
+PASS synthetic dump/restore, scoped data and SQLx ledger
+PASS suite exit 0
+
+CORE-02 PostgreSQL and Chromium
+Running core02_enrollment_postgres.py --browser
+Source commit 17ff8d7d001155e80a7836d8cbf9236745f34736
+pg_ctl (PostgreSQL) 17.12 (Debian 17.12-1.pgdg13+1)
+sqlx-cli 0.9.1
+PASS CORE-02 upgrade retains prior PIN verifier, unused activation and active device session
+running 1 test
+test owner_email_proof_is_expiring_one_time_and_never_grants_a_session ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.11s
+PASS CORE-02 enrollment on clean and retained FND-01 schema; real PostgreSQL auth-route tests
+running 2 tests
+test native_device_pin_activation_rotation_and_revocation ... ok
+test pin_verification_limits_are_independent_by_device_and_peer_and_shared_by_membership ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 18.97s
+PASS CORE-02 native activation, PIN limits, scope, rotation and revocation
+running 2 tests
+test auth_startup_rejects_mixed_roles_and_direct_sensitive_column_grants ... ok
+test owner_passkey_sessions_devices_and_two_proof_recovery ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 14.07s
+PASS CORE-02 auth login privilege checks, Owner passkey, web scope and rotation, CSRF and step-up, device issue and revoke, employee PIN enrollment and reset, and two-proof recovery
+running 1 test
+PASS actual Chromium WebAuthn registration and assertion over loopback HTTPS
+PASS actual Chromium HttpOnly Secure Strict cookies, refresh rotation and identity lookup
+PASS in-browser same-site cross-origin denial and same-origin logout
+PASS real PostgreSQL records separate login rate buckets behind the trusted proxy
+test owner_passkeys_and_session_cookies_work_in_chromium ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 6.24s
+PASS CORE-02 real Chromium WebAuthn and browser session boundary
+PASS suite exit 0
+
+CORE-03 PostgreSQL authorization
+Running core03_authorization_postgres.py
+Source commit 17ff8d7d001155e80a7836d8cbf9236745f34736
+pg_ctl (PostgreSQL) 17.12 (Debian 17.12-1.pgdg13+1)
+sqlx-cli 0.9.1
+PASS last Owner protection on disable, demotion, deletion, multi-owner changes, shared user accounts and concurrent removal at two isolation levels
+running 3 tests
+test current_staff_grants_kitchen_scope_and_permission_epoch ... ok
+test approval_rechecks_locked_amount_details_and_authority_after_waits ... ok
+test exact_started_cancellation_approval_checks_scope_mfa_versions_expiry_and_single_use ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 7.75s
+PASS real PostgreSQL staff grants, Kitchen station and printer scope, permission epochs, and exact approvals
+PASS suite exit 0
+
+CORE-04 PostgreSQL catalog
+Running core04_catalog_postgres.py
+Source commit 17ff8d7d001155e80a7836d8cbf9236745f34736
+pg_ctl (PostgreSQL) 17.12 (Debian 17.12-1.pgdg13+1)
+sqlx-cli 0.9.1
+PASS retained unsafe catalog price blocks migration without altering data and all catalog money columns reject unsafe values
+PASS migration from 019 with retained branch pricing, explicit no-production routing and order line
+    Finished `test` profile [unoptimized] target(s) in 0.40s
+     Running tests/core04_catalog.rs (/workspace/scratch/pos-continuation/cargo-target/debug/build/pos-api/7e017f49f565d2ff/out/core04_catalog-7e017f49f565d2ff)
+
+running 2 tests
+test authorized_sales_catalog_and_historical_price_snapshot ... ok
+test owner_catalog_commands_conflict_replay_scope_and_availability_controls ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.32s
+
+PASS CORE-04 scoped PostgreSQL catalog reads, versioned management writes and historical order snapshots
+PASS suite exit 0
+
+OPS-01 PostgreSQL tickets
+Running ops01_tickets_postgres.py
+Source commit 17ff8d7d001155e80a7836d8cbf9236745f34736
+pg_ctl (PostgreSQL) 17.12 (Debian 17.12-1.pgdg13+1)
+sqlx-cli 0.9.1
+PASS migration 024 blocks unsafe retained order_lines.unit_price without recording version
+PASS migration 024 cleanly upgrades from 022 and defaults ticket_name_presets.version = 1
+    Finished `test` profile [unoptimized] target(s) in 0.34s
+     Running tests/ops01_tickets.rs (/workspace/scratch/pos-continuation/cargo-target/debug/build/pos-api/820a0bec60f0359c/out/ops01_tickets-820a0bec60f0359c)
+
+running 1 test
+test named_tickets_atomic_rounds_concurrency_rename_replay_and_scope ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 7.70s
+
+PASS OPS-01 scoped PostgreSQL ticket operations suite
+PASS suite exit 0
+
+Security and dependency checks
+Correction commit 17ff8d7d001155e80a7836d8cbf9236745f34736
+PASS Chrono absent from active dependency graph
+2:15AM INF 142 commits scanned.
+2:15AM INF scanned ~2340668 bytes (2.34 MB) in 2.24s
+2:15AM INF no leaks found
+Starting filesystem walk for root: /
+Scanned /workspace/pos-platform-fin-fix/server/Cargo.lock file and found 342 packages
+End status: 0 dirs visited, 1 inodes visited, 1 Extract calls, 62.153931ms elapsed, 62.154051ms wall time
+RUSTSEC-2026-0543 has been filtered out because: Informational maintenance advisory for Chrono. serde_with lists Chrono as optional in Cargo.lock. CI separately requires Chrono to be absent from every resolved workspace build, test and target graph.
+Filtered 1 vulnerability from output
+
+No issues found
+Starting filesystem walk for root: /
+Scanned /workspace/pos-platform-fin-fix/apps/mobile/pubspec.lock file and found 68 packages
+Scanned /workspace/pos-platform-fin-fix/packages/design_system/pubspec.lock file and found 33 packages
+Scanned /workspace/pos-platform-fin-fix/packages/local_store/pubspec.lock file and found 79 packages
+Scanned /workspace/pos-platform-fin-fix/packages/printing/pubspec.lock file and found 34 packages
+Scanned /workspace/pos-platform-fin-fix/apps/backoffice/pubspec.lock file and found 34 packages
+Scanned /workspace/pos-platform-fin-fix/tests/integration/requirements.txt file and found 20 packages
+End status: 0 dirs visited, 6 inodes visited, 6 Extract calls, 12.051756ms elapsed, 12.051826ms wall time
+
+No issues found

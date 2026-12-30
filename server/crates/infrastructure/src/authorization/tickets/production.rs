@@ -317,6 +317,92 @@ impl StoreAuthorization<'_> {
         Ok(receipt)
     }
 
+    /// Lock the ticket's job rows in the same order as production transitions.
+    /// Served and cancelled jobs remain immutable operational history.
+    pub(super) async fn cancel_ticket_jobs(
+        &mut self,
+        ticket_id: Uuid,
+        selected_units: Option<&[Uuid]>,
+        reason: &str,
+    ) -> TicketResult<Vec<StreamEvent>> {
+        let locked: Vec<(Uuid, String, i64)> = sqlx::query_as(
+            "SELECT j.id,j.status,j.version
+             FROM pos.production_jobs j
+             JOIN pos.order_units u ON (u.tenant_id,u.store_id,u.id) = (j.tenant_id,j.store_id,j.order_unit_id)
+             WHERE (u.tenant_id,u.store_id,u.current_ticket_id) = ($1,$2,$3)
+               AND ($4::uuid[] IS NULL OR u.id = ANY($4::uuid[]))
+             ORDER BY j.id FOR UPDATE OF j",
+        )
+        .bind(self.actor.tenant_id).bind(self.actor.store_id).bind(ticket_id).bind(selected_units)
+        .fetch_all(self.tx.as_mut()).await.map_err(unavailable)?;
+        let mut ids = Vec::new();
+        for (id, status, version) in locked {
+            if matches!(status.as_str(), "WAITING" | "PREPARING" | "READY") {
+                if !(1..super::MAX_LAK).contains(&version) {
+                    return Err(AuthError::InvalidRequest.into());
+                }
+                ids.push(id);
+            }
+        }
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let changed: Vec<JobRow> = sqlx::query_as(
+            "WITH previous AS MATERIALIZED (
+                SELECT id,status FROM pos.production_jobs
+                WHERE (tenant_id,store_id) = ($1,$2) AND id = ANY($3::uuid[])
+             ), changed AS (
+                UPDATE pos.production_jobs j SET status = 'CANCELLED', version = j.version + 1
+                FROM previous p WHERE (j.tenant_id,j.store_id,j.id) = ($1,$2,p.id)
+                RETURNING j.id,j.order_unit_id,j.station_id,j.status,j.version,p.status AS from_status
+             ), recorded AS (
+                INSERT INTO pos.production_events
+                  (tenant_id,store_id,id,job_id,from_status,to_status,actor_id,reason)
+                SELECT $1,$2,gen_random_uuid(),id,from_status,status,$4,$5 FROM changed
+             )
+             SELECT c.id,c.order_unit_id,c.station_id,c.status,c.version,u.current_ticket_id
+             FROM changed c JOIN pos.order_units u ON (u.tenant_id,u.store_id,u.id) = ($1,$2,c.order_unit_id)
+             ORDER BY c.id",
+        )
+        .bind(self.actor.tenant_id).bind(self.actor.store_id).bind(&ids)
+        .bind(self.actor.membership_id).bind(reason)
+        .fetch_all(self.tx.as_mut()).await.map_err(unavailable)?;
+        if changed.len() != ids.len() {
+            return Err(AuthError::Unavailable.into());
+        }
+        Ok(changed
+            .into_iter()
+            .map(changed_job)
+            .map(|(job, ticket)| job.stream_event("production.cancelled", ticket))
+            .collect())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) async fn notify_production_transfer(
+        &mut self,
+        source: Uuid,
+        target: Uuid,
+        source_version: i64,
+        target_version: i64,
+        name: &str,
+        units: &[Uuid],
+    ) -> TicketResult<()> {
+        let rows: Vec<(Uuid,Vec<Uuid>)> = sqlx::query_as(
+            "SELECT station_id,array_agg(order_unit_id ORDER BY order_unit_id) FROM pos.production_jobs
+             WHERE (tenant_id,store_id)=($1,$2) AND order_unit_id=ANY($3::uuid[])
+             GROUP BY station_id ORDER BY station_id",
+        ).bind(self.actor.tenant_id).bind(self.actor.store_id).bind(units)
+        .fetch_all(self.tx.as_mut()).await.map_err(unavailable)?;
+        let events: Vec<_> = rows.into_iter().map(|(station_id,unit_ids)| StreamEvent {
+            event_type:"production.ticket_units_transferred", aggregate_id:target, aggregate_version:target_version,
+            audience:station_audience(station_id),
+            payload:json!({"station_id":station_id,"from_ticket_id":source,"to_ticket_id":target,
+                 "from_version":source_version,"to_version":target_version,"unit_ids":unit_ids,
+                 "short_id":short_id(target),"name":name}),
+        }).collect();
+        self.append_station_stream(&events).await
+    }
+
     pub(super) async fn notify_production_label(
         &mut self,
         ticket_id: Uuid,

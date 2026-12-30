@@ -105,6 +105,29 @@ def check_contracts(openapi):
             "bill_requested": False,
         },
     }
+    split_target_first_round = {
+        **ticket_updated,
+        "payload": {**ticket_updated["payload"], "round_no": 1},
+    }
+    bill_requested = {
+        **ticket_updated,
+        "payload": {
+            "change": "bill_requested",
+            "ticket_id": ticket_created["payload"]["ticket_id"],
+            "short_id": "#A3FC",
+            "bill_requested": True,
+        },
+    }
+    units_cancelled = {
+        **bill_requested,
+        "payload": {
+            "change": "units_cancelled",
+            "ticket_id": ticket_created["payload"]["ticket_id"],
+            "short_id": "#A3FC",
+            "unit_ids": [example["aggregate_id"]],
+            "bill_requested": False,
+        },
+    }
     ticket_renamed = {
         **example,
         "type": "ticket.renamed",
@@ -114,6 +137,17 @@ def check_contracts(openapi):
             "ticket_id": "f0a566f8-b7e5-4c40-aa27-5c80c299a3fc",
             "short_id": "#A3FC",
             "name": "VIP",
+        },
+    }
+    ticket_voided = {
+        **ticket_renamed,
+        "type": "ticket.voided",
+        "payload": {
+            "ticket_id": ticket_created["payload"]["ticket_id"],
+            "short_id": "#A3FC",
+            "status": "VOIDED",
+            "voided_unit_count": 2,
+            "bill_requested": False,
         },
     }
     station_id = "39f2b60f-8aae-4d72-8406-47595b6b57a8"
@@ -136,11 +170,46 @@ def check_contracts(openapi):
             "status": "READY",
         },
     }
+    production_cancelled = {
+        **production,
+        "type": "production.cancelled",
+        "payload": {**production["payload"], "status": "CANCELLED"},
+    }
     label = {
         **ticket_renamed,
         "type": "production.ticket_label_changed",
         "audience": station_audience,
         "payload": {**ticket_renamed["payload"], "station_id": station_id},
+    }
+    merged = {
+        **ticket_renamed,
+        "type": "ticket.merged",
+        "payload": {
+            "transfer_id": example["event_id"],
+            "source_id": ticket_created["payload"]["ticket_id"],
+            "source_version": 2,
+            "source_status": "MERGED",
+            "target_id": "6af2b60f-8aae-4d72-8406-47595b6b57a8",
+            "target_version": 2,
+            "unit_ids": [production["payload"]["order_unit_id"]],
+            "bill_requested": False,
+        },
+    }
+    split = {**merged, "type": "ticket.split",
+             "payload": {**merged["payload"], "source_status": "OPEN", "target_version": 1}}
+    transfer_station = {
+        **label,
+        "type": "production.ticket_units_transferred",
+        "payload": {
+            "station_id": station_id,
+            "from_ticket_id": merged["payload"]["source_id"],
+            "to_ticket_id": merged["payload"]["target_id"],
+            "from_version": 2,
+            "to_version": 2,
+            "unit_ids": merged["payload"]["unit_ids"],
+            "short_id": "#57A8",
+            "name": "VIP",
+        },
     }
     station = {
         **example,
@@ -149,7 +218,7 @@ def check_contracts(openapi):
         "audience": station_audience,
         "payload": {"station_id": station_id, "change": "members_updated"},
     }
-    fixtures = (ticket_created, ticket_updated, ticket_renamed, production, label, station)
+    fixtures = (ticket_created, ticket_updated, ticket_renamed, bill_requested, production, label, station, ticket_voided, production_cancelled, units_cancelled, merged, split, transfer_station, split_target_first_round)
     for valid in fixtures:
         validator.validate(valid)
     invalid_fixtures = (
@@ -163,8 +232,22 @@ def check_contracts(openapi):
         {**ticket_created, "payload": {**ticket_created["payload"], "round_no": 2}},
         {**ticket_updated, "audience": {"roles": ["KITCHEN"], "capability": "ticket.read_all"}},
         {**ticket_updated, "payload": {**ticket_updated["payload"], "bill_requested": True}},
+        {**bill_requested, "payload": {**bill_requested["payload"], "bill_requested": False}},
+        {**bill_requested, "payload": {**bill_requested["payload"], "round_no": 2}},
+        {**merged, "payload": {**merged["payload"], "source_status": "OPEN"}},
+        {**split, "payload": {**split["payload"], "target_version": 2}},
+        {**transfer_station, "payload": {**transfer_station["payload"], "tax_lak": 1}},
+        {**transfer_station, "audience": ticket_audience},
+        {**units_cancelled, "payload": {**units_cancelled["payload"], "unit_ids": []}},
+        {**units_cancelled, "payload": {**units_cancelled["payload"], "bill_requested": True}},
+        {**units_cancelled, "audience": {"roles": ["KITCHEN"], "capability": "ticket.read_all"}},
+        {**bill_requested, "audience": {"roles": ["KITCHEN"], "capability": "ticket.read_all"}},
         {**ticket_renamed, "audience": {"roles": ["OWNER", "KITCHEN"], "capability": "ticket.read_all"}},
         {**ticket_renamed, "payload": {**ticket_renamed["payload"], "ticket_total_lak": 90000}},
+        {**ticket_voided, "payload": {**ticket_voided["payload"], "status": "CLOSED"}},
+        {**ticket_voided, "audience": station_audience},
+        {**production_cancelled, "payload": {**production_cancelled["payload"], "status": "SERVED"}},
+        {**production_cancelled, "payload": {**production_cancelled["payload"], "reason": "financial note"}},
         {**production, "audience": ticket_audience},
         {**production, "payload": {**production["payload"], "status": "WAITING"}},
         {**production, "payload": {**production["payload"], "price_lak": 1000}},

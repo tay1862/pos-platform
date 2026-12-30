@@ -14,8 +14,9 @@ use pos_application::{
     authentication::AuthError,
     catalog::CatalogError,
     tickets::{
-        AppendRoundInput, CreatePresetInput, CreateTicketInput, DuplicateTicketConflict,
-        RenameTicketInput, TicketError, TicketStatusFilter, UpdatePresetInput,
+        AppendRoundInput, BillRequestInput, CancelUnitsInput, CreatePresetInput, CreateTicketInput,
+        DuplicateTicketConflict, MergeTicketsInput, RenameTicketInput, SplitTicketInput,
+        TicketError, TicketStatusFilter, UpdatePresetInput, VoidTicketInput,
     },
 };
 use pos_infrastructure::{
@@ -61,9 +62,14 @@ pub fn routes(
 ) -> Router {
     Router::new()
         .route("/v1/tickets", get(list_tickets).post(create_ticket))
+        .route("/v1/tickets/merge", post(merge_tickets))
+        .route("/v1/tickets/{id}/split", post(split_ticket))
         .route("/v1/tickets/{id}", get(get_ticket))
         .route("/v1/tickets/{id}/rounds", post(append_round))
         .route("/v1/tickets/{id}/rename", post(rename_ticket))
+        .route("/v1/tickets/{id}/bill-request", post(request_bill))
+        .route("/v1/tickets/{id}/void", post(void_ticket))
+        .route("/v1/tickets/{id}/cancel-units", post(cancel_units))
         .route(
             "/v1/ticket-name-presets",
             get(list_presets).post(create_preset),
@@ -225,6 +231,118 @@ async fn rename_ticket(
     Ok(success(StatusCode::OK, request_id, receipt))
 }
 
+async fn request_bill(
+    State(state): State<Routes>,
+    headers: HeaderMap,
+    path: Result<Path<Uuid>, PathRejection>,
+    input: Result<Json<BillRequestInput>, JsonRejection>,
+) -> Result<Response, Failure> {
+    let (actor, owner) = state.command_actor(&headers).await?;
+    let Path(ticket_id) = path.map_err(|_| AuthError::InvalidRequest)?;
+    let Json(input) = input.map_err(|_| AuthError::InvalidRequest)?;
+    check_command_id(&headers, input.command_id)?;
+    let request_id = Uuid::new_v4();
+    let mut scope = state.auth.begin(actor).await?;
+    let receipt = scope.request_bill(ticket_id, input, request_id).await?;
+    let _guard = match owner {
+        Some(owner) => Some(owner.lock().await?),
+        None => None,
+    };
+    scope.commit().await?;
+    Ok(success(StatusCode::OK, request_id, receipt))
+}
+
+async fn merge_tickets(
+    State(state): State<Routes>,
+    headers: HeaderMap,
+    input: Result<Json<MergeTicketsInput>, JsonRejection>,
+) -> Result<Response, Failure> {
+    let (actor, owner) = state.command_actor(&headers).await?;
+    let Json(input) = input.map_err(|_| AuthError::InvalidRequest)?;
+    check_command_id(&headers, input.command_id)?;
+    let request_id = Uuid::new_v4();
+    let mut scope = state.auth.begin(actor).await?;
+    let receipt = scope.merge_tickets(input, request_id).await?;
+    let _guard = match owner {
+        Some(owner) => Some(owner.lock().await?),
+        None => None,
+    };
+    scope.commit().await?;
+    Ok(success(StatusCode::OK, request_id, receipt))
+}
+
+async fn split_ticket(
+    State(state): State<Routes>,
+    headers: HeaderMap,
+    path: Result<Path<Uuid>, PathRejection>,
+    input: Result<Json<SplitTicketInput>, JsonRejection>,
+) -> Result<Response, Failure> {
+    let actor = if let Some(access) = cookie(&headers, SESSION_COOKIE)? {
+        let owner = state.owner.as_ref().ok_or(AuthError::Rejected)?;
+        check_origin(&headers, owner, true)?;
+        StoreActor::from_recent_owner(owner.recent_store_owner(access).await?)?
+    } else {
+        state.read_actor(&headers).await?;
+        return Err(AuthError::Forbidden.into());
+    };
+    let Path(ticket) = path.map_err(|_| AuthError::InvalidRequest)?;
+    let Json(input) = input.map_err(|_| AuthError::InvalidRequest)?;
+    check_command_id(&headers, input.command_id)?;
+    let request_id = Uuid::new_v4();
+    let mut scope = state.auth.begin(actor).await?;
+    let receipt = scope.split_ticket(ticket, input, request_id).await?;
+    scope.commit().await?;
+    Ok(success(StatusCode::OK, request_id, receipt))
+}
+
+async fn cancel_units(
+    State(state): State<Routes>,
+    headers: HeaderMap,
+    path: Result<Path<Uuid>, PathRejection>,
+    input: Result<Json<CancelUnitsInput>, JsonRejection>,
+) -> Result<Response, Failure> {
+    let actor = if let Some(access) = cookie(&headers, SESSION_COOKIE)? {
+        let owner = state.owner.as_ref().ok_or(AuthError::Rejected)?;
+        check_origin(&headers, owner, true)?;
+        StoreActor::from_recent_owner(owner.recent_store_owner(access).await?)?
+    } else {
+        state.read_actor(&headers).await?
+    };
+    let Path(ticket_id) = path.map_err(|_| AuthError::InvalidRequest)?;
+    let Json(input) = input.map_err(|_| AuthError::InvalidRequest)?;
+    check_command_id(&headers, input.command_id)?;
+    let request_id = Uuid::new_v4();
+    let mut scope = state.auth.begin(actor).await?;
+    let receipt = scope.cancel_units(ticket_id, input, request_id).await?;
+    scope.commit().await?;
+    Ok(success(StatusCode::OK, request_id, receipt))
+}
+
+async fn void_ticket(
+    State(state): State<Routes>,
+    headers: HeaderMap,
+    path: Result<Path<Uuid>, PathRejection>,
+    input: Result<Json<VoidTicketInput>, JsonRejection>,
+) -> Result<Response, Failure> {
+    // Native Staff and Kitchen have no authority for a full void.
+    let actor = if let Some(access) = cookie(&headers, SESSION_COOKIE)? {
+        let owner = state.owner.as_ref().ok_or(AuthError::Rejected)?;
+        check_origin(&headers, owner, true)?;
+        StoreActor::from_recent_owner(owner.recent_store_owner(access).await?)?
+    } else {
+        state.read_actor(&headers).await?;
+        return Err(AuthError::Forbidden.into());
+    };
+    let Path(ticket_id) = path.map_err(|_| AuthError::InvalidRequest)?;
+    let Json(input) = input.map_err(|_| AuthError::InvalidRequest)?;
+    check_command_id(&headers, input.command_id)?;
+    let request_id = Uuid::new_v4();
+    let mut scope = state.auth.begin(actor).await?;
+    let receipt = scope.void_ticket(ticket_id, input, request_id).await?;
+    scope.commit().await?;
+    Ok(success(StatusCode::OK, request_id, receipt))
+}
+
 async fn list_presets(
     State(state): State<Routes>,
     headers: HeaderMap,
@@ -365,6 +483,11 @@ impl IntoResponse for Failure {
                 "tickets.version_conflict",
             ),
             TicketLocked => (StatusCode::CONFLICT, "TICKET_LOCKED", "tickets.locked"),
+            ApprovalUnavailable => (
+                StatusCode::CONFLICT,
+                "APPROVAL_EXPIRED",
+                "approval.no_longer_available",
+            ),
             StationDenied => (
                 StatusCode::FORBIDDEN,
                 "STATION_DENIED",

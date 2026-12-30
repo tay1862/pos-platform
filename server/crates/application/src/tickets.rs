@@ -26,6 +26,7 @@ pub enum TicketError {
     NotFound,
     VersionConflict,
     TicketLocked,
+    ApprovalUnavailable,
     StationDenied,
     DuplicateTicketName(Option<DuplicateTicketConflict>),
     BusinessRuleViolation,
@@ -229,6 +230,119 @@ pub struct RenameTicketInput {
     pub name: String,
     #[serde(default)]
     pub allow_duplicate_name: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BillRequestInput {
+    pub command_id: Uuid,
+    pub expected_version: i64,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct BillRequestReceipt {
+    pub status: String,
+    pub ticket_id: Uuid,
+    pub ticket_version: i64,
+    pub bill_requested: bool,
+    pub event_cursor: i64,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MergeTicketsInput {
+    pub command_id: Uuid,
+    pub source_id: Uuid,
+    pub source_version: i64,
+    pub target_id: Uuid,
+    pub target_version: i64,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SplitTicketInput {
+    pub command_id: Uuid,
+    pub expected_version: i64,
+    pub target_id: Uuid,
+    pub target_name: String,
+    #[serde(default)]
+    pub allow_duplicate_name: bool,
+    pub unit_ids: Vec<Uuid>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct TransferAmounts {
+    pub gross_lak: i64,
+    pub discount_lak: i64,
+    pub tax_lak: i64,
+    pub total_due_lak: i64,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct TicketTransferReceipt {
+    pub status: String,
+    pub transfer_id: Uuid,
+    pub source_id: Uuid,
+    pub source_version: i64,
+    pub source_status: String,
+    pub target_id: Uuid,
+    pub target_version: i64,
+    pub moved_unit_ids: Vec<Uuid>,
+    pub source_amounts: TransferAmounts,
+    pub target_amounts: TransferAmounts,
+    pub event_cursor: i64,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CancelUnitsInput {
+    pub command_id: Uuid,
+    pub expected_version: i64,
+    pub reason: String,
+    pub units: Vec<crate::approval::CancellationUnit>,
+    #[serde(default)]
+    pub approval_id: Option<Uuid>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct CancelUnitsReceipt {
+    pub status: String,
+    pub ticket_id: Uuid,
+    pub ticket_version: i64,
+    pub cancelled_unit_ids: Vec<Uuid>,
+    pub cancelled_job_count: usize,
+    pub waiting_gross_lak: Option<i64>,
+    pub started_gross_lak: Option<i64>,
+    pub event_cursor: i64,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct VoidTicketInput {
+    pub command_id: Uuid,
+    pub expected_version: i64,
+    pub confirmed: bool,
+    pub reason: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct VoidTicketReceipt {
+    pub status: String,
+    pub ticket_id: Uuid,
+    pub ticket_status: String,
+    pub ticket_version: i64,
+    pub voided_unit_count: u64,
+    pub cancelled_job_count: usize,
+    pub event_cursor: i64,
+}
+
+/// Required explicit business reason; keep the same 400-character limit as approvals.
+pub fn normalize_void_reason(raw: &str) -> Result<String, AuthError> {
+    let value = raw.trim();
+    if !(1..=400).contains(&value.chars().count()) || value.chars().any(char::is_control) {
+        return Err(AuthError::InvalidRequest);
+    }
+    Ok(value.to_owned())
 }
 
 #[derive(Deserialize)]

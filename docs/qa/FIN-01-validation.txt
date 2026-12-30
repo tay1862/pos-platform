@@ -1,0 +1,235 @@
+=== cargo fmt --check ===
+=== cargo clippy --locked -D warnings ===
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.27s
+=== cargo test --workspace --locked ===
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.29s
+     Running unittests src/lib.rs (server/target/debug/build/pos-api/7cdffbcdcc2d1d50/out/pos_api-7cdffbcdcc2d1d50)
+
+running 4 tests
+test auth_peer::tests::a_trusted_proxy_supplies_a_single_canonical_client_address ... ok
+test auth_peer::tests::forwarding_headers_do_not_change_an_untrusted_peer_address ... ok
+test auth_peer::tests::a_trusted_proxy_cannot_fall_back_to_a_shared_or_ambiguous_address ... ok
+test tests::liveness_does_not_require_a_database_connection ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/main.rs (server/target/debug/build/pos-api/4e843dfe9596db30/out/pos_api-4e843dfe9596db30)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/core03_authorization.rs (server/target/debug/build/pos-api/007787765a80efef/out/core03_authorization-007787765a80efef)
+
+running 3 tests
+test approval_rechecks_locked_amount_details_and_authority_after_waits ... ignored, requires disposable PostgreSQL roles from core03_authorization_postgres.py
+test current_staff_grants_kitchen_scope_and_permission_epoch ... ignored, requires disposable PostgreSQL roles from core03_authorization_postgres.py
+test exact_started_cancellation_approval_checks_scope_mfa_versions_expiry_and_single_use ... ignored, requires disposable PostgreSQL roles from core03_authorization_postgres.py
+
+test result: ok. 0 passed; 0 failed; 3 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/core04_catalog.rs (server/target/debug/build/pos-api/d682c49a7a90581d/out/core04_catalog-d682c49a7a90581d)
+
+running 2 tests
+test authorized_sales_catalog_and_historical_price_snapshot ... ignored, requires disposable PostgreSQL from core04_catalog_postgres.py
+test owner_catalog_commands_conflict_replay_scope_and_availability_controls ... ignored, requires disposable PostgreSQL from core04_catalog_postgres.py
+
+test result: ok. 0 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/device_auth.rs (server/target/debug/build/pos-api/a97ee27ff84dedb6/out/device_auth-a97ee27ff84dedb6)
+
+running 2 tests
+test native_device_pin_activation_rotation_and_revocation ... ignored, requires a disposable PostgreSQL database from core02_enrollment_postgres.py
+test pin_verification_limits_are_independent_by_device_and_peer_and_shared_by_membership ... ignored, requires a disposable PostgreSQL database from core02_enrollment_postgres.py
+
+test result: ok. 0 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/ops01_tickets.rs (server/target/debug/build/pos-api/7069033441c2c41b/out/ops01_tickets-7069033441c2c41b)
+
+running 1 test
+test named_tickets_atomic_rounds_concurrency_rename_replay_and_scope ... ignored, requires disposable PostgreSQL from ops01_tickets_postgres.py
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/owner_auth.rs (server/target/debug/build/pos-api/d1a687743ee2b770/out/owner_auth-d1a687743ee2b770)
+
+running 2 tests
+test auth_startup_rejects_mixed_roles_and_direct_sensitive_column_grants ... ignored, requires disposable real PostgreSQL roles from core02_enrollment_postgres.py
+test owner_passkey_sessions_devices_and_two_proof_recovery ... ignored, requires disposable real PostgreSQL roles from core02_enrollment_postgres.py
+
+test result: ok. 0 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/owner_browser.rs (server/target/debug/build/pos-api/9b88f0d8c0620218/out/owner_browser-9b88f0d8c0620218)
+
+running 1 test
+test owner_passkeys_and_session_cookies_work_in_chromium ... ignored, requires Chromium, Node and disposable PostgreSQL; use core02_enrollment_postgres.py --browser
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/owner_enrollment.rs (server/target/debug/build/pos-api/835c59ac7cca8935/out/owner_enrollment-835c59ac7cca8935)
+
+running 1 test
+test owner_email_proof_is_expiring_one_time_and_never_grants_a_session ... ignored, requires two disposable PostgreSQL logins provisioned by core02_enrollment_postgres.py
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (server/target/debug/build/pos-application/cdc6d69ab3c9681c/out/pos_application-cdc6d69ab3c9681c)
+
+running 14 tests
+test authorization::tests::amounts_and_station_dispatch_remain_bound_to_the_requested_operation ... ok
+test authentication::tests::opaque_token_roundtrip_keeps_only_a_stable_digest ... ok
+test authorization::tests::blueprint_roles_and_default_permissions ... ok
+test device_auth::tests::rejects_common_pin_sequences_and_non_ascii_digits ... ok
+test finance::tests::expands_catalog_line_with_modifiers_and_tax_snapshot_into_domain_quote ... ok
+test finance::tests::stored_tax_snapshot_handles_empty_and_rejects_partial_metadata ... ok
+test approval::tests::approval_hash_binds_target_version_reason_and_job_versions ... ok
+test owner_enrollment::tests::canonicalizes_a_single_address_and_rejects_header_injection ... ok
+test owner_enrollment::tests::proof_accepts_only_canonical_256_bit_url_safe_tokens ... ok
+test tickets::tests::item_note_trims_blank_and_enforces_bounds ... ok
+test tickets::tests::short_id_uses_last_two_uuid_bytes_uppercase ... ok
+test tickets::tests::ticket_name_accepts_lao_text_and_rejects_invalid_labels ... ok
+test tickets::tests::round_validation_enforces_item_unit_and_modifier_bounds ... ok
+test tickets::tests::checked_lak_math_guards_safe_integer_bounds ... ok
+
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (server/target/debug/build/pos-domain/1cdeffbc45ad5232/out/pos_domain-1cdeffbc45ad5232)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/fin01_money_properties.rs (server/target/debug/build/pos-domain/b8deb6de775ca89a/out/fin01_money_properties-b8deb6de775ca89a)
+
+running 8 tests
+test blueprint_section_9_2_shift_cash_reconciliation_example ... ok
+test checked_bounds_json_deserialization_and_modifier_overflow_guards ... ok
+test post_split_partial_discount_void_exclusion_and_historical_tax_versions ... ok
+test blueprint_section_9_1_examples_a_b_c_and_inclusive_tax_fixtures ... ok
+test rounding_modes_and_uuid_tie_break_determinism ... ok
+test split_merge_and_settlement_negative_guards ... ok
+test property_conserves_tenders_refunds_and_shift_ledger_across_2000_trials ... ok
+test property_conserves_every_kip_across_5000_randomized_quotes_permutations_splits_and_merges ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.41s
+
+     Running unittests src/lib.rs (server/target/debug/build/pos-infrastructure/b61ba2e0324e9dde/out/pos_infrastructure-b61ba2e0324e9dde)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (server/target/debug/build/pos-worker/1ccfc99d3e1dd39f/out/pos_worker-1ccfc99d3e1dd39f)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests pos_api
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests pos_application
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests pos_domain
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests pos_infrastructure
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests pos_worker
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+=== cargo build --workspace --locked ===
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.23s
+=== foundation contracts ===
+PASS OpenAPI 3.1 and 3 response examples
+PASS event envelope schema, 5 valid fixtures and 12 invalid fixtures
+=== foundation postgres ===
+ Volume pos-fnd-5d428d0c5989_postgres-data Creating
+ Network pos-fnd-5d428d0c5989_default Creating
+ Volume pos-fnd-5d428d0c5989_postgres-data Created
+ Network pos-fnd-5d428d0c5989_default Created
+ Container pos-fnd-5d428d0c5989-postgres-1 Creating
+ Container pos-fnd-5d428d0c5989-postgres-1 Created
+ Container pos-fnd-5d428d0c5989-postgres-1 Starting
+ Container pos-fnd-5d428d0c5989-postgres-1 Started
+ Container pos-fnd-5d428d0c5989-postgres-1 Waiting
+ Container pos-fnd-5d428d0c5989-postgres-1 Healthy
+PASS PostgreSQL 17.12; local probe role lacks SUPERUSER and BYPASSRLS
+PASS /v1/health/live HTTP 200 live
+PASS /v1/health/ready HTTP 200 ready
+ Container pos-fnd-5d428d0c5989-postgres-1 Stopping
+ Container pos-fnd-5d428d0c5989-postgres-1 Stopped
+PASS /v1/health/ready HTTP 503 TEMPORARY_UNAVAILABLE
+PASS /v1/health/live HTTP 200 live
+ Container pos-fnd-5d428d0c5989-postgres-1 Starting
+ Container pos-fnd-5d428d0c5989-postgres-1 Started
+ Container pos-fnd-5d428d0c5989-postgres-1 Waiting
+ Container pos-fnd-5d428d0c5989-postgres-1 Healthy
+PASS /v1/health/ready HTTP 200 ready
+ Container pos-fnd-5d428d0c5989-postgres-1 Stopping
+ Container pos-fnd-5d428d0c5989-postgres-1 Stopped
+ Container pos-fnd-5d428d0c5989-postgres-1 Removing
+ Container pos-fnd-5d428d0c5989-postgres-1 Removed
+ Network pos-fnd-5d428d0c5989_default Removing
+ Volume pos-fnd-5d428d0c5989_postgres-data Removing
+ Volume pos-fnd-5d428d0c5989_postgres-data Removed
+ Network pos-fnd-5d428d0c5989_default Removed
+=== ops01_tickets_postgres.py on pinned PostgreSQL 17.12 ===
+96833c1ee2b3321891a7c23f49b650bd25d122ff433e528d5feb6ca1b996b77a
+127.0.0.1:5432 - no response
+127.0.0.1:5432 - no response
+127.0.0.1:5432 - accepting connections
+PASS migration 024 blocks unsafe retained order_lines.unit_price without recording version
+PASS migration 024 cleanly upgrades from 022 and defaults ticket_name_presets.version = 1
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.23s
+     Running tests/ops01_tickets.rs (server/target/debug/build/pos-api/7069033441c2c41b/out/ops01_tickets-7069033441c2c41b)
+
+running 1 test
+test named_tickets_atomic_rounds_concurrency_rename_replay_and_scope ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 12.89s
+
+PASS OPS-01 scoped PostgreSQL ticket operations suite
+=== chrono absence check ===
+chrono absent: OK
+=== osv-scanner ===
+Starting filesystem walk for root: /
+Scanned /home/antigravity/tay1862/pos-platform/server/Cargo.lock file and found 342 packages
+End status: 0 dirs visited, 1 inodes visited, 1 Extract calls, 12.821033ms elapsed, 12.82118ms wall time
+RUSTSEC-2026-0543 has been filtered out because: Informational maintenance advisory for Chrono. serde_with lists Chrono as optional in Cargo.lock. CI separately requires Chrono to be absent from every resolved workspace build, test and target graph.
+Filtered 1 vulnerability from output
+
+No issues found
+Starting filesystem walk for root: /
+Scanned /home/antigravity/tay1862/pos-platform/apps/mobile/pubspec.lock file and found 68 packages
+Scanned /home/antigravity/tay1862/pos-platform/packages/design_system/pubspec.lock file and found 33 packages
+Scanned /home/antigravity/tay1862/pos-platform/packages/local_store/pubspec.lock file and found 79 packages
+Scanned /home/antigravity/tay1862/pos-platform/packages/printing/pubspec.lock file and found 34 packages
+Scanned /home/antigravity/tay1862/pos-platform/apps/backoffice/pubspec.lock file and found 34 packages
+Scanned /home/antigravity/tay1862/pos-platform/tests/integration/requirements.txt file and found 20 packages
+End status: 0 dirs visited, 6 inodes visited, 6 Extract calls, 18.943194ms elapsed, 18.943349ms wall time
+
+No issues found
+=== gitleaks ===
+1:20AM INF 193 commits scanned.
+1:20AM INF scanned ~2492091 bytes (2.49 MB) in 654ms
+1:20AM INF no leaks found
+=== git diff --check ===
+ALL_FIN01_CHECKS_PASSED

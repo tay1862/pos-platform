@@ -44,12 +44,21 @@ pub struct ApprovalView {
     pub details: Value,
 }
 
-type UnitRow = (Uuid, Uuid, i64, String, String, i64);
+type UnitRow = (
+    Uuid,
+    Option<Uuid>,
+    Option<i64>,
+    Option<String>,
+    String,
+    i64,
+    Option<Uuid>,
+);
 
-struct LockedCancellation {
+pub(super) struct LockedCancellation {
     details: Value,
-    started_lak: i64,
-    waiting_lak: Option<i64>,
+    pub(super) started_lak: i64,
+    pub(super) has_started: bool,
+    pub(super) waiting_lak: Option<i64>,
 }
 
 impl StoreAuthorization<'_> {
@@ -340,6 +349,18 @@ impl StoreAuthorization<'_> {
         Ok(can_start && can_wait)
     }
 
+    pub(super) async fn require_recent_owner_for_ticket(
+        &mut self,
+    ) -> std::result::Result<(), AuthError> {
+        self.lock_current_owner()
+            .await
+            .map(|_| ())
+            .map_err(|error| match error {
+                ApprovalError::Auth(auth) => auth,
+                _ => AuthError::Unavailable,
+            })
+    }
+
     async fn lock_current_owner(&mut self) -> Result<(i64, i64)> {
         if self.owner_guard.is_none() {
             let authority = self
@@ -399,6 +420,17 @@ impl StoreAuthorization<'_> {
         &mut self,
         exact: &ExactCancellation,
     ) -> Result<LockedCancellation> {
+        let locked = self.lock_selected_cancellation(exact).await?;
+        if !locked.has_started {
+            return Err(ApprovalError::VersionConflict);
+        }
+        Ok(locked)
+    }
+
+    pub(super) async fn lock_selected_cancellation(
+        &mut self,
+        exact: &ExactCancellation,
+    ) -> Result<LockedCancellation> {
         let operation = exact.request();
         let ticket: Option<(i64, String)> = sqlx::query_as(
             "SELECT version, status FROM pos.tickets
@@ -415,23 +447,29 @@ impl StoreAuthorization<'_> {
             return Err(ApprovalError::VersionConflict);
         }
         let unit_ids: Vec<Uuid> = operation.units.iter().map(|unit| unit.unit_id).collect();
-        // Production commands lock the same jobs in job UUID order.
-        let mut rows: Vec<UnitRow> = sqlx::query_as(
-            "SELECT u.id, j.id, j.version, j.status, l.product_name, l.unit_price
-             FROM pos.order_units u JOIN pos.production_jobs j
-                    ON (j.tenant_id,j.store_id,j.order_unit_id) = (u.tenant_id,u.store_id,u.id)
-                JOIN pos.order_lines l ON (l.tenant_id,l.store_id,l.id) = (u.tenant_id,u.store_id,u.order_line_id)
+        // Acquire production rows in the same UUID order as KDS transitions,
+        // then unit rows. The ticket lock prevents transfer/cancellation races.
+        sqlx::query(
+            "SELECT j.id FROM pos.production_jobs j
+             JOIN pos.order_units u ON (u.tenant_id,u.store_id,u.id) = (j.tenant_id,j.store_id,j.order_unit_id)
              WHERE (u.tenant_id,u.store_id,u.current_ticket_id) = ($1,$2,$3)
                AND u.id = ANY($4) AND u.voided_at IS NULL
-             ORDER BY j.id FOR UPDATE OF u, j",
+             ORDER BY j.id FOR UPDATE OF j",
         )
-        .bind(self.actor.tenant_id).bind(self.actor.store_id).bind(operation.target_id).bind(unit_ids)
+        .bind(self.actor.tenant_id).bind(self.actor.store_id).bind(operation.target_id).bind(&unit_ids)
         .fetch_all(self.tx.as_mut()).await.map_err(db_error)?;
-        if rows.len() != operation.units.len()
-            || !rows
-                .iter()
-                .any(|(_, _, _, status, _, _)| matches!(status.as_str(), "PREPARING" | "READY"))
-        {
+        let mut rows: Vec<UnitRow> = sqlx::query_as(
+            "SELECT u.id,j.id,j.version,j.status,l.product_name,l.unit_price,l.station_id
+             FROM pos.order_units u
+             JOIN pos.order_lines l ON (l.tenant_id,l.store_id,l.id) = (u.tenant_id,u.store_id,u.order_line_id)
+             LEFT JOIN pos.production_jobs j ON (j.tenant_id,j.store_id,j.order_unit_id) = (u.tenant_id,u.store_id,u.id)
+             WHERE (u.tenant_id,u.store_id,u.current_ticket_id) = ($1,$2,$3)
+               AND u.id = ANY($4) AND u.voided_at IS NULL
+             ORDER BY u.id FOR UPDATE OF u",
+        )
+        .bind(self.actor.tenant_id).bind(self.actor.store_id).bind(operation.target_id).bind(&unit_ids)
+        .fetch_all(self.tx.as_mut()).await.map_err(db_error)?;
+        if rows.len() != operation.units.len() {
             return Err(ApprovalError::VersionConflict);
         }
         // Approval details retain the canonical unit order used by existing requests.
@@ -439,22 +477,28 @@ impl StoreAuthorization<'_> {
         let mut units = Vec::with_capacity(rows.len());
         let mut gross_lak = 0i64;
         let mut started_lak = 0i64;
+        let mut has_started = false;
         let mut waiting_lak = None;
-        for ((unit, job, version, status, name, price), expected) in
+        for ((unit, job, version, status, name, price, line_station), expected) in
             rows.into_iter().zip(&operation.units)
         {
-            if (unit, job, version) != (expected.unit_id, expected.job_id, expected.job_version)
-                || !matches!(status.as_str(), "WAITING" | "PREPARING" | "READY")
-            {
+            if (unit, job, version) != (expected.unit_id, expected.job_id, expected.job_version) {
                 return Err(ApprovalError::VersionConflict);
             }
+            let is_waiting = match (job, version, status.as_deref(), line_station) {
+                (None, None, None, None) => true,
+                (Some(_), Some(_), Some("WAITING"), Some(_)) => true,
+                (Some(_), Some(_), Some("PREPARING" | "READY"), Some(_)) => false,
+                _ => return Err(ApprovalError::VersionConflict),
+            };
             gross_lak = gross_lak
                 .checked_add(price)
                 .filter(|total| *total <= MAX_JSON_LAK)
                 .ok_or(AuthError::InvalidRequest)?;
-            if status == "WAITING" {
+            if is_waiting {
                 *waiting_lak.get_or_insert(0) += price;
             } else {
+                has_started = true;
                 started_lak += price;
             }
             units.push(json!({"unit_id": unit, "product_name": name, "unit_price_lak": price}));
@@ -462,6 +506,7 @@ impl StoreAuthorization<'_> {
         Ok(LockedCancellation {
             details: json!({"operation": operation, "affected_units": units, "affected_gross_lak": gross_lak}),
             started_lak,
+            has_started,
             waiting_lak,
         })
     }
