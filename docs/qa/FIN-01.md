@@ -1,11 +1,28 @@
 # FIN-01 checked integer LAK money, deterministic allocations, and kip-conservation properties
 
-**Status REVIEW (awaiting independent cross-test by Codex).** FIN-01 is stacked on `ops/ops-01` at `5291c16d4ca6c0eb1e219969fdca2aa2238b7c49` (PR #15). The Master Blueprint and `AGENTS.md` are unchanged. [Blueprint](../blueprint/POS_Master_Blueprint_v1.0.md) · [FIN-01 ADR](../adr/fin-01-money.md) · [Coordination Issue #13](https://github.com/tay1862/pos-platform/issues/13)
+**Status REVIEW (corrections awaiting independent cross-test).** FIN-01 is stacked on `ops/ops-01` at `5291c16d4ca6c0eb1e219969fdca2aa2238b7c49` (PR #15). The Master Blueprint and `AGENTS.md` are unchanged. [Blueprint](../blueprint/POS_Master_Blueprint_v1.0.md) · [FIN-01 ADR](../adr/fin-01-money.md) · [Coordination Issue #13](https://github.com/tay1862/pos-platform/issues/13)
+
+## Review corrections
+
+Codex continued the three findings from the independent review of `f0ce5eb0829d36d7150065afc5bada0510aaafad`. The correction commit is `17ff8d7d001155e80a7836d8cbf9236745f34736`. [Cross-test findings](https://github.com/tay1862/pos-platform/pull/16#issuecomment-8206274037)
+
+- The stored snapshot reader accepts `{}` as no tax and reads the configured shape produced by OPS-01. It rejects partial, unknown and null policy fields. A complete historical policy can omit the optional display name. [`finance.rs`](../../server/crates/application/src/finance.rs) · [`fin01_tax_snapshot.rs`](../../server/crates/api/tests/fin01_tax_snapshot.rs)
+- Restoring conserved allocations validates the policy identity and version, rejects tax at zero rate, and checks the discounted-base cap. A group rounding kip stays with its unit through a split and a subsequent append. [`allocation.rs`](../../server/crates/domain/src/money/allocation.rs) · [`fin01_money_properties.rs`](../../server/crates/domain/tests/fin01_money_properties.rs)
+- Signed summation applies the JSON-safe bound after cancellation. Shift reconciliation holds the signed adjustments and the ledger cross-check in `i128` until it has the reported totals, including the opening cash. Reported values outside the safe range still fail. [`money.rs`](../../server/crates/domain/src/money.rs) · [`settlement.rs`](../../server/crates/domain/src/money/settlement.rs)
+
+### Correction validation
+
+- `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets --locked -- -D warnings`, `cargo test --workspace --locked` and `cargo build --workspace --locked` passed using `server/Cargo.toml`. The workspace passed 34 tests, including the 7,000 property trials and all 17 checked-in FIN-01 domain and snapshot tests.
+- Seven regression tests failed when run against the pre-fix source. All 17 targeted checks passed on the corrections. The six cases from the prior independent report passed in a disposable archive of the correction commit.
+- The five PostgreSQL 17.12 integration suites passed, including all 12 database and Chromium tests run separately from the workspace suite. The local HTTP smoke test verified liveness, readiness, the database-down 503 and recovery. Migration upgrade, rollback, tenant isolation and dump/restore checks passed.
+- OpenAPI and event schema validation, `actionlint`, `git diff --check`, active Chrono exclusion, OSV and Gitleaks passed. The Blueprint matches both uploaded copies byte for byte. The correction leaves API contracts, migrations and the lockfile intact. [Raw validation log](FIN-01-review-validation.txt)
+
+Before FIN-02 wires checkout, align catalog tax profile validation with the finance allowlist and review any retained snapshots that finance would reject. The compatibility probe still confirms that catalog normalization accepts an unsupported rounding policy and 10,001 bps. Independent acceptance of the corrections and PR #15 remain open. [Hosted checks](https://github.com/tay1862/pos-platform/pull/16/checks)
 
 ## Requirements and test IDs
 
 - Requirements: `R-06`, `R-09`
-- Test IDs verified in `pos-domain` and `pos-application`: `FIN-01`, `FIN-02`, plus domain conservation/calculation foundations for `TKT-04`, `TKT-05`, `FIN-04`, `FIN-07`, and `FIN-10`
+- Rust coverage for test scenarios `FIN-01` and `FIN-02`, plus domain conservation and calculation for `TKT-04`, `TKT-05`, `FIN-04`, `FIN-07`, and `FIN-10`
 - Not in scope / deferred to downstream tasks: HTTP/PostgreSQL persistence for merge/split/cancel/bill/void (`OPS-02`), checkout sessions/payments/receipts (`FIN-02`), and full-refund/shift endpoints (`FIN-03`). Laos statutory tax and legal receipt rules remain an external production gate per Blueprint §§1.2, 9.1, and 16.
 
 ## Delivered and demonstrated
@@ -26,7 +43,7 @@
 - Contracts & migrations: none modified (`OpenAPI 3.1`, event envelope schema, and SQL migrations remain unchanged and verified compatible)
 - Docs: `docs/adr/fin-01-money.md`, `docs/adr/README.md`, `docs/backlog.md`, `docs/qa/FIN-01.md`, `docs/qa/FIN-01-validation.txt`
 
-## Executed commands and actual results
+## Original implementation validation
 
 Full raw stdout/stderr transcript is in [FIN-01-validation.txt](FIN-01-validation.txt).
 
@@ -47,4 +64,4 @@ Full raw stdout/stderr transcript is in [FIN-01-validation.txt](FIN-01-validatio
 - Implementation commit SHA: `5605049bc2ad3a9fbdba2416eef3f9449d3ade3a` (`fin/fin-01`).
 - No Flutter UI changes were made (per Owner's 2026-12-29 Backend-First directive); UI screenshots and physical device/printer evidence are not applicable to this pure Rust domain task.
 - Skipped/not-run locally in this pass: `flutter analyze` / `flutter test` / iOS simulator build (covered by hosted CI on PR).
-- Next eligible Backend-First tasks: `OPS-03` (parallel with `FIN-01`), followed by `OPS-02` (once `OPS-01`, `FIN-01`, and `OPS-03` are cross-tested) and `OPS-04` (backend sync/replay/WSS).
+- OPS-03 becomes eligible after independent acceptance of OPS-01 and can run alongside FIN-01 review. OPS-02 requires OPS-01, FIN-01 and OPS-03. Backend sync and replay proceed with the OPS-04 dependency checks.
