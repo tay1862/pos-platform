@@ -1,6 +1,21 @@
 # OPS-01 named tickets, atomic rounds, immutable lines/units, and presets
 
-**Status REVIEW (awaiting independent cross-test by Codex).** OPS-01 is stacked on verified CORE-04 at `e2b728cdae43ecbdb0b5a48906a88d3898e2fafd` (`core/core-04`). The Master Blueprint and `AGENTS.md` are unchanged. [Blueprint](../blueprint/POS_Master_Blueprint_v1.0.md) · [OPS-01 ADR](../adr/ops-01-tickets.md) · [Coordination Issue #13](https://github.com/tay1862/pos-platform/issues/13)
+**Status REVIEW (corrections awaiting independent cross-test).** OPS-01 is stacked on verified CORE-04 at `e2b728cdae43ecbdb0b5a48906a88d3898e2fafd` (`core/core-04`). The Master Blueprint and `AGENTS.md` are unchanged. [Blueprint](../blueprint/POS_Master_Blueprint_v1.0.md) · [OPS-01 ADR](../adr/ops-01-tickets.md) · [Coordination Issue #13](https://github.com/tay1862/pos-platform/issues/13)
+
+## Independent review and corrections
+
+The original handoff `5291c16d4ca6c0eb1e219969fdca2aa2238b7c49` passed its checked-in suite. A new PostgreSQL test coordinated a detail read with an append from a second request. The response mixed version 1 with two rounds, two units and 20,000 LAK after version 2 committed. This violates the ticket read consistency needed for `TKT-02` and `SYN-01`. [PR #15 cross-test](https://github.com/tay1862/pos-platform/pull/15#issuecomment-8208196790)
+
+- The correction commit `a9d0202c9b59c2bea2a1dce59fc70cc759aa2a7e` uses a scoped read-only repeatable-read transaction for ticket detail. The ticket header, active totals, job summary and rounds come from one snapshot. The concurrent append still commits independently. [`authorization.rs`](../../server/crates/infrastructure/src/authorization.rs) · [`tickets.rs`](../../server/crates/api/src/tickets.rs)
+- The ticket list now includes `last_changed_at`. It reads the latest retained ticket event and can fall back to the audit or the ticket's opening and closing timestamps. Duplicate active names require distinct short IDs. A conflicting create or rename returns the existing duplicate-name response. [`openapi.yaml`](../../contracts/openapi.yaml) · [`ops01_tickets.rs`](../../server/crates/api/tests/ops01_tickets.rs)
+
+### Correction validation
+
+- On the reviewed correction commit, `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets --locked -- -D warnings`, `cargo test --workspace --locked` and `cargo build --workspace --locked` passed using `server/Cargo.toml`. The workspace ran 16 unit tests. The five disposable PostgreSQL 17.12 suites ran all 12 database and Chromium tests, including the new ticket regression. The paused reader now returns version 1, one round, one unit and 10,000 LAK while the concurrent append commits version 2.
+- The new ticket list timestamp and active short-ID collision checks passed. OpenAPI and event fixtures, Actionlint, active Chrono exclusion, Gitleaks and OSV passed. The Blueprint, migrations, event schema and lockfile retained their prior contents.
+- A temporary local integration commit `ed114ec27987772727d7452fb3798b4d57962e88` combines the OPS-01 correction with the exact FIN-01 head `277f0a678f5a35d8baf8c620a1f0d30c5bae5cba`. Contracts, the locked build, all 34 workspace tests including 7,000 property trials, and the PostgreSQL ticket suite passed on the combined source. The integration commit is a QA fixture. The remote FIN-01 branch retains its review head. [Raw validation log](OPS-01-review-validation.txt)
+
+The OPS-03 dependency remains open until an independent reviewer accepts the corrected source. FIN-01 has its own review on PR #16. [Coordination Issue #13](https://github.com/tay1862/pos-platform/issues/13)
 
 ## Requirements and test IDs
 
@@ -30,7 +45,7 @@
 - Contracts & docs: `contracts/openapi.yaml`, `contracts/events/envelope.v1.schema.json`, `contracts/README.md`, `docs/adr/ops-01-tickets.md`, `docs/adr/README.md`, `docs/backlog.md`, `docs/qa/OPS-01.md`, `docs/qa/OPS-01-validation.txt`
 - Tests & CI: `server/crates/api/tests/ops01_tickets.rs`, `tests/integration/ops01_tickets_postgres.py`, `tests/integration/foundation.py`, `.github/workflows/foundation.yml`
 
-## Executed commands and actual results
+## Original implementation validation
 
 Full raw stdout/stderr transcript is in [OPS-01-validation.txt](OPS-01-validation.txt).
 
