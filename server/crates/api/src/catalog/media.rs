@@ -49,6 +49,20 @@ fn storage_failure(error: MediaStorageError) -> Failure {
     }
 }
 
+// A cancelled request cannot interrupt an already-running blocking decode.
+// Transfer the owned permit into the work and return it with the result, so
+// cancellation does not free capacity until the worker has actually stopped.
+async fn blocking_with_slot<T: Send + 'static>(
+    slot: tokio::sync::OwnedSemaphorePermit,
+    work: impl FnOnce() -> T + Send + 'static,
+) -> Result<(tokio::sync::OwnedSemaphorePermit, T), tokio::task::JoinError> {
+    tokio::task::spawn_blocking(move || {
+        let result = work();
+        (slot, result)
+    })
+    .await
+}
+
 async fn upload(
     State(state): State<Routes>,
     headers: HeaderMap,
@@ -77,7 +91,7 @@ async fn upload(
     scope.commit().await?;
     let backend = state.media.as_ref().ok_or(AuthError::Unavailable)?;
     // Bound simultaneous authorized bodies, decoding and external writes.
-    let _slot = state
+    let slot = state
         .media_slots
         .clone()
         .try_acquire_owned()
@@ -89,7 +103,7 @@ async fn upload(
     .await
     .map_err(|_| AuthError::InvalidRequest)?
     .map_err(|_| AuthError::InvalidRequest)?;
-    let (bytes, prepared) = tokio::task::spawn_blocking(move || {
+    let (_slot, (bytes, prepared)) = blocking_with_slot(slot, move || {
         let prepared = prepare_product_image(&bytes);
         (bytes, prepared)
     })
@@ -154,4 +168,30 @@ async fn thumbnail(
             expires_in: 60,
         },
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[tokio::test]
+    async fn cancelled_decode_keeps_its_capacity_until_blocking_work_finishes() {
+        use std::sync::Arc;
+        let slots = Arc::new(tokio::sync::Semaphore::new(1));
+        let slot = slots.clone().try_acquire_owned().unwrap();
+        let (started, started_rx) = tokio::sync::oneshot::channel();
+        let (finish, finish_rx) = std::sync::mpsc::channel();
+        let request = tokio::spawn(blocking_with_slot(slot, move || {
+            started.send(()).unwrap();
+            finish_rx.recv().unwrap();
+        }));
+        started_rx.await.unwrap();
+        request.abort();
+        assert!(request.await.unwrap_err().is_cancelled());
+        assert!(slots.clone().try_acquire_owned().is_err());
+        finish.send(()).unwrap();
+        let regained = tokio::time::timeout(Duration::from_secs(2), slots.acquire())
+            .await
+            .unwrap();
+        assert!(regained.is_ok());
+    }
 }
