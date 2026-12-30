@@ -1034,3 +1034,60 @@ async fn authorized_sales_catalog_and_historical_price_snapshot() {
     assert_eq!(historical.2["rate_bps"], 700);
     assert_eq!(historical.3[0]["price_delta_lak"], 2_000);
 }
+
+#[tokio::test]
+#[ignore = "requires disposable PostgreSQL from core04_catalog_postgres.py"]
+async fn readiness_checks_every_configured_pool_and_keeps_liveness_independent() {
+    use axum::{body::Body, body::to_bytes, http::Request};
+    use tower::ServiceExt;
+
+    let live = pos_infrastructure::Postgres::connect_lazy(&env::var("CORE04_RUNTIME_DSN").unwrap())
+        .unwrap();
+    let dead = pos_infrastructure::Postgres::connect_lazy(
+        "postgresql://synthetic:synthetic@127.0.0.1:1/unavailable",
+    )
+    .unwrap();
+    let mut ready = pos_api::Readiness::new(live.clone());
+    ready.require(live.clone());
+    let app = pos_api::router_with_readiness(ready);
+    let ok = app
+        .oneshot(
+            Request::get("/v1/health/ready")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(ok.status(), StatusCode::OK);
+    let body: Value =
+        serde_json::from_slice(&to_bytes(ok.into_body(), 2048).await.unwrap()).unwrap();
+    assert_eq!(body["data"]["status"], "ready");
+
+    let mut partial = pos_api::Readiness::new(live);
+    partial.require(dead.clone());
+    partial.require(dead);
+    let app = pos_api::router_with_readiness(partial);
+    let not_ready = app
+        .clone()
+        .oneshot(
+            Request::get("/v1/health/ready")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(not_ready.status(), StatusCode::SERVICE_UNAVAILABLE);
+    let body: Value =
+        serde_json::from_slice(&to_bytes(not_ready.into_body(), 2048).await.unwrap()).unwrap();
+    assert_eq!(body["error"]["code"], "TEMPORARY_UNAVAILABLE");
+    assert_eq!(body["error"]["details"], json!([]));
+    assert!(!body.to_string().contains("synthetic"));
+    let live = app
+        .oneshot(Request::get("/v1/health/live").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(live.status(), StatusCode::OK);
+    println!(
+        "PASS readiness: healthy DB and all configured role probes; any failed role pool returns redacted 503; liveness independent"
+    );
+}
