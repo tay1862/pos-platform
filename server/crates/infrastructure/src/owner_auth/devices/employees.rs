@@ -336,29 +336,13 @@ impl PgOwnerAuth {
         // Serialize all changes to the membership's authority; a later command must
         // use the actual new epoch, including changes made by other services.
         let before = permissions_view(&mut tx, &scope, id).await?;
-        let single: bool = sqlx::query_scalar("SELECT pos_private.employee_single_store($1,$2,$3)")
-            .bind(scope.tenant_id)
-            .bind(scope.store_id)
-            .bind(id)
-            .fetch_one(tx.as_mut())
-            .await
-            .map_err(unavailable)?;
-        if !single {
-            return Err(EmployeeError::MultiStore);
-        }
-        let locked: Option<(i64, String)> = sqlx::query_as(
-            "SELECT auth_version,status FROM pos.memberships
-            WHERE (tenant_id,id)=($1,$2) AND role='STAFF' FOR UPDATE",
-        )
-        .bind(scope.tenant_id)
-        .bind(id)
-        .fetch_optional(tx.as_mut())
-        .await
-        .map_err(unavailable)?;
-        let (epoch, status) = locked.ok_or(EmployeeError::Ineligible)?;
-        if status != "ACTIVE" {
-            return Err(EmployeeError::Ineligible);
-        }
+        let epoch: Option<i64> =
+            sqlx::query_scalar("SELECT pos_private.lock_owner_staff_permission_target($1)")
+                .bind(id)
+                .fetch_one(tx.as_mut())
+                .await
+                .map_err(write_error)?;
+        let epoch = epoch.ok_or(EmployeeError::Ineligible)?;
         if epoch != input.expected_permission_epoch || before.permission_epoch != epoch {
             return Err(EmployeeError::VersionConflict);
         }
