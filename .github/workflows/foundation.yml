@@ -48,6 +48,7 @@ jobs:
         run: |
           python -m pip install --require-hashes -r tests/integration/requirements.txt
           python tests/integration/foundation.py contracts
+          if [ -f tests/integration/media_startup_preflight.py ]; then python tests/integration/media_startup_preflight.py; fi
           python tests/integration/foundation.py postgres
 
       - name: CORE-01 migrations and isolation on pinned PostgreSQL
