@@ -54,6 +54,15 @@ def check_contracts(openapi):
         raise AssertionError("Register create accepted invalid settings")
     print("PASS Owner register OpenAPI create and two invalid variants", flush=True)
 
+    bind = Draft202012Validator({"$ref":"#/components/schemas/DeviceRegisterEdit",
+        "components":openapi["components"]}, format_checker=FormatChecker())
+    binding_command = {"command_id":reg["command_id"],"expected_version":1,"register_id":reg["id"]}
+    bind.validate(binding_command)
+    bind.validate({**binding_command,"register_id":None})
+    if bind.is_valid({k:v for k,v in binding_command.items() if k!="register_id"}) or bind.is_valid({**binding_command,"expected_version":0}):
+        raise AssertionError("Binding accepted missing target or invalid version")
+    print("PASS assigned/unassigned register binding contract and 2 invalid variants", flush=True)
+
     schema = json.loads(EVENT_FILE.read_text())
     Draft202012Validator.check_schema(schema)
     validator = Draft202012Validator(schema, format_checker=FormatChecker())
@@ -230,10 +239,15 @@ def check_contracts(openapi):
     register = {**example, "type": "register.updated",
                 "audience": {"roles": ["OWNER"], "capability": "settings.manage"},
                 "payload": {"register_id": example["aggregate_id"], "active": True, "version": 1}}
-    fixtures = (register, ticket_created, ticket_updated, ticket_renamed, bill_requested, production, label, station, ticket_voided, production_cancelled, units_cancelled, merged, split, transfer_station, split_target_first_round)
+    binding = {**example, "type": "device.register_changed",
+               "audience": {"roles": ["OWNER"], "capability": "settings.manage"},
+               "payload": {"device_id": example["aggregate_id"], "register_id": None, "version": 2}}
+    fixtures = (binding, register, ticket_created, ticket_updated, ticket_renamed, bill_requested, production, label, station, ticket_voided, production_cancelled, units_cancelled, merged, split, transfer_station, split_target_first_round)
     for valid in fixtures:
         validator.validate(valid)
     invalid_fixtures = (
+        {**binding, "audience": {"roles": ["STAFF"], "capability": "settings.manage"}},
+        {**binding, "payload": {**binding["payload"], "permission_epoch": 7}},
         {**register, "audience": {"roles": ["STAFF"], "capability": "settings.manage"}},
         {**register, "payload": {**register["payload"], "version": 0}},
         {**register, "payload": {**register["payload"], "receipt_series_id": example["aggregate_id"]}},

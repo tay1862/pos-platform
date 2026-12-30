@@ -1027,6 +1027,38 @@ paths:
         '404': { $ref: '#/components/responses/CatalogError' }
         '409': { $ref: '#/components/responses/CatalogError' }
         '503': { $ref: '#/components/responses/CatalogError' }
+  /v1/devices/{id}/register:
+    patch:
+      operationId: bindStaffDeviceRegister
+      summary: Assign or unassign a Staff device's register at expected binding version
+      description: Requires recent Owner MFA. Unresolved checkout for the device's membership prevents any change.
+      security:
+        - ownerWeb: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - $ref: '#/components/parameters/OwnerOrigin'
+        - $ref: '#/components/parameters/ApprovalIdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/DeviceRegisterEdit' }
+      responses:
+        '200':
+          description: Versioned binding, or exact committed replay.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DeviceRegisterEnvelope' }
+        '400': { $ref: '#/components/responses/CatalogError' }
+        '401': { $ref: '#/components/responses/CatalogError' }
+        '403': { $ref: '#/components/responses/CatalogError' }
+        '404': { $ref: '#/components/responses/CatalogError' }
+        '409': { $ref: '#/components/responses/CatalogError' }
+        '422': { $ref: '#/components/responses/CatalogError' }
+        '503': { $ref: '#/components/responses/CatalogError' }
   /v1/categories:
     get:
       operationId: listCategorySettings
@@ -2367,6 +2399,27 @@ components:
         default: 25
   schemas:
 
+    DeviceRegisterEdit:
+      type: object
+      additionalProperties: false
+      required: [command_id, expected_version, register_id]
+      properties:
+        command_id: { type: string, format: uuid }
+        expected_version: { type: integer, minimum: 1, maximum: 9007199254740991 }
+        register_id: { type: [string, 'null'], format: uuid }
+    DeviceRegisterEnvelope:
+      type: object
+      required: [data, request_id]
+      properties:
+        request_id: { type: string, format: uuid }
+        data:
+          type: object
+          additionalProperties: false
+          required: [device_id, register_id, version]
+          properties:
+            device_id: { type: string, format: uuid }
+            register_id: { type: [string, 'null'], format: uuid }
+            version: { type: integer, minimum: 1, maximum: 9007199254740991 }
     RegisterCreate:
       type: object
       additionalProperties: false
@@ -4062,6 +4115,8 @@ components:
       additionalProperties: false
       required: [id, membership_id, name, platform, status]
       properties:
+        register_id: { type: [string, 'null'], format: uuid }
+        register_binding_version: { type: integer, minimum: 1, maximum: 9007199254740991 }
         id:
           type: string
           format: uuid
@@ -4234,6 +4289,8 @@ components:
       additionalProperties: false
       required: [tenant_id, store_id, device_id, membership_id, user_id, role, permission_epoch]
       properties:
+        register_id: { type: [string, 'null'], format: uuid }
+        register_binding_version: { type: integer, minimum: 1, maximum: 9007199254740991 }
         tenant_id:
           type: string
           format: uuid

@@ -42,6 +42,8 @@ pub enum RegisterError {
     NotFound,
     VersionConflict,
     ActiveShift,
+    UnresolvedCheckout,
+    InvalidBinding,
 }
 
 impl From<AuthError> for RegisterError {
@@ -58,4 +60,26 @@ pub fn normalize_name(raw: &str) -> Result<String, AuthError> {
         return Err(AuthError::InvalidRequest);
     }
     Ok(name.to_owned())
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct DeviceRegisterEdit {
+    pub command_id: Uuid,
+    pub expected_version: i64,
+    #[serde(deserialize_with = "required_nullable_uuid")]
+    pub register_id: Option<Uuid>,
+}
+
+fn required_nullable_uuid<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<Uuid>, D::Error> {
+    Option::<Uuid>::deserialize(deserializer)
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+pub struct DeviceRegisterView {
+    pub device_id: Uuid,
+    pub register_id: Option<Uuid>,
+    pub version: i64,
 }

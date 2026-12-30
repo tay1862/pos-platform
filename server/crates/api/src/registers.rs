@@ -11,7 +11,7 @@ use axum::{
 };
 use pos_application::{
     authentication::AuthError,
-    registers::{RegisterCreate, RegisterEdit, RegisterError},
+    registers::{DeviceRegisterEdit, RegisterCreate, RegisterEdit, RegisterError},
 };
 use pos_infrastructure::{
     authorization::{PgAuthorization, StoreActor},
@@ -61,6 +61,10 @@ pub fn routes(
     Router::new()
         .route("/v1/registers", get(list).post(create))
         .route("/v1/registers/{id}", axum::routing::patch(edit))
+        .route(
+            "/v1/devices/{id}/register",
+            axum::routing::patch(bind_device),
+        )
         .layer(DefaultBodyLimit::max(8192))
         .with_state(Routes {
             auth,
@@ -119,6 +123,23 @@ async fn edit(
     let request = Uuid::new_v4();
     let mut scope = state.auth.begin(actor).await?;
     let saved = scope.edit_register(id, input, request).await?;
+    scope.commit().await?;
+    Ok(success(StatusCode::OK, request, saved))
+}
+
+async fn bind_device(
+    State(state): State<Routes>,
+    headers: HeaderMap,
+    path: Result<Path<Uuid>, PathRejection>,
+    input: Result<Json<DeviceRegisterEdit>, JsonRejection>,
+) -> Result<Response, Failure> {
+    let actor = state.actor(&headers, true).await?;
+    let Path(id) = path.map_err(|_| AuthError::InvalidRequest)?;
+    let Json(input) = input.map_err(|_| AuthError::InvalidRequest)?;
+    check_command_id(&headers, input.command_id)?;
+    let request = Uuid::new_v4();
+    let mut scope = state.auth.begin(actor).await?;
+    let saved = scope.bind_device_register(id, input, request).await?;
     scope.commit().await?;
     Ok(success(StatusCode::OK, request, saved))
 }
@@ -186,6 +207,16 @@ impl IntoResponse for Failure {
                 StatusCode::CONFLICT,
                 "VERSION_CONFLICT",
                 "register.version_conflict",
+            ),
+            RegisterError::UnresolvedCheckout => (
+                StatusCode::CONFLICT,
+                "PAYMENT_REVIEW_REQUIRED",
+                "register.unresolved_checkout",
+            ),
+            RegisterError::InvalidBinding => (
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "BUSINESS_RULE_VIOLATION",
+                "register.invalid_binding",
             ),
             RegisterError::ActiveShift => (
                 StatusCode::CONFLICT,

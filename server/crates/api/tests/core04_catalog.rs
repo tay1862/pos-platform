@@ -267,7 +267,11 @@ async fn owner_catalog_commands_conflict_replay_scope_and_availability_controls(
     let app =
         pos_api::catalog::routes(auth.clone(), Some(device.clone()), Some(owner_auth.clone()))
             .merge(pos_api::registers::routes(
-                auth,
+                auth.clone(),
+                Some(device.clone()),
+                Some(owner_auth.clone()),
+            ))
+            .merge(pos_api::owner_auth::sessions(
                 Some(device.clone()),
                 Some(owner_auth.clone()),
             ));
@@ -936,6 +940,133 @@ async fn owner_catalog_commands_conflict_replay_scope_and_availability_controls(
     assert_eq!(counts, (3, 3));
     println!(
         "PASS MGT-03 Owner register create, series, scoped list, replay, rollback, active-shift guard, concurrent version and audit/outbox"
+    );
+    let device_id = staff.identity.device_id;
+    let bind_path = format!("/v1/devices/{device_id}/register");
+    let bind = json!({"command_id":Uuid::new_v4(),"expected_version":1,"register_id":register_id});
+    expect_status(
+        catalog_request(&app, &staff_session, Method::PATCH, &bind_path, Some(&bind)).await,
+        StatusCode::FORBIDDEN,
+    );
+    // Direct runtime Staff cannot mutate binding even if it reaches the SQL layer.
+    let mut direct = auth
+        .begin(StoreActor::from_device(&staff.identity).unwrap())
+        .await
+        .unwrap();
+    let denied = sqlx::query("UPDATE pos.devices SET register_id=$2 WHERE id=$1")
+        .bind(device_id)
+        .bind(register_id)
+        .execute(direct.connection())
+        .await;
+    assert!(denied.is_err() || denied.unwrap().rows_affected() == 0);
+    drop(direct);
+    owner_auth
+        .select_store(&owner_access, tenant, other_store, Uuid::new_v4())
+        .await
+        .unwrap();
+    expect_status(
+        catalog_request(&app, &owner, Method::PATCH, &bind_path, Some(&bind)).await,
+        StatusCode::NOT_FOUND,
+    );
+    owner_auth
+        .select_store(&owner_access, tenant, store, Uuid::new_v4())
+        .await
+        .unwrap();
+    let missing_target = json!({"command_id":Uuid::new_v4(),"expected_version":1});
+    expect_status(
+        catalog_request(
+            &app,
+            &owner,
+            Method::PATCH,
+            &bind_path,
+            Some(&missing_target),
+        )
+        .await,
+        StatusCode::BAD_REQUEST,
+    );
+    let bound = expect_status(
+        catalog_request(&app, &owner, Method::PATCH, &bind_path, Some(&bind)).await,
+        StatusCode::OK,
+    )["data"]
+        .clone();
+    assert_eq!(
+        bound,
+        json!({"device_id":device_id,"register_id":register_id,"version":2})
+    );
+    assert_eq!(
+        expect_status(
+            catalog_request(&app, &owner, Method::PATCH, &bind_path, Some(&bind)).await,
+            StatusCode::OK
+        )["data"],
+        bound
+    );
+    let stale = json!({"command_id":Uuid::new_v4(),"expected_version":1,"register_id":null});
+    expect_status(
+        catalog_request(&app, &owner, Method::PATCH, &bind_path, Some(&stale)).await,
+        StatusCode::CONFLICT,
+    );
+    assert!(
+        sqlx::query("UPDATE pos.devices SET register_binding_version=1 WHERE id=$1")
+            .bind(device_id)
+            .execute(&admin)
+            .await
+            .is_err()
+    );
+    let identity = expect_status(
+        catalog_request(&app, &staff_session, Method::GET, "/v1/me", None).await,
+        StatusCode::OK,
+    );
+    assert_eq!(identity["data"]["register_id"], json!(register_id));
+    assert_eq!(identity["data"]["register_binding_version"], 2);
+    let managed = expect_status(
+        catalog_request(&app, &owner, Method::GET, "/v1/devices", None).await,
+        StatusCode::OK,
+    );
+    let bound_device = managed["data"]["devices"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["id"] == json!(device_id))
+        .unwrap();
+    assert_eq!(bound_device["register_id"], json!(register_id));
+    assert_eq!(bound_device["register_binding_version"], 2);
+    let checkout = Uuid::new_v4();
+    sqlx::query("INSERT INTO pos.checkout_sessions (tenant_id,store_id,id,ticket_id,ticket_version,total_due,status,actor_id,expires_at,quote_snapshot,funds_review)
+        VALUES ($1,$2,$3,$4,1,1000,'REVIEW',$5,clock_timestamp()+interval '10 minutes','{}',true)")
+        .bind(tenant).bind(store).bind(checkout).bind(fixture(727)).bind(member).execute(&admin).await.unwrap();
+    let unbind = json!({"command_id":Uuid::new_v4(),"expected_version":2,"register_id":null});
+    let blocked = expect_status(
+        catalog_request(&app, &owner, Method::PATCH, &bind_path, Some(&unbind)).await,
+        StatusCode::CONFLICT,
+    );
+    assert_eq!(blocked["error"]["code"], "PAYMENT_REVIEW_REQUIRED");
+    sqlx::query(
+        "UPDATE pos.checkout_sessions SET status='CANCELLED',funds_review=false WHERE id=$1",
+    )
+    .bind(checkout)
+    .execute(&admin)
+    .await
+    .unwrap();
+    let unbound = expect_status(
+        catalog_request(&app, &owner, Method::PATCH, &bind_path, Some(&unbind)).await,
+        StatusCode::OK,
+    )["data"]
+        .clone();
+    assert_eq!(
+        unbound,
+        json!({"device_id":device_id,"register_id":null,"version":3})
+    );
+    let identity = expect_status(
+        catalog_request(&app, &staff_session, Method::GET, "/v1/me", None).await,
+        StatusCode::OK,
+    );
+    assert_eq!(identity["data"]["register_id"], Value::Null);
+    assert_eq!(identity["data"]["register_binding_version"], 3);
+    let binding_events:i64=sqlx::query_scalar("SELECT count(*) FROM pos.store_event_stream e JOIN pos.outbox_events o USING(tenant_id,store_id,event_id)
+        WHERE e.aggregate_id=$1 AND e.event_type='device.register_changed'").bind(device_id).fetch_one(&admin).await.unwrap();
+    assert_eq!(binding_events, 2);
+    println!(
+        "PASS MGT-03 versioned Owner Staff-device binding, scope/RLS direct Staff denial, current /me, unresolved checkout block, and unbind"
     );
 }
 
