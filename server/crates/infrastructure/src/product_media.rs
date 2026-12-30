@@ -1,7 +1,8 @@
 //! Bounded server-side preparation of private product images. Storage and
 //! authorization are separate adapters; this function makes no network calls.
 use image::{
-    DynamicImage, ImageFormat, ImageReader, Limits, Rgb, RgbImage, codecs::jpeg::JpegEncoder,
+    DynamicImage, ImageDecoder, ImageFormat, ImageReader, Limits, Rgb, RgbImage,
+    codecs::jpeg::JpegEncoder,
 };
 use std::io::Cursor;
 
@@ -56,12 +57,22 @@ pub fn prepare_product_image(bytes: &[u8]) -> Result<PreparedProductImage, Produ
     limits.max_image_width = Some(MAX_IMAGE_EDGE);
     limits.max_image_height = Some(MAX_IMAGE_EDGE);
     limits.max_alloc = Some(96 * 1024 * 1024);
-    reader.limits(limits);
-    let decoded = reader.decode().map_err(|error| match error {
+    reader.limits(limits.clone());
+    let map_error = |error| match error {
         image::ImageError::Limits(_) => ProductImageError::Limit,
         _ => ProductImageError::Invalid,
-    })?;
-    let thumbnail = decoded.thumbnail(THUMBNAIL_EDGE, THUMBNAIL_EDGE).to_rgba8();
+    };
+    let mut decoder = reader.into_decoder().map_err(map_error)?;
+    // Match ImageReader::decode's explicit output-buffer allocation reserve.
+    limits.reserve(decoder.total_bytes()).map_err(map_error)?;
+    decoder.set_limits(limits).map_err(map_error)?;
+    let orientation = decoder.orientation().map_err(map_error)?;
+    let decoded = DynamicImage::from_decoder(decoder).map_err(map_error)?;
+    // Rotate only the bounded raster thumbnail, not the full decoded frame.
+    // The original stays byte-identical and the JPEG thumbnail has no EXIF.
+    let mut display_thumbnail = decoded.thumbnail(THUMBNAIL_EDGE, THUMBNAIL_EDGE);
+    display_thumbnail.apply_orientation(orientation);
+    let thumbnail = display_thumbnail.to_rgba8();
     // JPEG has no alpha. Composite transparent menu images over a neutral white
     // background rather than exposing undefined RGB values under transparency.
     let rgb = RgbImage::from_fn(thumbnail.width(), thumbnail.height(), |x, y| {
@@ -114,6 +125,51 @@ mod tests {
         let q = prepare_product_image(&p.thumbnail_jpeg).unwrap();
         assert_eq!(q.original_mime, "image/jpeg");
         assert_eq!((q.thumbnail_width, q.thumbnail_height), (512, 256));
+    }
+
+    #[test]
+    fn camera_orientation_is_applied_to_thumbnail_without_copying_exif() {
+        use image::{ImageEncoder, metadata::Orientation};
+        let source = RgbImage::from_fn(800, 400, |x, _| {
+            if x < 400 {
+                Rgb([240, 20, 20])
+            } else {
+                Rgb([20, 20, 240])
+            }
+        });
+        let mut jpeg = Vec::new();
+        let mut encoder = JpegEncoder::new_with_quality(&mut jpeg, 90);
+        // Little-endian TIFF IFD with a single EXIF orientation=6 entry (90° clockwise).
+        encoder
+            .set_exif_metadata(vec![
+                0x49, 0x49, 42, 0, 8, 0, 0, 0, 1, 0, 0x12, 1, 3, 0, 1, 0, 0, 0, 6, 0, 0, 0, 0, 0,
+                0, 0,
+            ])
+            .unwrap();
+        encoder
+            .encode_image(&DynamicImage::ImageRgb8(source))
+            .unwrap();
+        let prepared = prepare_product_image(&jpeg).unwrap();
+        assert_eq!((prepared.width, prepared.height), (800, 400));
+        assert_eq!(
+            (prepared.thumbnail_width, prepared.thumbnail_height),
+            (256, 512)
+        );
+        let thumb = image::load_from_memory(&prepared.thumbnail_jpeg)
+            .unwrap()
+            .to_rgb8();
+        let top = thumb.get_pixel(128, 64).0;
+        let bottom = thumb.get_pixel(128, 448).0;
+        assert!(top[0] > 200 && top[2] < 60 && bottom[2] > 200 && bottom[0] < 60);
+        let mut decoder =
+            ImageReader::with_format(Cursor::new(&prepared.thumbnail_jpeg), ImageFormat::Jpeg)
+                .into_decoder()
+                .unwrap();
+        assert_eq!(decoder.orientation().unwrap(), Orientation::NoTransforms);
+        assert_eq!(
+            prepared.original_sha256,
+            <sha2::Sha256 as sha2::Digest>::digest(jpeg).as_slice()
+        );
     }
 
     #[test]

@@ -685,10 +685,31 @@ impl StoreAuthorization<'_> {
         .await
         .map_err(unavailable)?;
         let (version, archived) = current.ok_or(CatalogError::NotFound)?;
-        let replay:bool=sqlx::query_scalar(
-            "SELECT EXISTS(SELECT 1 FROM pos.processed_commands WHERE (tenant_id,store_id,actor_id,command_id,action)=($1,$2,$3,$4,$5))",
-        ).bind(self.actor.tenant_id).bind(self.actor.store_id).bind(self.actor.membership_id)
-            .bind(command).bind(MEDIA_ACTION).fetch_one(self.tx.as_mut()).await.map_err(unavailable)?;
+        // A known selected-store command for another actor/action/target or
+        // expected version is already a conflict, before any object I/O.
+        // Exact source digest is still enforced by immutable storage and the
+        // final durable command reservation; races remain detectable there.
+        let prior: Option<(Uuid, String, Value)> = sqlx::query_as(
+            "SELECT actor_id,action,result FROM pos.processed_commands
+             WHERE (tenant_id,store_id,command_id)=($1,$2,$3)",
+        )
+        .bind(self.actor.tenant_id)
+        .bind(self.actor.store_id)
+        .bind(command)
+        .fetch_optional(self.tx.as_mut())
+        .await
+        .map_err(unavailable)?;
+        let replay = if let Some((actor, action, result)) = prior {
+            if actor != self.actor.membership_id
+                || action != MEDIA_ACTION
+                || result != json!({"id":product,"version":expected+1,"image_key":key.thumbnail()})
+            {
+                return Err(AuthError::Conflict.into());
+            }
+            true
+        } else {
+            false
+        };
         if !replay && archived {
             return Err(CatalogError::ProductUnavailable);
         }

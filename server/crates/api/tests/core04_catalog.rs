@@ -1053,6 +1053,13 @@ async fn owner_catalog_commands_conflict_replay_scope_and_availability_controls(
         image_upload(&app, &owner, &upload_path, different_png).await,
         StatusCode::CONFLICT,
     );
+    // A known replay targeting a different expected version is rejected
+    // before image preparation, even when the supplied body is invalid.
+    let wrong_version = format!("{download_path}?command_id={media_command}&expected_version=2");
+    expect_status(
+        image_upload(&app, &owner, &wrong_version, b"invalid image".to_vec()).await,
+        StatusCode::CONFLICT,
+    );
     let stored: Option<String> =
         sqlx::query_scalar("SELECT image_key FROM pos.products WHERE (tenant_id,id)=($1,$2)")
             .bind(new_tenant)
