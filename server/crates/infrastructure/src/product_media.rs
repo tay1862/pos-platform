@@ -28,6 +28,23 @@ pub struct PreparedProductImage {
     pub thumbnail_jpeg: Vec<u8>,
 }
 
+/// Bounded source identity for exact command recovery without decoding or
+/// creating a new thumbnail. The raw bytes remain the immutable identity.
+pub fn product_image_identity(bytes: &[u8]) -> Result<([u8; 32], &'static str), ProductImageError> {
+    if bytes.is_empty() {
+        return Err(ProductImageError::Invalid);
+    }
+    if bytes.len() > MAX_PRODUCT_IMAGE_BYTES {
+        return Err(ProductImageError::Limit);
+    }
+    let mime = match image::guess_format(bytes).map_err(|_| ProductImageError::Unsupported)? {
+        ImageFormat::Jpeg => "image/jpeg",
+        ImageFormat::Png => "image/png",
+        _ => return Err(ProductImageError::Unsupported),
+    };
+    Ok((<sha2::Sha256 as sha2::Digest>::digest(bytes).into(), mime))
+}
+
 pub fn prepare_product_image(bytes: &[u8]) -> Result<PreparedProductImage, ProductImageError> {
     if bytes.is_empty() {
         return Err(ProductImageError::Invalid);
@@ -170,6 +187,18 @@ mod tests {
             prepared.original_sha256,
             <sha2::Sha256 as sha2::Digest>::digest(jpeg).as_slice()
         );
+    }
+
+    #[test]
+    fn source_identity_is_exact_and_independent_of_thumbnail_preparation() {
+        let source = png(16, 8);
+        let (digest, mime) = product_image_identity(&source).unwrap();
+        assert_eq!(mime, "image/png");
+        assert_eq!(
+            digest,
+            prepare_product_image(&source).unwrap().original_sha256
+        );
+        assert!(product_image_identity(b"not an image").is_err());
     }
 
     #[test]

@@ -658,6 +658,26 @@ impl StoreAuthorization<'_> {
         Ok(())
     }
 
+    async fn require_media_entitlement(&mut self) -> CatalogResult<()> {
+        use pos_application::entitlements::V1Module;
+        // No commercial limit policy exists yet. Only explicitly initialized,
+        // enabled baseline CATALOG with empty (unconfigured) limits qualifies
+        // for a new upload. Existing immutable reads/recovery are separate.
+        let allowed: Option<bool> = sqlx::query_scalar(
+            "SELECT enabled AND limits='{}'::jsonb FROM pos.tenant_modules
+             WHERE tenant_id=$1 AND module_key=$2",
+        )
+        .bind(self.actor.tenant_id)
+        .bind(V1Module::Catalog.key())
+        .fetch_optional(self.tx.as_mut())
+        .await
+        .map_err(unavailable)?;
+        if allowed != Some(true) {
+            return Err(AuthError::Forbidden.into());
+        }
+        Ok(())
+    }
+
     /// Preflight before expensive storage. The command's stable asset ID makes
     /// exact retry possible; no database lock is held during network I/O.
     pub async fn media_upload_key(
@@ -710,6 +730,9 @@ impl StoreAuthorization<'_> {
         } else {
             false
         };
+        if !replay {
+            self.require_media_entitlement().await?;
+        }
         if !replay && archived {
             return Err(CatalogError::ProductUnavailable);
         }
@@ -717,6 +740,53 @@ impl StoreAuthorization<'_> {
             return Err(CatalogError::VersionConflict);
         }
         Ok(key)
+    }
+
+    /// Return an exact historical command receipt before any storage write.
+    /// This also keeps replay stable when thumbnail preparation evolves or a
+    /// current module becomes unavailable. No new reference is attached here.
+    pub async fn recover_product_media(
+        &mut self,
+        product: Uuid,
+        command: Uuid,
+        expected: i64,
+        key: pos_application::catalog::media::ProductMediaKey,
+        source_digest: [u8; 32],
+    ) -> CatalogResult<Option<SavedProductMedia>> {
+        let scoped = self.media_upload_key(product, command, expected).await?;
+        if scoped != key {
+            return Err(AuthError::Forbidden.into());
+        }
+        let saved = SavedProductMedia {
+            id: product,
+            version: expected + 1,
+            image_key: key.thumbnail(),
+        };
+        let canonical = serde_json::to_vec(&(product, expected, &saved.image_key, source_digest))
+            .map_err(|_| AuthError::Unavailable)?;
+        let digest = Sha256::digest(canonical);
+        let prior: Option<(Vec<u8>, Value)> = sqlx::query_as(
+            "SELECT request_hash,result FROM pos.processed_commands
+              WHERE (tenant_id,store_id,actor_id,command_id,action)=($1,$2,$3,$4,$5)",
+        )
+        .bind(self.actor.tenant_id)
+        .bind(self.actor.store_id)
+        .bind(self.actor.membership_id)
+        .bind(command)
+        .bind(MEDIA_ACTION)
+        .fetch_optional(self.tx.as_mut())
+        .await
+        .map_err(unavailable)?;
+        if let Some((hash, stored)) = prior {
+            if hash != digest.as_slice() || stored != json!(saved) {
+                return Err(AuthError::Conflict.into());
+            }
+            self.authorize_media_write().await?;
+            return Ok(Some(saved));
+        }
+        // No current matching receipt: this is a prospective new operation.
+        self.require_media_entitlement().await?;
+        Ok(None)
     }
 
     /// Called only after both immutable objects exist. Recheck exact current
@@ -755,6 +825,10 @@ impl StoreAuthorization<'_> {
             .await
             .map_err(unavailable)?;
         self.authorize_media_write().await?;
+        // Recheck prospective new attach after the existing tenant catalog
+        // serialization lock. Future administrative entitlement mutation must
+        // share this lifecycle ordering before toggles are introduced.
+        self.require_media_entitlement().await?;
         let version:Option<i64>=sqlx::query_scalar(
             "UPDATE pos.products SET image_key=$4,version=version+1 WHERE (tenant_id,id,version)=($1,$2,$3)
              AND archived_at IS NULL RETURNING version",
