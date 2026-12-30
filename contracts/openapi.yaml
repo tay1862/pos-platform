@@ -1128,6 +1128,71 @@ paths:
           $ref: '#/components/responses/CatalogError'
         '503':
           $ref: '#/components/responses/CatalogError'
+  /v1/products/bulk-update:
+    post:
+      operationId: bulkUpdateProducts
+      summary: Owner applies a bounded shared-product patch atomically to selected versions
+      description: Every row must be current and valid. Shared patch preserves branch overrides; selected-store price/availability patch preserves shared catalog and other branches. Use shared version or selected-store version (0 if no branch override exists). No mixing shared and branch fields. A rejection leaves all rows unchanged.
+      security:
+        - ownerWeb: []
+      parameters:
+        - $ref: '#/components/parameters/CatalogMutationOrigin'
+        - $ref: '#/components/parameters/ApprovalIdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/BulkProductUpdate' }
+      responses:
+        '200':
+          description: All committed product versions or canonical command replay.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [request_id, data]
+                properties:
+                  request_id: {type: string, format: uuid}
+                  data:
+                    type: array
+                    minItems: 1
+                    maxItems: 50
+                    items:
+                      type: object
+                      required: [id, version]
+                      properties:
+                        id: {type: string, format: uuid}
+                        version: {type: integer, minimum: 1}
+        '400': { $ref: '#/components/responses/CatalogError' }
+        '401': { $ref: '#/components/responses/CatalogError' }
+        '403': { $ref: '#/components/responses/CatalogError' }
+        '404': { $ref: '#/components/responses/CatalogError' }
+        '409':
+          description: No edits committed; all invalid row IDs with reasons, or command conflict.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [request_id, error]
+                properties:
+                  request_id: {type: string, format: uuid}
+                  error:
+                    type: object
+                    required: [code, message_key, details]
+                    properties:
+                      code: {enum: [VERSION_CONFLICT, IDEMPOTENCY_CONFLICT]}
+                      message_key: {type: string}
+                      details:
+                        type: array
+                        maxItems: 50
+                        items:
+                          type: object
+                          required: [id, code]
+                          properties:
+                            id: {type: string, format: uuid}
+                            code: {enum: [RESOURCE_NOT_FOUND, VERSION_CONFLICT, BUSINESS_RULE_VIOLATION]}
+        '422': { $ref: '#/components/responses/CatalogError' }
+        '503': { $ref: '#/components/responses/CatalogError' }
   /v1/products/{id}:
     parameters:
       - $ref: '#/components/parameters/CatalogResourceId'
@@ -3226,6 +3291,71 @@ components:
           format: int32
         archived:
           type: boolean
+    BulkProductUpdate:
+      type: object
+      additionalProperties: false
+      required: [command_id, rows, patch]
+      properties:
+        command_id: {type: string, format: uuid}
+        rows:
+          type: array
+          minItems: 1
+          maxItems: 50
+          items:
+            type: object
+            additionalProperties: false
+            required: [id, expected_version]
+            properties:
+              id: {type: string, format: uuid}
+              expected_version: {type: integer, minimum: 0, maximum: 9007199254740990}
+        patch:
+          type: object
+          additionalProperties: false
+          properties:
+            category_id: {type: [string, 'null'], format: uuid}
+            base_price_lak: {type: [integer, 'null'], minimum: 0, maximum: 9007199254740991}
+            archived: {type: [boolean, 'null']}
+            branch_price: { $ref: '#/components/schemas/BranchPriceDraft' }
+            available: {type: [boolean, 'null']}
+          oneOf:
+            - anyOf:
+                - required: [category_id]
+                  properties: {category_id: {type: string}}
+                - required: [base_price_lak]
+                  properties: {base_price_lak: {type: integer}}
+                - required: [archived]
+                  properties: {archived: {type: boolean}}
+              not:
+                anyOf:
+                  - required: [branch_price]
+                  - required: [available]
+                    properties: {available: {type: boolean}}
+            - anyOf:
+                - required: [branch_price]
+                - required: [available]
+                  properties: {available: {type: boolean}}
+              not:
+                anyOf:
+                  - required: [category_id]
+                    properties: {category_id: {type: string}}
+                  - required: [base_price_lak]
+                    properties: {base_price_lak: {type: integer}}
+                  - required: [archived]
+                    properties: {archived: {type: boolean}}
+      if:
+        properties:
+          patch:
+            not:
+              anyOf:
+                - required: [branch_price]
+                - required: [available]
+                  properties: {available: {type: boolean}}
+      then:
+        properties:
+          rows:
+            items:
+              properties:
+                expected_version: {minimum: 1}
     ProductDraft:
       type: object
       required: [name, sku, category_id, base_price_lak, modifier_group_ids, archived]
