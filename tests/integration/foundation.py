@@ -124,6 +124,15 @@ def check_contracts(openapi):
     assert not provision.is_valid({**setup,"day_cutoff":"24:00"})
     assert not provision.is_valid({**setup,"default_locale":"fr"})
     print("PASS Owner business provisioning request and 4 invalid variants",flush=True)
+    branch = Draft202012Validator({"$ref":"#/components/schemas/OwnerBranchCreate",
+        "components":openapi["components"]},format_checker=FormatChecker())
+    branch_setup={k:setup[k] for k in ("command_id","branch_name","register_name","timezone","day_cutoff")}
+    branch_setup["tenant_id"]=reg["id"]
+    branch.validate(branch_setup)
+    assert not branch.is_valid({**branch_setup,"store_id":reg["id"]})
+    assert not branch.is_valid({**branch_setup,"membership_id":reg["id"]})
+    assert not branch.is_valid({**branch_setup,"day_cutoff":"24:00"})
+    print("PASS Owner branch provisioning request and 3 invalid variants",flush=True)
 
     employee = Draft202012Validator({"$ref":"#/components/schemas/EmployeeCreate","components":openapi["components"]},
                                     format_checker=FormatChecker())
