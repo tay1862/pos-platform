@@ -45,6 +45,41 @@
   },
   "allOf": [
     {
+      "if": { "properties": { "type": { "const": "payment.committed" } }, "required": ["type"] },
+      "then": {
+        "properties": {
+          "audience": { "const": {"roles":["OWNER","STAFF"],"capability":"receipt.read"} },
+          "payload": {
+            "type": "object", "additionalProperties": false,
+            "required": ["ticket_id", "checkout_id", "payment_id", "receipt_id"],
+            "properties": {
+              "ticket_id": { "type": "string", "format": "uuid" },
+              "checkout_id": { "type": "string", "format": "uuid" },
+              "payment_id": { "type": "string", "format": "uuid" },
+              "receipt_id": { "type": "string", "format": "uuid" }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": { "properties": { "type": { "const": "ticket.checkout_changed" } }, "required": ["type"] },
+      "then": {
+        "properties": {
+          "audience": { "const": {"roles":["OWNER","STAFF"],"capability":"ticket.read_all"} },
+          "payload": {
+            "type": "object", "additionalProperties": false,
+            "required": ["ticket_id", "checkout_id", "status"],
+            "properties": {
+              "ticket_id": { "type": "string", "format": "uuid" },
+              "checkout_id": { "type": "string", "format": "uuid" },
+              "status": { "enum": ["ACTIVE","REVIEW","CANCELLED","EXPIRED","COMMITTED"] }
+            }
+          }
+        }
+      }
+    },
+    {
       "if": { "properties": { "type": { "const": "catalog.updated" } }, "required": ["type"] },
       "then": {
         "properties": {

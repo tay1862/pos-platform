@@ -32,6 +32,7 @@ use crate::{
     owner_auth::{SESSION_COOKIE, check_command_id, check_origin, cookie},
 };
 
+mod checkout;
 mod production;
 
 #[derive(Clone)]
@@ -75,6 +76,7 @@ pub fn routes(
             get(list_presets).post(create_preset),
         )
         .route("/v1/ticket-name-presets/{id}", patch(update_preset))
+        .merge(checkout::routes())
         .merge(production::routes())
         .layer(DefaultBodyLimit::max(65_536))
         .with_state(Routes {
@@ -483,6 +485,11 @@ impl IntoResponse for Failure {
                 "tickets.version_conflict",
             ),
             TicketLocked => (StatusCode::CONFLICT, "TICKET_LOCKED", "tickets.locked"),
+            PaymentReviewRequired => (
+                StatusCode::CONFLICT,
+                "PAYMENT_REVIEW_REQUIRED",
+                "checkout.review_required",
+            ),
             ApprovalUnavailable => (
                 StatusCode::CONFLICT,
                 "APPROVAL_EXPIRED",

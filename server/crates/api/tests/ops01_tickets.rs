@@ -19,6 +19,8 @@ use uuid::Uuid;
 use webauthn_authenticator_rs::{WebauthnAuthenticator, softpasskey::SoftPasskey};
 use webauthn_rs::prelude::Url;
 
+#[path = "fin02/checkout.rs"]
+mod checkout;
 #[path = "ops03/production.rs"]
 mod production;
 
@@ -2386,6 +2388,22 @@ async fn named_tickets_atomic_rounds_concurrency_rename_replay_and_scope() {
     println!(
         "PASS TKT-04/05 split, appended new tax, merge, exact kip/discount conservation, stable jobs and immutable allocation"
     );
+    let split_winner = if one.0 == StatusCode::OK {
+        &one.1
+    } else {
+        &two.1
+    };
+    checkout::exercise(checkout::Fixture {
+        app: &app,
+        admin: &admin,
+        device: &device,
+        owner: &owner,
+        kitchen: &kitchen,
+        ticket: source_id,
+        split: &split_winner["data"],
+        append: &append,
+    })
+    .await;
 }
 
 async fn assert_consistent_ticket_read(
