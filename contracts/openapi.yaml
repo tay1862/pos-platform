@@ -2848,6 +2848,7 @@ paths:
     post:
       operationId: commitCheckout
       summary: Commit exact tenders against the frozen checkout quote
+      description: A duplicate verified transfer reference returns PAYMENT_REVIEW_REQUIRED and durably holds the checkout in REVIEW. Recover via GET before attempting any further action. The exact conflicting command remains a conflict on replay.
       security:
         - nativeDevice: []
         - ownerWeb: []

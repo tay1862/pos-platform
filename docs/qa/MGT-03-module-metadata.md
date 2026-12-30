@@ -9,3 +9,5 @@ Remaining work for ADM-08: agree a stable module registry/entitlement default an
 Actual test scope: fresh CORE04 scoped route integration with synthetic rows only (empty, pagination, selected tenant, unscoped Owner and Staff denial, invalid query and no mutation). Results must be recorded only after execution. Full MGT03/ADM08 remains IN_PROGRESS pending enforcement, support audit, UI and independent review. No production or real tenant data.
 
 Actual local checkpoint: locked ordinary Rust43 passed (15 ignored integration tests), fresh PostgreSQL 17.12 CORE04 3/3 passed including the scoped Owner metadata assertions, strict fmt/all-target Clippy with warnings denied passed, OpenAPI module response with four invalid fixtures and all existing contracts/events passed. Module rows were synthetic, and no dependency or migration changed. Hosted CI and independent review pending.
+
+A concrete proposed registry, baseline seeding and enforcement sequence is documented in [V1 entitlement implementation proposal](../engineering/v1-entitlement-implementation-proposal.md). It requires design review before changing actual authorization policy.
