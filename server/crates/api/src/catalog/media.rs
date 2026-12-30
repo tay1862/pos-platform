@@ -16,7 +16,7 @@ use axum::{
 use pos_application::{authentication::AuthError, catalog::CatalogError};
 use pos_infrastructure::{
     authorization::StoreActor,
-    product_media::{MAX_PRODUCT_IMAGE_BYTES, prepare_product_image},
+    product_media::{MAX_PRODUCT_IMAGE_BYTES, prepare_product_image, product_image_identity},
     product_media_storage::MediaStorageError,
 };
 use serde::{Deserialize, Serialize};
@@ -89,7 +89,6 @@ async fn upload(
         .media_upload_key(product, input.command_id, input.expected_version)
         .await?;
     scope.commit().await?;
-    let backend = state.media.as_ref().ok_or(AuthError::Unavailable)?;
     // Bound simultaneous authorized bodies, decoding and external writes.
     let slot = state
         .media_slots
@@ -103,6 +102,35 @@ async fn upload(
     .await
     .map_err(|_| AuthError::InvalidRequest)?
     .map_err(|_| AuthError::InvalidRequest)?;
+    let (slot, (bytes, identity)) = blocking_with_slot(slot, move || {
+        let identity = product_image_identity(&bytes);
+        (bytes, identity)
+    })
+    .await
+    .map_err(|_| AuthError::Unavailable)?;
+    let (source_digest, actual_mime) = identity.map_err(|_| CatalogError::CatalogRuleViolation)?;
+    if actual_mime != mime {
+        return Err(CatalogError::CatalogRuleViolation.into());
+    }
+    // Resolve a current exact command receipt and recheck the prospective
+    // entitlement before any provider I/O. A committed replay returns its
+    // immutable result even without provider configuration.
+    let actor = StoreActor::from_recent_owner(owner.recent_store_owner(access).await?)?;
+    let mut scope = state.auth.begin(actor).await?;
+    let recovered = scope
+        .recover_product_media(
+            product,
+            input.command_id,
+            input.expected_version,
+            key,
+            source_digest,
+        )
+        .await?;
+    scope.commit().await?;
+    if let Some(saved) = recovered {
+        return Ok(success(StatusCode::OK, Uuid::new_v4(), saved));
+    }
+    let backend = state.media.as_ref().ok_or(AuthError::Unavailable)?;
     let (_slot, (bytes, prepared)) = blocking_with_slot(slot, move || {
         let prepared = prepare_product_image(&bytes);
         (bytes, prepared)
@@ -110,8 +138,25 @@ async fn upload(
     .await
     .map_err(|_| AuthError::Unavailable)?;
     let prepared = prepared.map_err(|_| CatalogError::CatalogRuleViolation)?;
-    if prepared.original_mime != mime {
+    if prepared.original_mime != mime || prepared.original_sha256 != source_digest {
         return Err(CatalogError::CatalogRuleViolation.into());
+    }
+    // Decode may take time. Recheck current entitlement/target immediately
+    // before provider I/O, and recover a concurrent exact committed command.
+    let actor = StoreActor::from_recent_owner(owner.recent_store_owner(access).await?)?;
+    let mut scope = state.auth.begin(actor).await?;
+    let recovered = scope
+        .recover_product_media(
+            product,
+            input.command_id,
+            input.expected_version,
+            key,
+            source_digest,
+        )
+        .await?;
+    scope.commit().await?;
+    if let Some(saved) = recovered {
+        return Ok(success(StatusCode::OK, Uuid::new_v4(), saved));
     }
     backend
         .store(key, &bytes, &prepared)

@@ -2164,7 +2164,7 @@ paths:
     post:
       operationId: uploadProductImage
       summary: Recent-MFA Owner uploads a bounded JPEG or PNG and atomically attaches its prepared thumbnail
-      description: The server generates all private object paths from the authorized tenant, product and command. The existing product version is required. At most 8 MiB; max dimensions and pixel count validated. Exact command and bytes can be retried.
+      description: The server generates all private object paths from the authorized tenant, product and command. The existing product version is required. At most 8 MiB; max dimensions and pixel count validated. A new upload/attachment requires current enabled baseline CATALOG metadata with no unreviewed limits. Exact committed command and byte digest can recover the original result without provider writes; existing current authorized thumbnail reads remain available.
       security:
         - ownerWeb: []
       parameters:

@@ -278,6 +278,34 @@ impl ProductMediaBackend for QaMedia {
         })
     }
 }
+// Test-only storage double simulates a configuration change while object IO
+// was in progress; production has no entitlement mutation API.
+struct QaEntitlementFlip {
+    admin: PgPool,
+    tenant: Uuid,
+    inner: QaMedia,
+}
+impl ProductMediaBackend for QaEntitlementFlip {
+    fn store<'a>(
+        &'a self,
+        key: pos_application::catalog::media::ProductMediaKey,
+        original: &'a [u8],
+        prepared: &'a PreparedProductImage,
+    ) -> pos_infrastructure::product_media_storage::MediaFuture<'a, ()> {
+        Box::pin(async move {
+            self.inner.store(key, original, prepared).await?;
+            sqlx::query("UPDATE pos.tenant_modules SET enabled=false WHERE tenant_id=$1 AND module_key='CATALOG'")
+                .bind(self.tenant).execute(&self.admin).await.map_err(|_|MediaStorageError::Unavailable)?;
+            Ok(())
+        })
+    }
+    fn thumbnail<'a>(
+        &'a self,
+        key: pos_application::catalog::media::ProductMediaKey,
+    ) -> pos_infrastructure::product_media_storage::MediaFuture<'a, String> {
+        self.inner.thumbnail(key)
+    }
+}
 fn qa_media_backend() -> (Arc<dyn ProductMediaBackend>, bool) {
     if let Ok(endpoint) = env::var("POS_QA_MEDIA_ENDPOINT") {
         let parsed = Url::parse(&endpoint).unwrap();
@@ -1115,7 +1143,7 @@ async fn owner_catalog_commands_conflict_replay_scope_and_availability_controls(
     assert_eq!(image_saved["version"], 2);
     assert_eq!(
         expect_status(
-            image_upload(&app, &owner, &upload_path, png).await,
+            image_upload(&app, &owner, &upload_path, png.clone()).await,
             StatusCode::OK
         )["data"],
         image_saved
@@ -1131,6 +1159,85 @@ async fn owner_catalog_commands_conflict_replay_scope_and_availability_controls(
         image_upload(&app, &owner, &wrong_version, b"invalid image".to_vec()).await,
         StatusCode::CONFLICT,
     );
+    // Baseline CATALOG entitlement gates prospective image writes, not
+    // historical receipt recovery or the existing authorized thumbnail.
+    let new_upload = format!(
+        "{download_path}?command_id={}&expected_version=2",
+        Uuid::new_v4()
+    );
+    sqlx::query(
+        "UPDATE pos.tenant_modules SET enabled=false WHERE tenant_id=$1 AND module_key='CATALOG'",
+    )
+    .bind(new_tenant)
+    .execute(&admin)
+    .await
+    .unwrap();
+    expect_status(
+        image_upload(&app, &owner, &new_upload, png.clone()).await,
+        StatusCode::FORBIDDEN,
+    );
+    assert_eq!(
+        expect_status(
+            image_upload(&app, &owner, &upload_path, png.clone()).await,
+            StatusCode::OK
+        )["data"],
+        image_saved
+    );
+    expect_status(
+        catalog_request(&app, &owner, Method::GET, &download_path, None).await,
+        StatusCode::OK,
+    );
+    // Committed result recovery does not invoke or require the media provider.
+    let no_provider =
+        pos_api::catalog::routes(auth.clone(), Some(device.clone()), Some(owner_auth.clone()));
+    assert_eq!(
+        expect_status(
+            image_upload(&no_provider, &owner, &upload_path, png.clone()).await,
+            StatusCode::OK
+        )["data"],
+        image_saved
+    );
+
+    sqlx::query("UPDATE pos.tenant_modules SET enabled=true,limits='{\"unreviewed\":true}' WHERE tenant_id=$1 AND module_key='CATALOG'")
+        .bind(new_tenant).execute(&admin).await.unwrap();
+    expect_status(
+        image_upload(&app, &owner, &new_upload, png.clone()).await,
+        StatusCode::FORBIDDEN,
+    );
+    sqlx::query("DELETE FROM pos.tenant_modules WHERE tenant_id=$1 AND module_key='CATALOG'")
+        .bind(new_tenant)
+        .execute(&admin)
+        .await
+        .unwrap();
+    expect_status(
+        image_upload(&app, &owner, &new_upload, png.clone()).await,
+        StatusCode::FORBIDDEN,
+    );
+    sqlx::query("INSERT INTO pos.tenant_modules(tenant_id,module_key,enabled,limits) VALUES($1,'CATALOG',true,'{}')")
+        .bind(new_tenant).execute(&admin).await.unwrap();
+    let flipping = pos_api::catalog::routes_with_media(
+        auth.clone(),
+        Some(device.clone()),
+        Some(owner_auth.clone()),
+        Some(Arc::new(QaEntitlementFlip {
+            admin: admin.clone(),
+            tenant: new_tenant,
+            inner: QaMedia::default(),
+        })),
+    );
+    expect_status(
+        image_upload(&flipping, &owner, &new_upload, png).await,
+        StatusCode::FORBIDDEN,
+    );
+    // The object's write has occurred but the current DB attach must not.
+    sqlx::query(
+        "UPDATE pos.tenant_modules SET enabled=true WHERE tenant_id=$1 AND module_key='CATALOG'",
+    )
+    .bind(new_tenant)
+    .execute(&admin)
+    .await
+    .unwrap();
+
     let stored: Option<String> =
         sqlx::query_scalar("SELECT image_key FROM pos.products WHERE (tenant_id,id)=($1,$2)")
             .bind(new_tenant)
