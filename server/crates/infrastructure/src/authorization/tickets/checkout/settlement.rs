@@ -53,6 +53,10 @@ impl StoreAuthorization<'_> {
         {
             Ok(needs_route) => {
                 attempt.commit().await.map_err(unavailable)?;
+                if !plan.cash_applied_lak.is_zero() {
+                    self.validate_finance_cash(checkout.shift_id).await?;
+                }
+                self.advance_finance_shift(checkout.shift_id).await?;
                 Ok(SettlementOutcome::Applied { needs_route })
             }
             Err(TicketError::PaymentReviewRequired) => {

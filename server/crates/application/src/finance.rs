@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::catalog::{CatalogLine, TaxProfile};
+pub mod operations;
 
 pub use pos_domain::money::{
     self, BPS_SCALE, BasisPoints, CURRENCY_LAK, CashMovementEntry, CashMovementKind,

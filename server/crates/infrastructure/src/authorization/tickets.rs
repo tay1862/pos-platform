@@ -21,6 +21,7 @@ use uuid::Uuid;
 use super::{StoreAuthorization, Target, unavailable};
 
 mod checkout;
+mod finance;
 mod mutations;
 pub mod production;
 mod transfer_allocations;

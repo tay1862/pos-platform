@@ -33,6 +33,7 @@ use crate::{
 };
 
 mod checkout;
+mod finance;
 mod production;
 
 #[derive(Clone)]
@@ -77,6 +78,7 @@ pub fn routes(
         )
         .route("/v1/ticket-name-presets/{id}", patch(update_preset))
         .merge(checkout::routes())
+        .merge(finance::routes())
         .merge(production::routes())
         .layer(DefaultBodyLimit::max(65_536))
         .with_state(Routes {

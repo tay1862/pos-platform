@@ -1,6 +1,9 @@
 //! FIN-02 scenarios through the real Axum router, using the existing synthetic OPS fixture.
 use super::*;
 
+#[path = "../fin03/finance.rs"]
+mod finance;
+
 pub(super) struct Fixture<'a> {
     pub app: &'a Router,
     pub admin: &'a PgPool,
@@ -82,18 +85,15 @@ pub(super) async fn exercise(f: Fixture<'_>) {
     )
     .await;
     let series = Uuid::parse_str(created["data"]["receipt_series_id"].as_str().unwrap()).unwrap();
-    sqlx::query(
-        "INSERT INTO pos.shifts (tenant_id,store_id,id,register_id,opened_by,opening_cash)
-                 VALUES ($1,$2,$3,$4,$5,500)",
+    post(
+        app,
+        owner,
+        "/v1/shifts/open",
+        &json!({"command_id":Uuid::new_v4(),"shift_id":shift,
+        "register_id":register,"opening_cash_lak":500}),
+        StatusCode::OK,
     )
-    .bind(tenant)
-    .bind(store)
-    .bind(shift)
-    .bind(register)
-    .bind(member)
-    .execute(admin)
-    .await
-    .unwrap();
+    .await;
     sqlx::query(
         "INSERT INTO pos.printers
                  (tenant_id,store_id,id,name,transport,profile,paper_width_mm,capability,active)
@@ -514,6 +514,17 @@ pub(super) async fn exercise(f: Fixture<'_>) {
     println!(
         "PASS FIN-02 current-store receipt history grant, immutable stored amounts and stable cursor"
     );
+    finance::exercise(finance::Fixture {
+        app,
+        admin,
+        device,
+        owner,
+        staff: &staff,
+        other: &other,
+        receipt_id,
+        original: &receipt,
+    })
+    .await;
 }
 
 struct CheckoutContext<'a> {
