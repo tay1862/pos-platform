@@ -108,6 +108,15 @@ def check_contracts(openapi):
         if employee.is_valid(invalid): raise AssertionError("Employee create accepted invalid role/identity/name")
     print("PASS employee Staff/Kitchen contracts and 3 invalid variants",flush=True)
 
+    employee_edit=Draft202012Validator({"$ref":"#/components/schemas/EmployeeEdit","components":openapi["components"]},
+        format_checker=FormatChecker())
+    transition={"command_id":example_employee["command_id"],"expected_version":2,"display_name":"QA employee",
+                "status":"INACTIVE","role":"KITCHEN"}
+    employee_edit.validate(transition)
+    employee_edit.validate({k:v for k,v in transition.items() if k!="role"})
+    assert not employee_edit.is_valid({**transition,"role":"OWNER"})
+    print("PASS optional Staff/Kitchen role transition contract; Owner rejected",flush=True)
+
     permissions=Draft202012Validator(
         {"$ref":"#/components/schemas/EmployeePermissionsEdit","components":openapi["components"]},
         format_checker=FormatChecker())

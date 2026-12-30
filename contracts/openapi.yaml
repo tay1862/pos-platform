@@ -1109,8 +1109,8 @@ paths:
   /v1/employees/{id}:
     patch:
       operationId: editEmployee
-      summary: Rename or enable/disable a single-store Staff/Kitchen membership at expected version
-      description: No deletion or role escalation; multi-store membership changes require a separate explicit scope workflow.
+      summary: Rename, enable/disable or change an eligible single-store Staff/Kitchen membership at expected version
+      description: No deletion or Owner role escalation. Staff/Kitchen role transitions require an already INACTIVE membership, unchanged name/status and no retained permission or station assignments. Enable separately after role change. Multi-store global membership changes require explicit full-scope workflow.
       security:
         - ownerWeb: []
       parameters:
@@ -3130,6 +3130,7 @@ components:
         expected_version: { type: integer, minimum: 1, maximum: 9007199254740991 }
         display_name: { type: string, minLength: 1, maxLength: 120 }
         status: { enum: [ACTIVE, INACTIVE] }
+        role: { enum: [STAFF, KITCHEN], description: Optional role transition while already inactive. }
     EmployeeView:
       type: object
       required: [id, display_name, role, status, version]

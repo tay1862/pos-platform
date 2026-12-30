@@ -271,6 +271,11 @@ async fn owner_catalog_commands_conflict_replay_scope_and_availability_controls(
                 Some(device.clone()),
                 Some(owner_auth.clone()),
             ))
+            .merge(pos_api::tickets::routes(
+                auth.clone(),
+                Some(device.clone()),
+                Some(owner_auth.clone()),
+            ))
             .merge(pos_api::owner_auth::sessions(
                 Some(device.clone()),
                 Some(owner_auth.clone()),
@@ -1618,6 +1623,231 @@ async fn owner_catalog_commands_conflict_replay_scope_and_availability_controls(
     .await
     .unwrap();
     assert_eq!(count, 5);
+    // A role transition is deliberately a separate disabled-state action.
+    let candidate_path = format!("{employee_path}/{kitchen_id}");
+    let active_role = json!({"command_id":Uuid::new_v4(),"expected_version":1,"display_name":"QA Kitchen","status":"ACTIVE","role":"STAFF"});
+    expect_status(
+        catalog_request(
+            &app,
+            &owner,
+            Method::PATCH,
+            &candidate_path,
+            Some(&active_role),
+        )
+        .await,
+        StatusCode::UNPROCESSABLE_ENTITY,
+    );
+    let invalid_role = json!({"command_id":Uuid::new_v4(),"expected_version":1,"display_name":"QA Kitchen","status":"INACTIVE","role":"OWNER"});
+    expect_status(
+        catalog_request(
+            &app,
+            &owner,
+            Method::PATCH,
+            &candidate_path,
+            Some(&invalid_role),
+        )
+        .await,
+        StatusCode::BAD_REQUEST,
+    );
+    let code = expect_status(
+        catalog_request(
+            &app,
+            &owner,
+            Method::POST,
+            "/v1/activation-codes",
+            Some(&json!({"membership_id":kitchen_id})),
+        )
+        .await,
+        StatusCode::CREATED,
+    );
+    let kitchen_native = device
+        .activate(
+            Activation {
+                code: code["data"]["code"].as_str().unwrap().to_owned(),
+                pin: "516209".to_owned(),
+                name: "QA role candidate".to_owned(),
+                platform: "android".to_owned(),
+            },
+            "192.0.2.90".parse().unwrap(),
+            Uuid::new_v4(),
+        )
+        .await
+        .unwrap();
+    let station_id = fixture(712);
+    let station_path = format!("/v1/stations/{station_id}/members");
+    let station_version: i64 = sqlx::query_scalar(
+        "SELECT version FROM pos.stations WHERE (tenant_id,store_id,id)=($1,$2,$3)",
+    )
+    .bind(tenant)
+    .bind(store)
+    .bind(station_id)
+    .fetch_one(&admin)
+    .await
+    .unwrap();
+    let station_assign = json!({"command_id":Uuid::new_v4(),"expected_version":station_version,"membership_ids":[kitchen_id]});
+    expect_status(
+        catalog_request(
+            &app,
+            &owner,
+            Method::PUT,
+            &station_path,
+            Some(&station_assign),
+        )
+        .await,
+        StatusCode::OK,
+    );
+    let disable_role = json!({"command_id":Uuid::new_v4(),"expected_version":1,"display_name":"QA Kitchen","status":"INACTIVE"});
+    expect_status(
+        catalog_request(
+            &app,
+            &owner,
+            Method::PATCH,
+            &candidate_path,
+            Some(&disable_role),
+        )
+        .await,
+        StatusCode::OK,
+    );
+    let role = json!({"command_id":Uuid::new_v4(),"expected_version":2,"display_name":"QA Kitchen","status":"INACTIVE","role":"STAFF"});
+    expect_status(
+        catalog_request(&app, &owner, Method::PATCH, &candidate_path, Some(&role)).await,
+        StatusCode::UNPROCESSABLE_ENTITY,
+    );
+    let station_clear = json!({"command_id":Uuid::new_v4(),"expected_version":station_version+1,"membership_ids":[]});
+    expect_status(
+        catalog_request(
+            &app,
+            &owner,
+            Method::PUT,
+            &station_path,
+            Some(&station_clear),
+        )
+        .await,
+        StatusCode::OK,
+    );
+    let changed_role = expect_status(
+        catalog_request(&app, &owner, Method::PATCH, &candidate_path, Some(&role)).await,
+        StatusCode::OK,
+    )["data"]
+        .clone();
+    assert_eq!(changed_role["role"], "STAFF");
+    assert_eq!(changed_role["version"], 3);
+    assert_eq!(
+        expect_status(
+            catalog_request(&app, &owner, Method::PATCH, &candidate_path, Some(&role)).await,
+            StatusCode::OK
+        )["data"],
+        changed_role
+    );
+    let enable_role = json!({"command_id":Uuid::new_v4(),"expected_version":3,"display_name":"QA Kitchen","status":"ACTIVE"});
+    expect_status(
+        catalog_request(
+            &app,
+            &owner,
+            Method::PATCH,
+            &candidate_path,
+            Some(&enable_role),
+        )
+        .await,
+        StatusCode::OK,
+    );
+    assert!(
+        device
+            .refresh(
+                &kitchen_native.refresh.expose_for_delivery(),
+                "192.0.2.90".parse().unwrap(),
+                Uuid::new_v4()
+            )
+            .await
+            .is_err()
+    );
+    let code = expect_status(
+        catalog_request(
+            &app,
+            &owner,
+            Method::POST,
+            "/v1/activation-codes",
+            Some(&json!({"membership_id":kitchen_id})),
+        )
+        .await,
+        StatusCode::CREATED,
+    );
+    let staff_native = device
+        .activate(
+            Activation {
+                code: code["data"]["code"].as_str().unwrap().to_owned(),
+                pin: "516209".to_owned(),
+                name: "QA re-enrolled role".to_owned(),
+                platform: "android".to_owned(),
+            },
+            "192.0.2.90".parse().unwrap(),
+            Uuid::new_v4(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(staff_native.identity.role, "STAFF");
+    let disable_again = json!({"command_id":Uuid::new_v4(),"expected_version":4,"display_name":"QA Kitchen","status":"INACTIVE"});
+    expect_status(
+        catalog_request(
+            &app,
+            &owner,
+            Method::PATCH,
+            &candidate_path,
+            Some(&disable_again),
+        )
+        .await,
+        StatusCode::OK,
+    );
+    let role_back = json!({"command_id":Uuid::new_v4(),"expected_version":5,"display_name":"QA Kitchen","status":"INACTIVE","role":"KITCHEN"});
+    let b = expect_status(
+        catalog_request(
+            &app,
+            &owner,
+            Method::PATCH,
+            &candidate_path,
+            Some(&role_back),
+        )
+        .await,
+        StatusCode::OK,
+    );
+    assert_eq!(b["data"]["role"], "KITCHEN");
+
+    // A retained inherited grant prevents switching Staff into a Kitchen role.
+    let disable_granted = json!({"command_id":Uuid::new_v4(),"expected_version":3,"display_name":"QA renamed","status":"INACTIVE"});
+    expect_status(
+        catalog_request(
+            &app,
+            &owner,
+            Method::PATCH,
+            &edit_path,
+            Some(&disable_granted),
+        )
+        .await,
+        StatusCode::OK,
+    );
+    let role_with_grant = json!({"command_id":Uuid::new_v4(),"expected_version":4,"display_name":"QA renamed","status":"INACTIVE","role":"KITCHEN"});
+    expect_status(
+        catalog_request(
+            &app,
+            &owner,
+            Method::PATCH,
+            &edit_path,
+            Some(&role_with_grant),
+        )
+        .await,
+        StatusCode::UNPROCESSABLE_ENTITY,
+    );
+    assert!(
+        sqlx::query("UPDATE pos.memberships SET role='OWNER' WHERE (tenant_id,id)=($1,$2)")
+            .bind(tenant)
+            .bind(kitchen_id)
+            .execute(&owner_db)
+            .await
+            .is_err()
+    );
+    println!(
+        "PASS disabled Staff/Kitchen role transitions, no Owner or live transition, old native session rejected, inherited grant blocks change"
+    );
     println!(
         "PASS MGT-03 scoped employee create Staff/Kitchen, no Owner/user linking, replay/rollback, current activation and disable/re-enable revocation"
     );
