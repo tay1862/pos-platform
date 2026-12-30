@@ -11,7 +11,8 @@ use axum::{
 };
 use pos_application::authentication::AuthError;
 use pos_infrastructure::owner_auth::business::{
-    BranchCreate, BusinessCreate, StoreProfileEdit, StoreProfileError,
+    BranchCreate, BusinessCreate, StoreProfileEdit, StoreProfileError, StoreSettingsEdit,
+    StoreSettingsError,
 };
 use serde::Deserialize;
 use uuid::Uuid;
@@ -23,6 +24,7 @@ pub(super) fn routes() -> Router<Sessions> {
         .route("/v1/tenants", get(tenants).post(create))
         .route("/v1/stores", get(stores).post(create_branch))
         .route("/v1/stores/{id}", get(profile).patch(edit_profile))
+        .route("/v1/settings", get(settings).patch(edit_settings))
 }
 
 #[derive(Deserialize)]
@@ -180,5 +182,61 @@ async fn edit_profile(
     Ok(success(
         request,
         owner.edit_store_profile(access, id, input, request).await?,
+    ))
+}
+
+async fn settings(State(state): State<Sessions>, headers: HeaderMap) -> Result<Response, Failure> {
+    let owner = state.owner.ok_or(AuthError::Rejected)?;
+    check_origin(&headers, &owner, false)?;
+    let access = cookie(&headers, SESSION_COOKIE)?.ok_or(AuthError::Rejected)?;
+    Ok(success(Uuid::new_v4(), owner.store_settings(access).await?))
+}
+
+struct SettingsFailure(StoreSettingsError);
+impl From<AuthError> for SettingsFailure {
+    fn from(e: AuthError) -> Self {
+        Self(e.into())
+    }
+}
+impl From<StoreSettingsError> for SettingsFailure {
+    fn from(e: StoreSettingsError) -> Self {
+        Self(e)
+    }
+}
+impl IntoResponse for SettingsFailure {
+    fn into_response(self) -> Response {
+        match self.0 {
+            StoreSettingsError::Auth(auth) => Failure::from(auth).into_response(),
+            StoreSettingsError::VersionConflict => (
+                StatusCode::CONFLICT,
+                [(header::CACHE_CONTROL, "no-store")],
+                Json(crate::ErrorResponse {
+                    error: crate::ErrorData {
+                        code: "VERSION_CONFLICT",
+                        message_key: "store.settings_version_conflict",
+                        details: [],
+                    },
+                    request_id: Uuid::new_v4().to_string(),
+                }),
+            )
+                .into_response(),
+        }
+    }
+}
+
+async fn edit_settings(
+    State(state): State<Sessions>,
+    headers: HeaderMap,
+    input: Result<Json<StoreSettingsEdit>, JsonRejection>,
+) -> Result<Response, SettingsFailure> {
+    let owner = state.owner.ok_or(AuthError::Rejected)?;
+    check_origin(&headers, &owner, true)?;
+    let access = cookie(&headers, SESSION_COOKIE)?.ok_or(AuthError::Rejected)?;
+    let Json(input) = input.map_err(|_| AuthError::InvalidRequest)?;
+    check_command_id(&headers, input.command_id)?;
+    let request = Uuid::new_v4();
+    Ok(success(
+        request,
+        owner.edit_store_settings(access, input, request).await?,
     ))
 }

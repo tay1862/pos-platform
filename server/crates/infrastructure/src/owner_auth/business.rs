@@ -375,3 +375,85 @@ impl PgOwnerAuth {
         Ok(profile)
     }
 }
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StoreSettingsEdit {
+    pub command_id: Uuid,
+    pub expected_version: i64,
+    pub theme: String,
+    pub operating_days: Vec<u8>,
+}
+
+#[derive(serde::Deserialize, Serialize)]
+pub struct StoreSettings {
+    pub store_id: Uuid,
+    pub version: i64,
+    pub theme: String,
+    pub operating_days: Vec<u8>,
+}
+
+#[derive(Debug)]
+pub enum StoreSettingsError {
+    Auth(AuthError),
+    VersionConflict,
+}
+impl From<AuthError> for StoreSettingsError {
+    fn from(error: AuthError) -> Self {
+        Self::Auth(error)
+    }
+}
+
+impl PgOwnerAuth {
+    pub async fn store_settings(&self, access: &str) -> Result<StoreSettings> {
+        let mut tx = self.business_transaction(access).await?;
+        let row: Option<serde_json::Value> =
+            sqlx::query_scalar("SELECT pos_private.read_owner_store_settings()")
+                .fetch_one(tx.as_mut())
+                .await
+                .map_err(unavailable)?;
+        let settings =
+            serde_json::from_value(row.ok_or(AuthError::Forbidden)?).map_err(unavailable)?;
+        tx.commit().await.map_err(unavailable)?;
+        Ok(settings)
+    }
+
+    pub async fn edit_store_settings(
+        &self,
+        access: &str,
+        mut input: StoreSettingsEdit,
+        request: Uuid,
+    ) -> std::result::Result<StoreSettings, StoreSettingsError> {
+        input.operating_days.sort_unstable();
+        if input.command_id.is_nil()
+            || !(0..9_007_199_254_740_991).contains(&input.expected_version)
+            || !matches!(input.theme.as_str(), "SYSTEM" | "LIGHT" | "DARK")
+            || !(1..=7).contains(&input.operating_days.len())
+            || input.operating_days.iter().any(|d| !(1..=7).contains(d))
+            || input.operating_days.windows(2).any(|d| d[0] == d[1])
+        {
+            return Err(AuthError::InvalidRequest.into());
+        }
+        let days = serde_json::to_value(input.operating_days).map_err(unavailable)?;
+        let mut tx = self.business_transaction(access).await?;
+        let row: serde_json::Value =
+            sqlx::query_scalar("SELECT pos_private.edit_owner_store_settings($1,$2,$3,$4,$5)")
+                .bind(input.command_id)
+                .bind(input.expected_version)
+                .bind(input.theme)
+                .bind(days)
+                .bind(request)
+                .fetch_one(tx.as_mut())
+                .await
+                .map_err(|e| {
+                    if e.as_database_error().and_then(|e| e.code()).as_deref() == Some("40001") {
+                        StoreSettingsError::VersionConflict
+                    } else {
+                        provision_error(e).into()
+                    }
+                })?;
+        let settings = serde_json::from_value(row).map_err(unavailable)?;
+        tx.commit().await.map_err(unavailable)?;
+        Ok(settings)
+    }
+}

@@ -142,6 +142,15 @@ def check_contracts(openapi):
     assert not profile.is_valid({**profile_edit,"expected_version":0})
     assert not profile.is_valid({**profile_edit,"day_cutoff":"25:00"})
     print("PASS selected store profile contract and 3 invalid variants",flush=True)
+    settings = Draft202012Validator({"$ref":"#/components/schemas/StoreSettingsEdit",
+        "components":openapi["components"]},format_checker=FormatChecker())
+    setting_edit={"command_id":reg["command_id"],"expected_version":0,"theme":"DARK","operating_days":[5,6,7]}
+    settings.validate(setting_edit)
+    assert not settings.is_valid({**setting_edit,"theme":"arbitrary"})
+    assert not settings.is_valid({**setting_edit,"operating_days":[5,5]})
+    assert not settings.is_valid({**setting_edit,"operating_days":[0,8]})
+    assert not settings.is_valid({**setting_edit,"tax_profile":"unapproved"})
+    print("PASS typed store settings and 4 invalid variants",flush=True)
 
     employee = Draft202012Validator({"$ref":"#/components/schemas/EmployeeCreate","components":openapi["components"]},
                                     format_checker=FormatChecker())
