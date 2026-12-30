@@ -2846,6 +2846,27 @@ paths:
           $ref: '#/components/responses/TicketError'
         '503':
           $ref: '#/components/responses/TicketError'
+  /v1/receipts:
+    get:
+      operationId: listImmutableReceipts
+      summary: Read recent immutable receipt summaries in the current store with receipt.read
+      security:
+        - nativeDevice: []
+        - ownerWeb: []
+      parameters:
+        - name: after
+          in: query
+          schema: {type: string, format: uuid}
+        - name: limit
+          in: query
+          schema: {type: integer, minimum: 1, maximum: 100, default: 50}
+      responses:
+        '200':
+          description: Current store immutable receipt summaries in descending payment commit time and ID order
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ReceiptPageEnvelope'}
+        default: {$ref: '#/components/responses/TicketError'}
   /v1/receipts/{id}:
     get:
       operationId: getImmutableReceipt
@@ -3412,6 +3433,37 @@ components:
             discount: { $ref: '#/components/schemas/AppliedCheckoutDiscount' }
             payment_id: { type: [string, 'null'], format: uuid }
             receipt_id: { type: [string, 'null'], format: uuid }
+    ReceiptPageEnvelope:
+      type: object
+      additionalProperties: false
+      required: [request_id, data]
+      properties:
+        request_id: {type: string, format: uuid}
+        data:
+          type: object
+          additionalProperties: false
+          required: [items, next_after]
+          properties:
+            items:
+              type: array
+              maxItems: 100
+              items:
+                type: object
+                additionalProperties: false
+                required: [receipt_id, series_id, receipt_no, ticket_id, business_date, committed_at, currency, subtotal_lak, discount_lak, tax_lak, total_lak]
+                properties:
+                  receipt_id: {type: string, format: uuid}
+                  series_id: {type: string, format: uuid}
+                  receipt_no: {type: integer, minimum: 1, maximum: 9007199254740991}
+                  ticket_id: {type: string, format: uuid}
+                  business_date: {type: string, format: date}
+                  committed_at: {type: string, format: date-time}
+                  currency: {const: LAK}
+                  subtotal_lak: {type: integer, minimum: 0, maximum: 9007199254740991}
+                  discount_lak: {type: integer, minimum: 0, maximum: 9007199254740991}
+                  tax_lak: {type: integer, minimum: 0, maximum: 9007199254740991}
+                  total_lak: {type: integer, minimum: 0, maximum: 9007199254740991}
+            next_after: {type: [string, 'null'], format: uuid}
     CheckoutReceiptEnvelope:
       type: object
       required: [request_id, data]
