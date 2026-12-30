@@ -21,9 +21,10 @@
 |---|---|---|---|---|
 | `CORE-01`–`CORE-04` | Codex | Independent | `VERIFIED` | Base commit `e2b728c` (PR #8–#11) |
 | `CORE-05` (logout follow-up) | Codex | Antigravity | `REVIEW` | `d68866f` ຜ່ານ Cross-test (`APPROVED` checkpoint: [PR #12 comment](https://github.com/tay1862/pos-platform/pull/12#issuecomment-8192801732)); ຍັງຄ້າງ native/offline/physical QA |
-| `docs/backend-first-gcp-adr` | Antigravity | Codex | `REVIEW` | ບັນທຶກແຜນ Backend-First, Multi-Frontend 4 ຈຸດ ແລະ GCP 2A/3B |
-| `OPS-01` | Antigravity | Codex | `IN_PROGRESS` | Branch `ops/ops-01` ຈາກ `e2b728c` |
-| `FIN-01` / `OPS-03` | Unclaimed | TBD | `TODO` | ພ້ອມເລີ່ມຂະໜານກັນຫຼັງ `OPS-01` |
+| `docs/backend-first-gcp-adr` | Antigravity | Codex | `REVIEW` | [PR #14](https://github.com/tay1862/pos-platform/pull/14) — ແຜນ Backend-First, Multi-Frontend 4 ຈຸດ ແລະ GCP 2A/3B |
+| `OPS-01` | Antigravity | Codex | `REVIEW` | [PR #15](https://github.com/tay1862/pos-platform/pull/15) (`5291c16`) — named tickets, atomic rounds, presets |
+| `FIN-01` | Antigravity | Codex | `REVIEW` | [PR #16](https://github.com/tay1862/pos-platform/pull/16) (`f0ce5eb`, impl `5605049`) — checked LAK, allocations, 7,000 property trials |
+| `OPS-03` | Unclaimed | TBD | `TODO` | ວ່າງໃຫ້ Codex `CLAIM` ຂະໜານໄດ້ໂດຍບໍ່ຊົນໄຟລ໌; ຖ້າຍັງວ່າງ Antigravity ຈະຮັບຕໍ່ໃນຮອບຖັດໄປ |
 | `Gate A` (`FND-03`, `FND-04`) | — | — | `OPEN` | ລໍທົດສອບໂທລະສັບ ແລະ printer ຈິງ ([Issue #5](https://github.com/tay1862/pos-platform/issues/5)) |
 
 > ໝາຍເຫດ: branch `docs/agent-coordination` ຂອງ Codex (commit `de2e3bf`) ຍັງຢູ່ເທິງ GitHub; ໃຫ້ຮັກສາທັງ Issue #13 ແລະ ໄຟລ໌ນີ້ໃຫ້ກົງກັນໃນທຸກຮອບ handoff.
