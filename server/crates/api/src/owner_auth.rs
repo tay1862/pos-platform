@@ -36,7 +36,7 @@ const REFRESH_COOKIE: &str = "__Host-pos-owner-refresh";
 mod business;
 mod employees;
 mod invitations;
-mod modules;
+mod management_read;
 
 #[derive(Clone)]
 struct OwnerRoutes<Mail> {
@@ -798,10 +798,10 @@ impl IntoResponse for Failure {
     }
 }
 
-/// Read-only business module metadata on the current verified Owner session.
-pub fn module_routes(
+/// Selected-scope management metadata on the current verified Owner session.
+pub fn management_read_routes(
     authorization: pos_infrastructure::authorization::PgAuthorization,
     owner: Option<PgOwnerAuth>,
 ) -> Router {
-    modules::routes(authorization, owner)
+    management_read::routes(authorization, owner)
 }

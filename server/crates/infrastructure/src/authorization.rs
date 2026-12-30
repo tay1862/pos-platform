@@ -15,6 +15,7 @@ use crate::{
 };
 
 pub mod approvals;
+pub mod audit;
 pub mod catalog;
 pub mod modules;
 pub mod registers;

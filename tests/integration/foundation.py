@@ -163,6 +163,19 @@ def check_contracts(openapi):
     assert not modules.is_valid(page({**module_row,"module_key":""}))
     print("PASS read-only module metadata response and 4 invalid variants",flush=True)
 
+    audit = Draft202012Validator({"$ref":"#/components/schemas/OwnerAuditPageEnvelope",
+        "components":openapi["components"]},format_checker=FormatChecker())
+    audit_row = {"id":reg["id"],"actor_id":None,"device_id":None,"action":"qa.action",
+                 "target_type":"QA","target_id":None,"request_id":reg["command_id"],
+                 "created_at":"2026-12-30T12:00:00.000000Z"}
+    audit.validate(page(audit_row))
+    assert not audit.is_valid(page({**audit_row,"after_redacted":{"fixture":"hidden"}}))
+    assert not audit.is_valid(page({**audit_row,"reason":"hidden"}))
+    assert not audit.is_valid(page({**audit_row,"created_at":"bad"}))
+    assert not audit.is_valid(page({**audit_row,"action":""}))
+    print("PASS selected-store audit metadata response and 4 invalid variants",flush=True)
+
+
 
     media_saved=Draft202012Validator({"$ref":"#/components/schemas/ProductMediaSaved",
         "components":openapi["components"]},format_checker=FormatChecker())
