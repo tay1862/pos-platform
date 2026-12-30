@@ -23,6 +23,11 @@ pub struct PgEnrollment {
 }
 
 impl PgEnrollment {
+    /// Use the existing bounded role pool, not an extra credential or connection pool.
+    pub fn readiness_probe(&self) -> crate::Postgres {
+        crate::Postgres::from_pool(self.pool.clone())
+    }
+
     pub async fn connect(url: &str) -> Result<Self> {
         let pool = PgPoolOptions::new()
             .max_connections(5)
