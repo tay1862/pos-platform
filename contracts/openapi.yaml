@@ -1266,6 +1266,25 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/OwnerAuditPageEnvelope'}
         default: {$ref: '#/components/responses/OwnerAuthError'}
+  /v1/audit-events/{id}:
+    get:
+      operationId: getOwnerAuditDetail
+      summary: Selected-store Owner audit metadata and reviewed typed change
+      description: Current Owner audit authority only. Catalog versions and register state are allowlisted; other or malformed historical details remain metadata-only. No raw stored objects, names, free-text reasons or credentials are returned.
+      security:
+        - ownerWeb: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: {type: string, format: uuid}
+      responses:
+        '200':
+          description: Immutable selected-store audit event and optional typed change.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/OwnerAuditDetailEnvelope'}
+        default: {$ref: '#/components/responses/OwnerAuthError'}
   /v1/owner-invitations:
     post:
       operationId: issueOwnerInvitation
@@ -3658,20 +3677,52 @@ components:
             items:
               type: array
               maxItems: 100
-              items:
-                type: object
-                additionalProperties: false
-                required: [id, actor_id, device_id, action, target_type, target_id, request_id, created_at]
-                properties:
-                  id: {type: string, format: uuid}
-                  actor_id: {type: [string, 'null'], format: uuid}
-                  device_id: {type: [string, 'null'], format: uuid}
-                  action: {type: string, minLength: 1, maxLength: 128}
-                  target_type: {type: string, minLength: 1, maxLength: 128}
-                  target_id: {type: [string, 'null'], format: uuid}
-                  request_id: {type: string, format: uuid}
-                  created_at: {type: string, format: date-time}
+              items: {$ref: '#/components/schemas/OwnerAuditMetadata'}
             next_after: {type: [string, 'null'], format: uuid}
+    OwnerAuditMetadata:
+      type: object
+      additionalProperties: false
+      required: [id, actor_id, device_id, action, target_type, target_id, request_id, created_at]
+      properties:
+        id: {type: string, format: uuid}
+        actor_id: {type: [string, 'null'], format: uuid}
+        device_id: {type: [string, 'null'], format: uuid}
+        action: {type: string, minLength: 1, maxLength: 128}
+        target_type: {type: string, minLength: 1, maxLength: 128}
+        target_id: {type: [string, 'null'], format: uuid}
+        request_id: {type: string, format: uuid}
+        created_at: {type: string, format: date-time}
+    OwnerAuditDetailEnvelope:
+      type: object
+      additionalProperties: false
+      required: [request_id, data]
+      properties:
+        request_id: {type: string, format: uuid}
+        data:
+          type: object
+          additionalProperties: false
+          required: [metadata, change]
+          properties:
+            metadata: {$ref: '#/components/schemas/OwnerAuditMetadata'}
+            change:
+              oneOf:
+                - type: 'null'
+                - type: object
+                  additionalProperties: false
+                  required: [kind, before_version, after_version]
+                  properties:
+                    kind: {const: catalog_version}
+                    before_version: {type: [integer, 'null'], minimum: 1, maximum: 9007199254740991}
+                    after_version: {type: integer, minimum: 1, maximum: 9007199254740991}
+                - type: object
+                  additionalProperties: false
+                  required: [kind, before_version, after_version, before_active, after_active]
+                  properties:
+                    kind: {const: register_state}
+                    before_version: {type: [integer, 'null'], minimum: 1, maximum: 9007199254740991}
+                    after_version: {type: integer, minimum: 1, maximum: 9007199254740991}
+                    before_active: {type: [boolean, 'null']}
+                    after_active: {type: boolean}
     OwnerModulePageEnvelope:
       type: object
       additionalProperties: false

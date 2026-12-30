@@ -717,6 +717,44 @@ async fn owner_catalog_commands_conflict_replay_scope_and_availability_controls(
         catalog_request(&app, &staff_session, Method::GET, audit_path, None).await,
         StatusCode::UNAUTHORIZED,
     );
+    let unknown_detail = expect_status(
+        catalog_request(
+            &app,
+            &owner,
+            Method::GET,
+            &format!("{audit_path}/{latest}"),
+            None,
+        )
+        .await,
+        StatusCode::OK,
+    );
+    assert_eq!(unknown_detail["data"]["metadata"]["id"], json!(latest));
+    assert_eq!(unknown_detail["data"]["change"], Value::Null);
+    assert!(!unknown_detail.to_string().contains("qa-private-detail"));
+    for inaccessible in [foreign, tenant_only] {
+        expect_status(
+            catalog_request(
+                &app,
+                &owner,
+                Method::GET,
+                &format!("{audit_path}/{inaccessible}"),
+                None,
+            )
+            .await,
+            StatusCode::BAD_REQUEST,
+        );
+    }
+    expect_status(
+        catalog_request(
+            &app,
+            &staff_session,
+            Method::GET,
+            &format!("{audit_path}/{latest}"),
+            None,
+        )
+        .await,
+        StatusCode::UNAUTHORIZED,
+    );
     let register_list = expect_status(
         catalog_request(&app, &owner, Method::GET, "/v1/registers", None).await,
         StatusCode::OK,
@@ -1298,6 +1336,27 @@ async fn owner_catalog_commands_conflict_replay_scope_and_availability_controls(
         )
         .await,
         StatusCode::CREATED,
+    );
+    let prospective_audit:Uuid=sqlx::query_scalar("SELECT id FROM pos.audit_events WHERE tenant_id=$1 AND store_id=$2 AND target_id=$3 AND action='catalog.category_saved'")
+        .bind(new_tenant).bind(branch_id).bind(prospective_id).fetch_one(&admin).await.unwrap();
+    let version_detail = expect_status(
+        catalog_request(
+            &app,
+            &owner,
+            Method::GET,
+            &format!("{audit_path}/{prospective_audit}"),
+            None,
+        )
+        .await,
+        StatusCode::OK,
+    );
+    assert_eq!(
+        version_detail["data"]["change"],
+        json!({"kind":"catalog_version","before_version":null,"after_version":1})
+    );
+    assert_eq!(
+        version_detail["data"]["metadata"]["target_id"],
+        json!(prospective_id)
     );
     let flipping = pos_api::catalog::routes_with_media(
         auth.clone(),
@@ -2277,6 +2336,25 @@ async fn owner_catalog_commands_conflict_replay_scope_and_availability_controls(
     assert_eq!(saved_edit["version"], 2);
     assert_eq!(saved_edit["active"], false);
     assert_eq!(saved_edit["receipt_series_id"], json!(series));
+    let register_audit:Uuid=sqlx::query_scalar("SELECT id FROM pos.audit_events WHERE tenant_id=$1 AND store_id=$2 AND target_id=$3 AND action='register.edit'")
+        .bind(tenant).bind(store).bind(register_id).fetch_one(&admin).await.unwrap();
+    let detail = expect_status(
+        catalog_request(
+            &app,
+            &owner,
+            Method::GET,
+            &format!("{audit_path}/{register_audit}"),
+            None,
+        )
+        .await,
+        StatusCode::OK,
+    );
+    assert_eq!(
+        detail["data"]["change"],
+        json!({"kind":"register_state","before_version":1,"after_version":2,"before_active":true,"after_active":false})
+    );
+    assert!(!detail.to_string().contains("QA inactive"));
+
     let stale =
         json!({"command_id":Uuid::new_v4(),"expected_version":1,"name":"stale","active":true});
     expect_status(

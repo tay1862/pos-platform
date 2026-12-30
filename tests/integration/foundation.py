@@ -174,6 +174,23 @@ def check_contracts(openapi):
     assert not audit.is_valid(page({**audit_row,"created_at":"bad"}))
     assert not audit.is_valid(page({**audit_row,"action":""}))
     print("PASS selected-store audit metadata response and 4 invalid variants",flush=True)
+    detail = Draft202012Validator({"$ref":"#/components/schemas/OwnerAuditDetailEnvelope",
+        "components":openapi["components"]},format_checker=FormatChecker())
+    detail_row={"request_id":reg["command_id"],"data":{"metadata":audit_row,"change":None}}
+    detail.validate(detail_row)
+    def audit_change(change):
+        return {**detail_row, "data": {**detail_row["data"], "change":change}}
+    cat={"kind":"catalog_version","before_version":1,"after_version":2}
+    register={"kind":"register_state","before_version":None,"after_version":1,
+              "before_active":None,"after_active":True}
+    detail.validate(audit_change(cat)); detail.validate(audit_change(register))
+    assert not detail.is_valid(audit_change({**cat,"reason":"hidden"}))
+    assert not detail.is_valid(audit_change({**cat,"after_version":"2"}))
+    assert not detail.is_valid(audit_change({**cat,"after_version":9007199254740992}))
+    assert not detail.is_valid(audit_change({**register,"after_active":"true"}))
+    assert not detail.is_valid(audit_change({"kind":"raw","after_redacted":{}}))
+    print("PASS typed audit detail response, metadata-only and 5 invalid variants",flush=True)
+
 
     employee_stations = Draft202012Validator({"$ref":"#/components/schemas/EmployeeStationEdit",
         "components":openapi["components"]},format_checker=FormatChecker())

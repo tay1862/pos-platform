@@ -1,7 +1,10 @@
 //! Owner-only selected-store management metadata routes, without mutation.
 use axum::{
     Router,
-    extract::{Query, State, rejection::QueryRejection},
+    extract::{
+        Path, Query, State,
+        rejection::{PathRejection, QueryRejection},
+    },
     http::HeaderMap,
     response::Response,
     routing::get,
@@ -26,6 +29,7 @@ pub(super) fn routes(authorization: PgAuthorization, owner: Option<PgOwnerAuth>)
     Router::new()
         .route("/v1/modules", get(list))
         .route("/v1/audit-events", get(audit_list))
+        .route("/v1/audit-events/{id}", get(audit_detail))
         .with_state(Routes {
             authorization,
             owner,
@@ -80,4 +84,26 @@ async fn audit_list(
         .await?;
     scope.commit().await?;
     Ok(success(Uuid::new_v4(), rows))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AuditDetailQuery {}
+
+async fn audit_detail(
+    State(state): State<Routes>,
+    headers: HeaderMap,
+    path: Result<Path<Uuid>, PathRejection>,
+    query: Result<Query<AuditDetailQuery>, QueryRejection>,
+) -> Result<Response, Failure> {
+    let owner = state.owner.ok_or(AuthError::Rejected)?;
+    check_origin(&headers, &owner, false)?;
+    let access = cookie(&headers, SESSION_COOKIE)?.ok_or(AuthError::Rejected)?;
+    let Path(id) = path.map_err(|_| AuthError::InvalidRequest)?;
+    query.map_err(|_| AuthError::InvalidRequest)?;
+    let actor = StoreActor::from_owner(&owner.identify(access).await?)?;
+    let mut scope = state.authorization.begin(actor).await?;
+    let detail = scope.audit_event_detail(id).await?;
+    scope.commit().await?;
+    Ok(success(Uuid::new_v4(), detail))
 }
