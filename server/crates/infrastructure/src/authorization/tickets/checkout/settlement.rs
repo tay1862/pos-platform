@@ -1,5 +1,6 @@
 //! Commit a checked settlement and durable receipt work in the existing SQL transaction.
 use super::*;
+use sqlx::{Acquire, PgConnection};
 
 #[derive(Serialize)]
 pub struct ReceiptSummary {
@@ -22,6 +23,11 @@ pub struct ReceiptPage {
     pub next_after: Option<Uuid>,
 }
 
+pub(super) enum SettlementOutcome {
+    Applied { needs_route: bool },
+    TransferReferenceConflict,
+}
+
 impl StoreAuthorization<'_> {
     pub(super) async fn settle_checkout(
         &mut self,
@@ -30,9 +36,44 @@ impl StoreAuthorization<'_> {
         series: Uuid,
         input: &CommitCheckout,
         plan: &SettlementPlan,
+    ) -> TicketResult<SettlementOutcome> {
+        // A known duplicate cancels every tentative financial write while
+        // retaining the outer ticket lock for the durable REVIEW transition.
+        let mut attempt = self.tx.begin().await.map_err(unavailable)?;
+        match Self::write_settlement(
+            attempt.as_mut(),
+            &self.actor,
+            checkout,
+            name,
+            series,
+            input,
+            plan,
+        )
+        .await
+        {
+            Ok(needs_route) => {
+                attempt.commit().await.map_err(unavailable)?;
+                Ok(SettlementOutcome::Applied { needs_route })
+            }
+            Err(TicketError::PaymentReviewRequired) => {
+                attempt.rollback().await.map_err(unavailable)?;
+                Ok(SettlementOutcome::TransferReferenceConflict)
+            }
+            Err(error) => Err(error),
+        }
+    }
+
+    async fn write_settlement(
+        connection: &mut PgConnection,
+        actor: &crate::authorization::StoreActor,
+        checkout: &CheckoutView,
+        name: &str,
+        series: Uuid,
+        input: &CommitCheckout,
+        plan: &SettlementPlan,
     ) -> TicketResult<bool> {
-        let tenant = self.actor.tenant_id;
-        let store = self.actor.store_id;
+        let tenant = actor.tenant_id;
+        let store = actor.store_id;
         let payment = Uuid::new_v4();
         let receipt = Uuid::new_v4();
         let number: i64 = sqlx::query_scalar(
@@ -44,7 +85,7 @@ impl StoreAuthorization<'_> {
         .bind(store)
         .bind(series)
         .bind(MAX_LAK)
-        .fetch_optional(self.tx.as_mut())
+        .fetch_optional(&mut *connection)
         .await
         .map_err(ticket_write_error)?
         .ok_or(TicketError::BusinessRuleViolation)?;
@@ -60,7 +101,7 @@ impl StoreAuthorization<'_> {
         .bind(checkout.checkout_id)
         .bind(checkout.shift_id)
         .bind(plan.total_due_lak.get())
-        .execute(self.tx.as_mut())
+        .execute(&mut *connection)
         .await
         .map_err(ticket_write_error)?;
         for (tender, original) in plan.tenders.iter().zip(&input.tenders) {
@@ -71,7 +112,7 @@ impl StoreAuthorization<'_> {
                 (TenderMethod::Transfer, CheckoutTender::Transfer { reference, .. }) => (
                     "TRANSFER",
                     "MANUAL_VERIFIED",
-                    Some(self.actor.membership_id),
+                    Some(actor.membership_id),
                     Some(reference.trim()),
                 ),
                 _ => return Err(TicketError::BusinessRuleViolation),
@@ -82,7 +123,7 @@ impl StoreAuthorization<'_> {
                 .bind(tenant).bind(store).bind(tender.tender_id).bind(payment).bind(method)
                 .bind(tender.amount_applied_lak.get()).bind(tender.received_lak.get())
                 .bind(tender.change_lak.get()).bind(verification).bind(verified_by).bind(reference)
-                .execute(self.tx.as_mut()).await.map_err(|error| {
+                .execute(&mut *connection).await.map_err(|error| {
                     if error.as_database_error().and_then(|e|e.constraint()) == Some("payment_tenders_unique_transfer_ref") {
                         TicketError::PaymentReviewRequired
                     } else {ticket_write_error(error)}
@@ -100,8 +141,8 @@ impl StoreAuthorization<'_> {
             .bind(checkout.shift_id)
             .bind(plan.cash_applied_lak.get())
             .bind(payment)
-            .bind(self.actor.membership_id)
-            .execute(self.tx.as_mut())
+            .bind(actor.membership_id)
+            .execute(&mut *connection)
             .await
             .map_err(ticket_write_error)?.rows_affected();
             if movement_count != 1 {
@@ -123,7 +164,7 @@ impl StoreAuthorization<'_> {
             .bind(tenant).bind(store).bind(receipt).bind(payment).bind(series).bind(number)
             .bind(checkout.quote.gross_lak.get()).bind(checkout.quote.discount_lak.get())
             .bind(checkout.quote.tax_lak.get()).bind(plan.total_due_lak.get()).bind(snapshot)
-            .execute(self.tx.as_mut()).await.map_err(ticket_write_error)?.rows_affected();
+            .execute(&mut *connection).await.map_err(ticket_write_error)?.rows_affected();
         if written != 1 {
             return Err(AuthError::Unavailable.into());
         }
@@ -140,7 +181,7 @@ impl StoreAuthorization<'_> {
              WHERE u.current_ticket_id=$5 AND u.voided_at IS NULL",
         )
         .bind(tenant).bind(store).bind(receipt).bind(json!(checkout.quote.active_units))
-        .bind(checkout.ticket_id).execute(self.tx.as_mut()).await.map_err(ticket_write_error)?.rows_affected();
+        .bind(checkout.ticket_id).execute(&mut *connection).await.map_err(ticket_write_error)?.rows_affected();
         if count != checkout.quote.active_units.len() as u64 {
             return Err(TicketError::VersionConflict);
         }
@@ -154,7 +195,7 @@ impl StoreAuthorization<'_> {
                 AND r.station_id IS NULL AND r.document_type='RECEIPT'
               ORDER BY r.id")
             .bind(tenant).bind(store).bind(receipt)
-            .execute(self.tx.as_mut()).await.map_err(ticket_write_error)?.rows_affected();
+            .execute(&mut *connection).await.map_err(ticket_write_error)?.rows_affected();
         Ok(routes == 0)
     }
 
