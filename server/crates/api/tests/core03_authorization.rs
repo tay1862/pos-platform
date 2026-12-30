@@ -913,6 +913,102 @@ async fn wait_for_ticket_blocker(admin: &PgPool, blocker: i32) {
 
 #[tokio::test]
 #[ignore = "requires disposable PostgreSQL roles from core03_authorization_postgres.py"]
+async fn cancellation_approval_locks_jobs_in_production_order() {
+    let admin = PgPool::connect(&env::var("CORE03_ADMIN_DSN").unwrap())
+        .await
+        .unwrap();
+    let auth = PgAuthorization::connect(&env::var("CORE03_RUNTIME_DSN").unwrap())
+        .await
+        .unwrap();
+    let device = PgDeviceAuth::connect(&env::var("CORE03_DEVICE_DSN").unwrap(), TEST_PEPPER)
+        .await
+        .unwrap();
+    let tenant = approval_fixture(601);
+    let store = approval_fixture(602);
+    let staff = approval_fixture(606);
+    let kitchen = approval_fixture(610);
+    let station = approval_fixture(611);
+    let ticket = approval_fixture(614);
+    let first_unit = approval_fixture(618);
+    let second_unit = approval_fixture(622);
+    let low_job = approval_fixture(619);
+    let high_job = approval_fixture(623);
+    sqlx::query(
+        "INSERT INTO pos.station_members (tenant_id,store_id,station_id,membership_id)
+         VALUES ($1,$2,$3,$4)",
+    )
+    .bind(tenant)
+    .bind(store)
+    .bind(station)
+    .bind(kitchen)
+    .execute(&admin)
+    .await
+    .unwrap();
+    sqlx::query(
+        "UPDATE pos.production_jobs SET status = 'PREPARING', started_at = GREATEST(now(), queued_at)
+         WHERE (tenant_id,store_id,id) = ($1,$2,$3)",
+    ).bind(tenant).bind(store).bind(low_job).execute(&admin).await.unwrap();
+    let staff_grant = activate(&admin, &device, tenant, store, staff).await;
+    let kitchen_grant = activate(&admin, &device, tenant, store, kitchen).await;
+    let staff_access = staff_grant.access.expose_for_delivery();
+    let kitchen_access = kitchen_grant.access.expose_for_delivery();
+    let app = pos_api::approvals::routes(auth.clone(), Some(device.clone()), None)
+        .merge(pos_api::tickets::routes(auth, Some(device), None));
+
+    // Verify that an approval waiting for the first job leaves later job rows available.
+    let mut gate = admin.begin().await.unwrap();
+    let blocker: i32 = sqlx::query_scalar(
+        "SELECT pg_backend_pid() FROM pos.production_jobs WHERE (tenant_id,store_id,id) = ($1,$2,$3) FOR UPDATE",
+    ).bind(tenant).bind(store).bind(low_job).fetch_one(gate.as_mut()).await.unwrap();
+    let command = Uuid::new_v4();
+    let request = approval_http(
+        &app,
+        Method::POST,
+        APPROVALS,
+        Session::Native(&staff_access),
+        None,
+        json!({"command_id": command, "operation": {"target_id": ticket, "target_version": 1,
+            "reason": "Synthetic production handoff",
+            "units": [{"unit_id": first_unit, "job_id": high_job, "job_version": 1},
+                      {"unit_id": second_unit, "job_id": low_job, "job_version": 1}]}}),
+    );
+    let release = async {
+        wait_for_ticket_blocker(&admin, blocker).await;
+        let free: Uuid = sqlx::query_scalar(
+            "SELECT id FROM pos.production_jobs WHERE (tenant_id,store_id,id) = ($1,$2,$3) FOR UPDATE NOWAIT",
+        ).bind(tenant).bind(store).bind(high_job).fetch_one(&admin).await.unwrap();
+        assert_eq!(free, high_job);
+        gate.rollback().await.unwrap();
+    };
+    let ((status, approval), ()) = tokio::join!(request, release);
+    assert_eq!(status, StatusCode::CREATED, "{approval}");
+    let details: Value =
+        sqlx::query_scalar("SELECT cancellation FROM pos.approval_requests WHERE id = $1")
+            .bind(command)
+            .fetch_one(&admin)
+            .await
+            .unwrap();
+    assert_eq!(details["affected_units"][0]["unit_id"], json!(first_unit));
+    assert_eq!(details["affected_units"][1]["unit_id"], json!(second_unit));
+
+    let (status, jobs) = approval_http(&app, Method::POST, "/v1/jobs/batch-transition",
+        Session::Native(&kitchen_access), None, json!({"command_id": Uuid::new_v4(), "action": "ready",
+            "jobs": [{"job_id": high_job, "expected_version": 1}, {"job_id": low_job, "expected_version": 1}]})).await;
+    assert_eq!(status, StatusCode::OK, "{jobs}");
+    assert!(
+        jobs["data"]["jobs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|job| job["status"] == "READY" && job["version"] == 2)
+    );
+    println!(
+        "PASS CORE-03 approvals share the OPS-03 job lock order and retain unit-ordered details"
+    );
+}
+
+#[tokio::test]
+#[ignore = "requires disposable PostgreSQL roles from core03_authorization_postgres.py"]
 async fn approval_rechecks_locked_amount_details_and_authority_after_waits() {
     let admin = PgPool::connect(&env::var("CORE03_ADMIN_DSN").unwrap())
         .await

@@ -1,0 +1,767 @@
+OPS-03 source validation
+Source ddb8efdaa07fa9f8584c6c985eb5652d2b9a71ef
+The development database was disposable and used synthetic fixtures.
+
+[rust]
+
+Source ddb8efdaa07fa9f8584c6c985eb5652d2b9a71ef
+Worktree before validation (empty when clean)
+cargo 1.101.0 (6b5fa4792 2026-12-16)
+rustc 1.101.0 (4fe83d837 2026-12-22)
+
+$ cargo fmt --manifest-path server/Cargo.toml --all -- --check
+
+$ cargo clippy --manifest-path server/Cargo.toml --workspace --all-targets --locked -- -D warnings
+    Checking pos-infrastructure v0.1.0 (/workspace/pos-platform-ops03/server/crates/infrastructure)
+    Checking pos-worker v0.1.0 (/workspace/pos-platform-ops03/server/crates/worker)
+    Checking pos-api v0.1.0 (/workspace/pos-platform-ops03/server/crates/api)
+    Finished `dev` profile [unoptimized] target(s) in 16.77s
+
+$ cargo test --manifest-path server/Cargo.toml --workspace --locked
+    Blocking waiting for file lock on build directory
+   Compiling pos-domain v0.1.0 (/workspace/pos-platform-ops03/server/crates/domain)
+   Compiling pos-api v0.1.0 (/workspace/pos-platform-ops03/server/crates/api)
+   Compiling pos-worker v0.1.0 (/workspace/pos-platform-ops03/server/crates/worker)
+   Compiling pos-infrastructure v0.1.0 (/workspace/pos-platform-ops03/server/crates/infrastructure)
+   Compiling pos-application v0.1.0 (/workspace/pos-platform-ops03/server/crates/application)
+    Finished `test` profile [unoptimized] target(s) in 26.85s
+     Running unittests src/lib.rs (/workspace/scratch/pos-continuation/cargo-target/debug/build/pos-api/b57acb6f5b72913a/out/pos_api-b57acb6f5b72913a)
+
+running 4 tests
+test auth_peer::tests::a_trusted_proxy_cannot_fall_back_to_a_shared_or_ambiguous_address ... ok
+test auth_peer::tests::a_trusted_proxy_supplies_a_single_canonical_client_address ... ok
+test auth_peer::tests::forwarding_headers_do_not_change_an_untrusted_peer_address ... ok
+test tests::liveness_does_not_require_a_database_connection ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/main.rs (/workspace/scratch/pos-continuation/cargo-target/debug/build/pos-api/e59a0b8773e82299/out/pos_api-e59a0b8773e82299)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/core03_authorization.rs (/workspace/scratch/pos-continuation/cargo-target/debug/build/pos-api/7798bdfac126d7e8/out/core03_authorization-7798bdfac126d7e8)
+
+running 3 tests
+test approval_rechecks_locked_amount_details_and_authority_after_waits ... ignored, requires disposable PostgreSQL roles from core03_authorization_postgres.py
+test current_staff_grants_kitchen_scope_and_permission_epoch ... ignored, requires disposable PostgreSQL roles from core03_authorization_postgres.py
+test exact_started_cancellation_approval_checks_scope_mfa_versions_expiry_and_single_use ... ignored, requires disposable PostgreSQL roles from core03_authorization_postgres.py
+
+test result: ok. 0 passed; 0 failed; 3 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/core04_catalog.rs (/workspace/scratch/pos-continuation/cargo-target/debug/build/pos-api/f6d80491503bf175/out/core04_catalog-f6d80491503bf175)
+
+running 2 tests
+test authorized_sales_catalog_and_historical_price_snapshot ... ignored, requires disposable PostgreSQL from core04_catalog_postgres.py
+test owner_catalog_commands_conflict_replay_scope_and_availability_controls ... ignored, requires disposable PostgreSQL from core04_catalog_postgres.py
+
+test result: ok. 0 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/device_auth.rs (/workspace/scratch/pos-continuation/cargo-target/debug/build/pos-api/ae4b97ff97f2edb7/out/device_auth-ae4b97ff97f2edb7)
+
+running 2 tests
+test native_device_pin_activation_rotation_and_revocation ... ignored, requires a disposable PostgreSQL database from core02_enrollment_postgres.py
+test pin_verification_limits_are_independent_by_device_and_peer_and_shared_by_membership ... ignored, requires a disposable PostgreSQL database from core02_enrollment_postgres.py
+
+test result: ok. 0 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/ops01_tickets.rs (/workspace/scratch/pos-continuation/cargo-target/debug/build/pos-api/d9a4344b8f778f09/out/ops01_tickets-d9a4344b8f778f09)
+
+running 1 test
+test named_tickets_atomic_rounds_concurrency_rename_replay_and_scope ... ignored, requires disposable PostgreSQL from ops01_tickets_postgres.py
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/owner_auth.rs (/workspace/scratch/pos-continuation/cargo-target/debug/build/pos-api/3e44ae32f161cc92/out/owner_auth-3e44ae32f161cc92)
+
+running 2 tests
+test auth_startup_rejects_mixed_roles_and_direct_sensitive_column_grants ... ignored, requires disposable real PostgreSQL roles from core02_enrollment_postgres.py
+test owner_passkey_sessions_devices_and_two_proof_recovery ... ignored, requires disposable real PostgreSQL roles from core02_enrollment_postgres.py
+
+test result: ok. 0 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/owner_browser.rs (/workspace/scratch/pos-continuation/cargo-target/debug/build/pos-api/e5ae810b4aeac2da/out/owner_browser-e5ae810b4aeac2da)
+
+running 1 test
+test owner_passkeys_and_session_cookies_work_in_chromium ... ignored, requires Chromium, Node and disposable PostgreSQL; use core02_enrollment_postgres.py --browser
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/owner_enrollment.rs (/workspace/scratch/pos-continuation/cargo-target/debug/build/pos-api/464238625194d5d6/out/owner_enrollment-464238625194d5d6)
+
+running 1 test
+test owner_email_proof_is_expiring_one_time_and_never_grants_a_session ... ignored, requires two disposable PostgreSQL logins provisioned by core02_enrollment_postgres.py
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (/workspace/scratch/pos-continuation/cargo-target/debug/build/pos-application/e0c66d506fc53e89/out/pos_application-e0c66d506fc53e89)
+
+running 12 tests
+test approval::tests::approval_hash_binds_target_version_reason_and_job_versions ... ok
+test authentication::tests::opaque_token_roundtrip_keeps_only_a_stable_digest ... ok
+test authorization::tests::blueprint_roles_and_default_permissions ... ok
+test authorization::tests::amounts_and_station_dispatch_remain_bound_to_the_requested_operation ... ok
+test device_auth::tests::rejects_common_pin_sequences_and_non_ascii_digits ... ok
+test owner_enrollment::tests::canonicalizes_a_single_address_and_rejects_header_injection ... ok
+test owner_enrollment::tests::proof_accepts_only_canonical_256_bit_url_safe_tokens ... ok
+test tickets::tests::checked_lak_math_guards_safe_integer_bounds ... ok
+test tickets::tests::round_validation_enforces_item_unit_and_modifier_bounds ... ok
+test tickets::tests::item_note_trims_blank_and_enforces_bounds ... ok
+test tickets::tests::short_id_uses_last_two_uuid_bytes_uppercase ... ok
+test tickets::tests::ticket_name_accepts_lao_text_and_rejects_invalid_labels ... ok
+
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (/workspace/scratch/pos-continuation/cargo-target/debug/build/pos-domain/49402c499b126c19/out/pos_domain-49402c499b126c19)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (/workspace/scratch/pos-continuation/cargo-target/debug/build/pos-infrastructure/ee3ca4bfc6108ffb/out/pos_infrastructure-ee3ca4bfc6108ffb)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (/workspace/scratch/pos-continuation/cargo-target/debug/build/pos-worker/2adc16e1a23a9ebd/out/pos_worker-2adc16e1a23a9ebd)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/main.rs (/workspace/scratch/pos-continuation/cargo-target/debug/build/pos-worker/bf650c33f525e6e8/out/pos_worker-bf650c33f525e6e8)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests pos_api
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests pos_application
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests pos_domain
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests pos_infrastructure
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests pos_worker
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+$ cargo build --manifest-path server/Cargo.toml --workspace --locked
+   Compiling pos-application v0.1.0 (/workspace/pos-platform-ops03/server/crates/application)
+   Compiling pos-worker v0.1.0 (/workspace/pos-platform-ops03/server/crates/worker)
+   Compiling pos-infrastructure v0.1.0 (/workspace/pos-platform-ops03/server/crates/infrastructure)
+   Compiling pos-api v0.1.0 (/workspace/pos-platform-ops03/server/crates/api)
+    Finished `dev` profile [unoptimized] target(s) in 24.43s
+
+$ actionlint
+
+$ git diff --check HEAD^ HEAD
+
+PASS format, lint, workspace tests, build, workflows and commit diff
+
+[contracts-security]
+
+Source ddb8efdaa07fa9f8584c6c985eb5652d2b9a71ef
+Worktree before validation (empty when clean)
+$ python tests/integration/foundation.py contracts
+PASS OpenAPI 3.1 and 3 response examples
+PASS event envelope schema, 8 valid fixtures and 17 invalid fixtures
+
+$ git diff --exit-code HEAD^ HEAD -- AGENTS.md docs/blueprint server/migrations
+de8a31e415beffbbb9543bcf308c2e4b67f3a6749ef50c4f26db2e03336faa12  docs/blueprint/POS_Master_Blueprint_v1.0.md
+
+$ gitleaks git --redact --no-banner --log-opts=HEAD .
+7:33AM INF 142 commits scanned.
+7:33AM INF scanned ~2341167 bytes (2.34 MB) in 2.66s
+7:33AM INF no leaks found
+
+$ osv-scanner scan source --config server/osv-scanner.toml --lockfile server/Cargo.lock
+Starting filesystem walk for root: /
+Scanned /workspace/pos-platform-ops03/server/Cargo.lock file and found 342 packages
+End status: 0 dirs visited, 1 inodes visited, 1 Extract calls, 54.508298ms elapsed, 54.508568ms wall time
+RUSTSEC-2026-0543 has been filtered out because: Informational maintenance advisory for Chrono. serde_with lists Chrono as optional in Cargo.lock. CI separately requires Chrono to be absent from every resolved workspace build, test and target graph.
+Filtered 1 vulnerability from output
+
+No issues found
+
+[locked-dependencies]
+
+Source ddb8efdaa07fa9f8584c6c985eb5652d2b9a71ef
+$ cargo tree --manifest-path server/Cargo.toml --workspace --locked --all-features --target all --edges normal,build,dev --prefix none
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on package cache
+PASS active Chrono exclusion
+
+$ osv-scanner scan source (Flutter and integration lockfiles)
+Starting filesystem walk for root: /
+Scanned /workspace/pos-platform-ops03/apps/mobile/pubspec.lock file and found 68 packages
+Scanned /workspace/pos-platform-ops03/packages/design_system/pubspec.lock file and found 33 packages
+Scanned /workspace/pos-platform-ops03/packages/local_store/pubspec.lock file and found 79 packages
+Scanned /workspace/pos-platform-ops03/packages/printing/pubspec.lock file and found 34 packages
+Scanned /workspace/pos-platform-ops03/apps/backoffice/pubspec.lock file and found 34 packages
+Scanned /workspace/pos-platform-ops03/tests/integration/requirements.txt file and found 20 packages
+End status: 0 dirs visited, 6 inodes visited, 6 Extract calls, 17.878067ms elapsed, 17.878137ms wall time
+
+No issues found
+
+[postgres-operations]
+
+Source ddb8efdaa07fa9f8584c6c985eb5652d2b9a71ef
+Worktree before validation (empty when clean)
+$ python tests/integration/ops01_tickets_postgres.py (disposable loopback PostgreSQL)
+Source commit ddb8efdaa07fa9f8584c6c985eb5652d2b9a71ef
+pg_ctl (PostgreSQL) 17.12 (Debian 17.12-1.pgdg13+1)
+sqlx-cli 0.9.1
+PASS migration 024 blocks unsafe retained order_lines.unit_price without recording version
+PASS migration 024 cleanly upgrades from 022 and defaults ticket_name_presets.version = 1
+    Blocking waiting for file lock on build directory
+   Compiling pos-api v0.1.0 (/workspace/pos-platform-ops03/server/crates/api)
+    Finished `test` profile [unoptimized] target(s) in 12.20s
+     Running tests/ops01_tickets.rs (/workspace/scratch/pos-continuation/cargo-target/debug/build/pos-api/d9a4344b8f778f09/out/ops01_tickets-d9a4344b8f778f09)
+
+running 1 test
+test named_tickets_atomic_rounds_concurrency_rename_replay_and_scope ... ok
+
+successes:
+
+---- named_tickets_atomic_rounds_concurrency_rename_replay_and_scope stdout ----
+PASS ticket detail stays consistent across a concurrent append (1, 1, 1, 10000)
+PASS list exposes the last committed ticket change and duplicate names disambiguate
+PASS OPS-01 atomic tickets, concurrent appends, rename, replay, presets, immutability and scope
+PASS OPS-03 stream failure rolls back ticket, jobs, production history, audit and outbox
+PASS OPS-03 three-station fanout, append replay, no-production exclusion, paging, scope, redaction and archive guard
+PASS OPS-03 concurrent transitions, atomic batch, recall audit, scoped replay, rename and closed-ticket visibility
+PASS OPS-03 committed cursors, station event audiences and 44 unique scoped worker hints
+
+
+successes:
+    named_tickets_atomic_rounds_concurrency_rename_replay_and_scope
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 22.70s
+
+PASS OPS-01 and OPS-03 scoped PostgreSQL operations suite
+
+[predecessor]
+
+Source ddb8efdaa07fa9f8584c6c985eb5652d2b9a71ef
+Worktree before validation (empty when clean)
+
+$ python tests/integration/core01_postgres.py (disposable loopback PostgreSQL)
+Source commit ddb8efdaa07fa9f8584c6c985eb5652d2b9a71ef
+pg_ctl (PostgreSQL) 17.12 (Debian 17.12-1.pgdg13+1)
+sqlx-cli 0.9.1
+PASS exact 69-table clean and FND-01 upgrade; SQLx migrations and repeat no-op; health preserved
+PASS modified checksum rejection and failed migration rollback
+PASS direct-login roles, scope, pooled-connection reset, composite constraints and immutable history
+PASS synthetic dump/restore, scoped data and SQLx ledger
+
+$ python tests/integration/core02_enrollment_postgres.py --browser (disposable loopback PostgreSQL)
+Source commit ddb8efdaa07fa9f8584c6c985eb5652d2b9a71ef
+pg_ctl (PostgreSQL) 17.12 (Debian 17.12-1.pgdg13+1)
+sqlx-cli 0.9.1
+PASS CORE-02 upgrade retains prior PIN verifier, unused activation and active device session
+running 1 test
+test owner_email_proof_is_expiring_one_time_and_never_grants_a_session ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.70s
+PASS CORE-02 enrollment on clean and retained FND-01 schema; real PostgreSQL auth-route tests
+running 2 tests
+test native_device_pin_activation_rotation_and_revocation ... ok
+test pin_verification_limits_are_independent_by_device_and_peer_and_shared_by_membership ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 26.51s
+PASS CORE-02 native activation, PIN limits, scope, rotation and revocation
+running 2 tests
+test auth_startup_rejects_mixed_roles_and_direct_sensitive_column_grants ... ok
+test owner_passkey_sessions_devices_and_two_proof_recovery ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 14.75s
+PASS CORE-02 auth login privilege checks, Owner passkey, web scope and rotation, CSRF and step-up, device issue and revoke, employee PIN enrollment and reset, and two-proof recovery
+running 1 test
+PASS actual Chromium WebAuthn registration and assertion over loopback HTTPS
+PASS actual Chromium HttpOnly Secure Strict cookies, refresh rotation and identity lookup
+PASS in-browser same-site cross-origin denial and same-origin logout
+PASS real PostgreSQL records separate login rate buckets behind the trusted proxy
+test owner_passkeys_and_session_cookies_work_in_chromium ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 6.52s
+PASS CORE-02 real Chromium WebAuthn and browser session boundary
+
+$ python tests/integration/core03_authorization_postgres.py (disposable loopback PostgreSQL)
+Source commit ddb8efdaa07fa9f8584c6c985eb5652d2b9a71ef
+pg_ctl (PostgreSQL) 17.12 (Debian 17.12-1.pgdg13+1)
+sqlx-cli 0.9.1
+PASS last Owner protection on disable, demotion, deletion, multi-owner changes, shared user accounts and concurrent removal at two isolation levels
+running 3 tests
+test current_staff_grants_kitchen_scope_and_permission_epoch ... ok
+test approval_rechecks_locked_amount_details_and_authority_after_waits ... ok
+test exact_started_cancellation_approval_checks_scope_mfa_versions_expiry_and_single_use ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 7.79s
+PASS real PostgreSQL staff grants, Kitchen station and printer scope, permission epochs, and exact approvals
+
+$ python tests/integration/core04_catalog_postgres.py (disposable loopback PostgreSQL)
+Source commit ddb8efdaa07fa9f8584c6c985eb5652d2b9a71ef
+pg_ctl (PostgreSQL) 17.12 (Debian 17.12-1.pgdg13+1)
+sqlx-cli 0.9.1
+PASS retained unsafe catalog price blocks migration without altering data and all catalog money columns reject unsafe values
+PASS migration from 019 with retained branch pricing, explicit no-production routing and order line
+   Compiling pos-api v0.1.0 (/workspace/pos-platform-ops03/server/crates/api)
+    Finished `test` profile [unoptimized] target(s) in 1.94s
+     Running tests/core04_catalog.rs (/workspace/scratch/pos-continuation/cargo-target/debug/build/pos-api/f6d80491503bf175/out/core04_catalog-f6d80491503bf175)
+
+running 2 tests
+test authorized_sales_catalog_and_historical_price_snapshot ... ok
+test owner_catalog_commands_conflict_replay_scope_and_availability_controls ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.97s
+
+PASS CORE-04 scoped PostgreSQL catalog reads, versioned management writes and historical order snapshots
+
+[foundation-postgres]
+
+Source ddb8efdaa07fa9f8584c6c985eb5652d2b9a71ef
+$ python tests/integration/foundation.py postgres --binary <workspace target>/debug/pos-api
+ postgres Pulling
+ 74c614fb2c68 Pulling fs layer
+ abd37647a458 Pulling fs layer
+ f74acf4ef8b9 Pulling fs layer
+ 5e4adf08a3e4 Pulling fs layer
+ e89b2c223ef5 Pulling fs layer
+ dea45066dd7a Pulling fs layer
+ cd99a04ab86a Pulling fs layer
+ 25af1674e04e Pulling fs layer
+ 3b1c13fc9af4 Pulling fs layer
+ 5e4adf08a3e4 Waiting
+ e89b2c223ef5 Waiting
+ dea45066dd7a Waiting
+ cd99a04ab86a Waiting
+ 25af1674e04e Waiting
+ 3b1c13fc9af4 Waiting
+ abd37647a458 Downloading [==================================================>]     997B/997B
+ abd37647a458 Verifying Checksum
+ abd37647a458 Download complete
+ 74c614fb2c68 Downloading [>                                                  ]  40.96kB/3.853MB
+ 74c614fb2c68 Downloading [=>                                                 ]  139.3kB/3.853MB
+ f74acf4ef8b9 Downloading [>                                                  ]   10.5kB/901.1kB
+ 74c614fb2c68 Downloading [==============>                                    ]   1.09MB/3.853MB
+ f74acf4ef8b9 Download complete
+ 5e4adf08a3e4 Downloading [==================================================>]     116B/116B
+ 5e4adf08a3e4 Verifying Checksum
+ 5e4adf08a3e4 Download complete
+ 74c614fb2c68 Downloading [===========================>                       ]  2.138MB/3.853MB
+ 74c614fb2c68 Downloading [============================================>      ]  3.432MB/3.853MB
+ 74c614fb2c68 Downloading [==================================================>]  3.853MB/3.853MB
+ 74c614fb2c68 Verifying Checksum
+ 74c614fb2c68 Download complete
+ 74c614fb2c68 Extracting [>                                                  ]  65.54kB/3.853MB
+ dea45066dd7a Downloading [=================>                                 ]  3.486kB/10kB
+ dea45066dd7a Downloading [==================================================>]     10kB/10kB
+ dea45066dd7a Verifying Checksum
+ dea45066dd7a Download complete
+ 74c614fb2c68 Extracting [==========>                                        ]  786.4kB/3.853MB
+ 74c614fb2c68 Extracting [=================>                                 ]  1.311MB/3.853MB
+ 74c614fb2c68 Extracting [========================>                          ]  1.901MB/3.853MB
+ 74c614fb2c68 Extracting [=============================================>     ]  3.539MB/3.853MB
+ 74c614fb2c68 Extracting [==================================================>]  3.853MB/3.853MB
+ 74c614fb2c68 Extracting [==================================================>]  3.853MB/3.853MB
+ e89b2c223ef5 Downloading [>                                                  ]  532.8kB/112.1MB
+ 74c614fb2c68 Pull complete
+ abd37647a458 Extracting [==================================================>]     997B/997B
+ abd37647a458 Extracting [==================================================>]     997B/997B
+ e89b2c223ef5 Downloading [>                                                  ]  1.598MB/112.1MB
+ cd99a04ab86a Downloading [==================================================>]     169B/169B
+ 25af1674e04e Downloading [============================>                      ]  3.488kB/6.106kB
+ 25af1674e04e Downloading [==================================================>]  6.106kB/6.106kB
+ 25af1674e04e Verifying Checksum
+ 25af1674e04e Download complete
+ cd99a04ab86a Verifying Checksum
+ cd99a04ab86a Download complete
+ abd37647a458 Pull complete
+ f74acf4ef8b9 Extracting [=>                                                 ]  32.77kB/901.1kB
+ e89b2c223ef5 Downloading [=>                                                 ]  2.655MB/112.1MB
+ f74acf4ef8b9 Extracting [==============>                                    ]  262.1kB/901.1kB
+ f74acf4ef8b9 Extracting [==================================================>]  901.1kB/901.1kB
+ f74acf4ef8b9 Pull complete
+ e89b2c223ef5 Downloading [=>                                                 ]  3.711MB/112.1MB
+ 5e4adf08a3e4 Extracting [==================================================>]     116B/116B
+ 5e4adf08a3e4 Extracting [==================================================>]     116B/116B
+ e89b2c223ef5 Downloading [==>                                                ]  4.776MB/112.1MB
+ 5e4adf08a3e4 Pull complete
+ 3b1c13fc9af4 Downloading [==================================================>]     185B/185B
+ 3b1c13fc9af4 Verifying Checksum
+ 3b1c13fc9af4 Download complete
+ e89b2c223ef5 Downloading [==>                                                ]  5.841MB/112.1MB
+ e89b2c223ef5 Downloading [===>                                               ]  6.898MB/112.1MB
+ e89b2c223ef5 Downloading [===>                                               ]  7.955MB/112.1MB
+ e89b2c223ef5 Downloading [====>                                              ]   9.02MB/112.1MB
+ e89b2c223ef5 Downloading [====>                                              ]  10.08MB/112.1MB
+ e89b2c223ef5 Downloading [====>                                              ]  11.14MB/112.1MB
+ e89b2c223ef5 Downloading [=====>                                             ]   12.2MB/112.1MB
+ e89b2c223ef5 Downloading [=====>                                             ]  13.25MB/112.1MB
+ e89b2c223ef5 Downloading [======>                                            ]  14.31MB/112.1MB
+ e89b2c223ef5 Downloading [======>                                            ]  15.37MB/112.1MB
+ e89b2c223ef5 Downloading [=======>                                           ]  16.43MB/112.1MB
+ e89b2c223ef5 Downloading [=======>                                           ]  17.48MB/112.1MB
+ e89b2c223ef5 Downloading [========>                                          ]  18.54MB/112.1MB
+ e89b2c223ef5 Downloading [========>                                          ]   19.6MB/112.1MB
+ e89b2c223ef5 Downloading [=========>                                         ]  20.67MB/112.1MB
+ e89b2c223ef5 Downloading [=========>                                         ]  21.73MB/112.1MB
+ e89b2c223ef5 Downloading [==========>                                        ]  22.78MB/112.1MB
+ e89b2c223ef5 Downloading [==========>                                        ]  23.86MB/112.1MB
+ e89b2c223ef5 Downloading [===========>                                       ]  24.91MB/112.1MB
+ e89b2c223ef5 Downloading [===========>                                       ]  25.97MB/112.1MB
+ e89b2c223ef5 Downloading [============>                                      ]  27.03MB/112.1MB
+ e89b2c223ef5 Downloading [============>                                      ]  28.08MB/112.1MB
+ e89b2c223ef5 Downloading [============>                                      ]  29.15MB/112.1MB
+ e89b2c223ef5 Downloading [=============>                                     ]  30.21MB/112.1MB
+ e89b2c223ef5 Downloading [=============>                                     ]  31.27MB/112.1MB
+ e89b2c223ef5 Downloading [==============>                                    ]  32.33MB/112.1MB
+ e89b2c223ef5 Downloading [==============>                                    ]  33.38MB/112.1MB
+ e89b2c223ef5 Downloading [===============>                                   ]  34.44MB/112.1MB
+ e89b2c223ef5 Downloading [===============>                                   ]   35.5MB/112.1MB
+ e89b2c223ef5 Downloading [================>                                  ]  36.55MB/112.1MB
+ e89b2c223ef5 Downloading [================>                                  ]  37.61MB/112.1MB
+ e89b2c223ef5 Downloading [=================>                                 ]  38.67MB/112.1MB
+ e89b2c223ef5 Downloading [=================>                                 ]  39.74MB/112.1MB
+ e89b2c223ef5 Downloading [==================>                                ]   40.8MB/112.1MB
+ e89b2c223ef5 Downloading [==================>                                ]  41.85MB/112.1MB
+ e89b2c223ef5 Downloading [===================>                               ]  42.91MB/112.1MB
+ e89b2c223ef5 Downloading [===================>                               ]  43.98MB/112.1MB
+ e89b2c223ef5 Downloading [====================>                              ]  45.04MB/112.1MB
+ e89b2c223ef5 Downloading [====================>                              ]   46.1MB/112.1MB
+ e89b2c223ef5 Downloading [=====================>                             ]  47.15MB/112.1MB
+ e89b2c223ef5 Downloading [=====================>                             ]  47.69MB/112.1MB
+ e89b2c223ef5 Downloading [=====================>                             ]  48.74MB/112.1MB
+ e89b2c223ef5 Downloading [======================>                            ]   49.8MB/112.1MB
+ e89b2c223ef5 Downloading [======================>                            ]  50.86MB/112.1MB
+ e89b2c223ef5 Downloading [======================>                            ]  51.38MB/112.1MB
+ e89b2c223ef5 Downloading [=======================>                           ]  52.44MB/112.1MB
+ e89b2c223ef5 Downloading [=======================>                           ]  53.49MB/112.1MB
+ e89b2c223ef5 Downloading [========================>                          ]  54.55MB/112.1MB
+ e89b2c223ef5 Downloading [========================>                          ]  55.61MB/112.1MB
+ e89b2c223ef5 Downloading [=========================>                         ]  56.66MB/112.1MB
+ e89b2c223ef5 Downloading [=========================>                         ]  57.72MB/112.1MB
+ e89b2c223ef5 Downloading [==========================>                        ]  58.78MB/112.1MB
+ e89b2c223ef5 Downloading [==========================>                        ]  59.83MB/112.1MB
+ e89b2c223ef5 Downloading [===========================>                       ]  60.89MB/112.1MB
+ e89b2c223ef5 Downloading [===========================>                       ]  61.95MB/112.1MB
+ e89b2c223ef5 Downloading [============================>                      ]     63MB/112.1MB
+ e89b2c223ef5 Downloading [============================>                      ]  64.06MB/112.1MB
+ e89b2c223ef5 Downloading [=============================>                     ]  65.12MB/112.1MB
+ e89b2c223ef5 Downloading [=============================>                     ]  65.65MB/112.1MB
+ e89b2c223ef5 Downloading [=============================>                     ]  66.71MB/112.1MB
+ e89b2c223ef5 Downloading [==============================>                    ]  67.76MB/112.1MB
+ e89b2c223ef5 Downloading [==============================>                    ]  68.82MB/112.1MB
+ e89b2c223ef5 Downloading [===============================>                   ]  69.88MB/112.1MB
+ e89b2c223ef5 Downloading [===============================>                   ]  70.93MB/112.1MB
+ e89b2c223ef5 Downloading [================================>                  ]  71.99MB/112.1MB
+ e89b2c223ef5 Downloading [================================>                  ]  72.52MB/112.1MB
+ e89b2c223ef5 Downloading [================================>                  ]  73.57MB/112.1MB
+ e89b2c223ef5 Downloading [=================================>                 ]  74.63MB/112.1MB
+ e89b2c223ef5 Downloading [=================================>                 ]  75.16MB/112.1MB
+ e89b2c223ef5 Downloading [==================================>                ]  76.74MB/112.1MB
+ e89b2c223ef5 Downloading [==================================>                ]   77.8MB/112.1MB
+ e89b2c223ef5 Downloading [===================================>               ]  78.86MB/112.1MB
+ e89b2c223ef5 Downloading [===================================>               ]  79.91MB/112.1MB
+ e89b2c223ef5 Downloading [====================================>              ]  80.97MB/112.1MB
+ e89b2c223ef5 Downloading [====================================>              ]  82.03MB/112.1MB
+ e89b2c223ef5 Downloading [=====================================>             ]  83.08MB/112.1MB
+ e89b2c223ef5 Downloading [=====================================>             ]  84.14MB/112.1MB
+ e89b2c223ef5 Downloading [=====================================>             ]   85.2MB/112.1MB
+ e89b2c223ef5 Downloading [======================================>            ]  86.25MB/112.1MB
+ e89b2c223ef5 Downloading [======================================>            ]  87.31MB/112.1MB
+ e89b2c223ef5 Downloading [=======================================>           ]  88.37MB/112.1MB
+ e89b2c223ef5 Downloading [=======================================>           ]   88.9MB/112.1MB
+ e89b2c223ef5 Downloading [========================================>          ]  89.95MB/112.1MB
+ e89b2c223ef5 Downloading [========================================>          ]  91.01MB/112.1MB
+ e89b2c223ef5 Downloading [=========================================>         ]  92.07MB/112.1MB
+ e89b2c223ef5 Downloading [=========================================>         ]  93.13MB/112.1MB
+ e89b2c223ef5 Downloading [==========================================>        ]  94.18MB/112.1MB
+ e89b2c223ef5 Downloading [==========================================>        ]  95.24MB/112.1MB
+ e89b2c223ef5 Downloading [==========================================>        ]   96.3MB/112.1MB
+ e89b2c223ef5 Downloading [===========================================>       ]  97.35MB/112.1MB
+ e89b2c223ef5 Downloading [===========================================>       ]  98.41MB/112.1MB
+ e89b2c223ef5 Downloading [============================================>      ]  99.47MB/112.1MB
+ e89b2c223ef5 Downloading [============================================>      ]  100.5MB/112.1MB
+ e89b2c223ef5 Downloading [=============================================>     ]    101MB/112.1MB
+ e89b2c223ef5 Downloading [=============================================>     ]  102.1MB/112.1MB
+ e89b2c223ef5 Downloading [==============================================>    ]  103.2MB/112.1MB
+ e89b2c223ef5 Downloading [==============================================>    ]  104.2MB/112.1MB
+ e89b2c223ef5 Downloading [==============================================>    ]  105.3MB/112.1MB
+ e89b2c223ef5 Downloading [===============================================>   ]  106.3MB/112.1MB
+ e89b2c223ef5 Downloading [===============================================>   ]  107.4MB/112.1MB
+ e89b2c223ef5 Downloading [================================================>  ]  108.4MB/112.1MB
+ e89b2c223ef5 Downloading [================================================>  ]  109.5MB/112.1MB
+ e89b2c223ef5 Downloading [=================================================> ]  110.6MB/112.1MB
+ e89b2c223ef5 Downloading [=================================================> ]  111.6MB/112.1MB
+ e89b2c223ef5 Verifying Checksum
+ e89b2c223ef5 Download complete
+ e89b2c223ef5 Extracting [==================================================>]  112.1MB/112.1MB
+failed to register layer: mkdir /home/dockerd/.local/share/docker/image/vfs/layerdb/tmp/write-set-438191064: no space left on device
+Traceback (most recent call last):
+  File "/workspace/pos-platform-ops03/tests/integration/foundation.py", line 277, in <module>
+    main()
+  File "/workspace/pos-platform-ops03/tests/integration/foundation.py", line 273, in main
+    check_postgres(openapi, args.binary)
+  File "/workspace/pos-platform-ops03/tests/integration/foundation.py", line 217, in check_postgres
+    compose("up", "-d", "--wait", "--wait-timeout", "60")
+  File "/workspace/pos-platform-ops03/tests/integration/foundation.py", line 206, in compose
+    return subprocess.run(
+           ^^^^^^^^^^^^^^^
+  File "/opt/codex/runtimes/codex-primary-runtime/dependencies/python/lib/python3.12/subprocess.py", line 571, in run
+    raise CalledProcessError(retcode, process.args,
+subprocess.CalledProcessError: Command '['docker', 'compose', '-p', 'pos-fnd-8a28587d16bd', '-f', '/workspace/pos-platform-ops03/deploy/compose/development.yaml', 'up', '-d', '--wait', '--wait-timeout', '60']' returned non-zero exit status 1.
+
+[foundation-loopback]
+
+Source commit ddb8efdaa07fa9f8584c6c985eb5652d2b9a71ef
+pg_ctl (PostgreSQL) 17.12 (Debian 17.12-1.pgdg13+1)
+sqlx-cli 0.9.1
+PASS /v1/health/live HTTP 200 live
+PASS /v1/health/ready HTTP 200 ready
+PASS /v1/health/live HTTP 200 live
+PASS /v1/health/ready HTTP 503 TEMPORARY_UNAVAILABLE
+PASS /v1/health/ready HTTP 200 ready
+PASS real PostgreSQL readiness outage and recovery with the API binary
+
+[fin-compat]
+
+b49a6c4914aea83804783475a75c9549950a0590 ddb8efdaa07fa9f8584c6c985eb5652d2b9a71ef 277f0a678f5a35d8baf8c620a1f0d30c5bae5cba
+$ cargo test --manifest-path server/Cargo.toml --workspace --locked
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on build directory
+   Compiling pos-domain v0.1.0 (/workspace/scratch/pos-continuation/ops03-fin-compat/server/crates/domain)
+   Compiling pos-worker v0.1.0 (/workspace/scratch/pos-continuation/ops03-fin-compat/server/crates/worker)
+   Compiling pos-application v0.1.0 (/workspace/scratch/pos-continuation/ops03-fin-compat/server/crates/application)
+   Compiling pos-infrastructure v0.1.0 (/workspace/scratch/pos-continuation/ops03-fin-compat/server/crates/infrastructure)
+   Compiling pos-api v0.1.0 (/workspace/scratch/pos-continuation/ops03-fin-compat/server/crates/api)
+    Finished `test` profile [unoptimized] target(s) in 55.86s
+     Running unittests src/lib.rs (/workspace/scratch/pos-continuation/cargo-target/debug/build/pos-api/c3aea04dc51b82ad/out/pos_api-c3aea04dc51b82ad)
+
+running 4 tests
+test auth_peer::tests::a_trusted_proxy_supplies_a_single_canonical_client_address ... ok
+test auth_peer::tests::a_trusted_proxy_cannot_fall_back_to_a_shared_or_ambiguous_address ... ok
+test auth_peer::tests::forwarding_headers_do_not_change_an_untrusted_peer_address ... ok
+test tests::liveness_does_not_require_a_database_connection ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running unittests src/main.rs (/workspace/scratch/pos-continuation/cargo-target/debug/build/pos-api/358a65fc56d2093c/out/pos_api-358a65fc56d2093c)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/core03_authorization.rs (/workspace/scratch/pos-continuation/cargo-target/debug/build/pos-api/bd8ca92e549bf4ca/out/core03_authorization-bd8ca92e549bf4ca)
+
+running 3 tests
+test approval_rechecks_locked_amount_details_and_authority_after_waits ... ignored, requires disposable PostgreSQL roles from core03_authorization_postgres.py
+test current_staff_grants_kitchen_scope_and_permission_epoch ... ignored, requires disposable PostgreSQL roles from core03_authorization_postgres.py
+test exact_started_cancellation_approval_checks_scope_mfa_versions_expiry_and_single_use ... ignored, requires disposable PostgreSQL roles from core03_authorization_postgres.py
+
+test result: ok. 0 passed; 0 failed; 3 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/core04_catalog.rs (/workspace/scratch/pos-continuation/cargo-target/debug/build/pos-api/71f7b5274e25d31f/out/core04_catalog-71f7b5274e25d31f)
+
+running 2 tests
+test authorized_sales_catalog_and_historical_price_snapshot ... ignored, requires disposable PostgreSQL from core04_catalog_postgres.py
+test owner_catalog_commands_conflict_replay_scope_and_availability_controls ... ignored, requires disposable PostgreSQL from core04_catalog_postgres.py
+
+test result: ok. 0 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/device_auth.rs (/workspace/scratch/pos-continuation/cargo-target/debug/build/pos-api/f70225e420c9329d/out/device_auth-f70225e420c9329d)
+
+running 2 tests
+test native_device_pin_activation_rotation_and_revocation ... ignored, requires a disposable PostgreSQL database from core02_enrollment_postgres.py
+test pin_verification_limits_are_independent_by_device_and_peer_and_shared_by_membership ... ignored, requires a disposable PostgreSQL database from core02_enrollment_postgres.py
+
+test result: ok. 0 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/fin01_tax_snapshot.rs (/workspace/scratch/pos-continuation/cargo-target/debug/build/pos-api/0133d28af55e4e15/out/fin01_tax_snapshot-0133d28af55e4e15)
+
+running 3 tests
+test complete_snapshots_still_validate_their_policy_values ... ok
+test only_an_empty_object_decodes_as_no_tax ... ok
+test reads_the_catalog_snapshot_written_to_order_lines ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/ops01_tickets.rs (/workspace/scratch/pos-continuation/cargo-target/debug/build/pos-api/0aede6585582b452/out/ops01_tickets-0aede6585582b452)
+
+running 1 test
+test named_tickets_atomic_rounds_concurrency_rename_replay_and_scope ... ignored, requires disposable PostgreSQL from ops01_tickets_postgres.py
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/owner_auth.rs (/workspace/scratch/pos-continuation/cargo-target/debug/build/pos-api/8a9c95887bfbd6b4/out/owner_auth-8a9c95887bfbd6b4)
+
+running 2 tests
+test auth_startup_rejects_mixed_roles_and_direct_sensitive_column_grants ... ignored, requires disposable real PostgreSQL roles from core02_enrollment_postgres.py
+test owner_passkey_sessions_devices_and_two_proof_recovery ... ignored, requires disposable real PostgreSQL roles from core02_enrollment_postgres.py
+
+test result: ok. 0 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/owner_browser.rs (/workspace/scratch/pos-continuation/cargo-target/debug/build/pos-api/e87a5b767f5bf16d/out/owner_browser-e87a5b767f5bf16d)
+
+running 1 test
+test owner_passkeys_and_session_cookies_work_in_chromium ... ignored, requires Chromium, Node and disposable PostgreSQL; use core02_enrollment_postgres.py --browser
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/owner_enrollment.rs (/workspace/scratch/pos-continuation/cargo-target/debug/build/pos-api/e1bea56cdd982dd8/out/owner_enrollment-e1bea56cdd982dd8)
+
+running 1 test
+test owner_email_proof_is_expiring_one_time_and_never_grants_a_session ... ignored, requires two disposable PostgreSQL logins provisioned by core02_enrollment_postgres.py
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (/workspace/scratch/pos-continuation/cargo-target/debug/build/pos-application/630bffda9036f243/out/pos_application-630bffda9036f243)
+
+running 13 tests
+test approval::tests::approval_hash_binds_target_version_reason_and_job_versions ... ok
+test authorization::tests::amounts_and_station_dispatch_remain_bound_to_the_requested_operation ... ok
+test authorization::tests::blueprint_roles_and_default_permissions ... ok
+test device_auth::tests::rejects_common_pin_sequences_and_non_ascii_digits ... ok
+test authentication::tests::opaque_token_roundtrip_keeps_only_a_stable_digest ... ok
+test owner_enrollment::tests::canonicalizes_a_single_address_and_rejects_header_injection ... ok
+test finance::tests::expands_catalog_line_with_modifiers_and_tax_snapshot_into_domain_quote ... ok
+test owner_enrollment::tests::proof_accepts_only_canonical_256_bit_url_safe_tokens ... ok
+test tickets::tests::checked_lak_math_guards_safe_integer_bounds ... ok
+test tickets::tests::item_note_trims_blank_and_enforces_bounds ... ok
+test tickets::tests::round_validation_enforces_item_unit_and_modifier_bounds ... ok
+test tickets::tests::short_id_uses_last_two_uuid_bytes_uppercase ... ok
+test tickets::tests::ticket_name_accepts_lao_text_and_rejects_invalid_labels ... ok
+
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (/workspace/scratch/pos-continuation/cargo-target/debug/build/pos-domain/f4a17e87932b6f23/out/pos_domain-f4a17e87932b6f23)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/fin01_money_properties.rs (/workspace/scratch/pos-continuation/cargo-target/debug/build/pos-domain/89ae05becfb4a0f4/out/fin01_money_properties-89ae05becfb4a0f4)
+
+running 14 tests
+test adding_a_new_round_preserves_the_tax_kip_from_a_split ... ok
+test blueprint_section_9_1_examples_a_b_c_and_inclusive_tax_fixtures ... ok
+test blueprint_section_9_2_shift_cash_reconciliation_example ... ok
+test conserved_units_reject_impossible_tax_amounts ... ok
+test checked_bounds_json_deserialization_and_modifier_overflow_guards ... ok
+test conserved_units_reject_invalid_tax_profile_identity ... ok
+test post_split_partial_discount_void_exclusion_and_historical_tax_versions ... ok
+test property_conserves_tenders_refunds_and_shift_ledger_across_2000_trials ... ok
+test rounding_modes_and_uuid_tie_break_determinism ... ok
+test shift_ledger_cross_check_includes_opening_before_applying_the_safe_bound ... ok
+test shift_reconciliation_accepts_wide_intermediate_totals ... ok
+test signed_sum_checks_safe_bounds_on_the_final_total ... ok
+test split_merge_and_settlement_negative_guards ... ok
+test property_conserves_every_kip_across_5000_randomized_quotes_permutations_splits_and_merges ... ok
+
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.15s
+
+     Running unittests src/lib.rs (/workspace/scratch/pos-continuation/cargo-target/debug/build/pos-infrastructure/f605ba5f1b8c0e8a/out/pos_infrastructure-f605ba5f1b8c0e8a)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (/workspace/scratch/pos-continuation/cargo-target/debug/build/pos-worker/2adc16e1a23a9ebd/out/pos_worker-2adc16e1a23a9ebd)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/main.rs (/workspace/scratch/pos-continuation/cargo-target/debug/build/pos-worker/bf650c33f525e6e8/out/pos_worker-bf650c33f525e6e8)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests pos_api
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests pos_application
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests pos_domain
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests pos_infrastructure
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests pos_worker
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+$ python tests/integration/ops01_tickets_postgres.py (combined worktree)
+Source commit b49a6c4914aea83804783475a75c9549950a0590
+pg_ctl (PostgreSQL) 17.12 (Debian 17.12-1.pgdg13+1)
+sqlx-cli 0.9.1
+PASS migration 024 blocks unsafe retained order_lines.unit_price without recording version
+PASS migration 024 cleanly upgrades from 022 and defaults ticket_name_presets.version = 1
+    Finished `test` profile [unoptimized] target(s) in 0.47s
+     Running tests/ops01_tickets.rs (/workspace/scratch/pos-continuation/cargo-target/debug/build/pos-api/0aede6585582b452/out/ops01_tickets-0aede6585582b452)
+
+running 1 test
+test named_tickets_atomic_rounds_concurrency_rename_replay_and_scope ... ok
+
+successes:
+
+---- named_tickets_atomic_rounds_concurrency_rename_replay_and_scope stdout ----
+PASS ticket detail stays consistent across a concurrent append (1, 1, 1, 10000)
+PASS list exposes the last committed ticket change and duplicate names disambiguate
+PASS OPS-01 atomic tickets, concurrent appends, rename, replay, presets, immutability and scope
+PASS OPS-03 stream failure rolls back ticket, jobs, production history, audit and outbox
+PASS OPS-03 three-station fanout, append replay, no-production exclusion, paging, scope, redaction and archive guard
+PASS OPS-03 concurrent transitions, atomic batch, recall audit, scoped replay, rename and closed-ticket visibility
+PASS OPS-03 committed cursors, station event audiences and 44 unique scoped worker hints
+
+
+successes:
+    named_tickets_atomic_rounds_concurrency_rename_replay_and_scope
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 15.68s
+
+PASS OPS-01 and OPS-03 scoped PostgreSQL operations suite

@@ -1,4 +1,4 @@
-"""Exercise OPS-01 named tickets and migration 024 on disposable PostgreSQL."""
+"""Exercise named tickets, station production and the outbox on disposable PostgreSQL."""
 
 import os
 from pathlib import Path
@@ -164,12 +164,13 @@ def main():
         OPS01_RUNTIME_DSN=dsn(core.APP, core.PASSWORD, core.UPGRADE),
         OPS01_DEVICE_DSN=dsn(device_login, core.PASSWORD, core.UPGRADE),
         OPS01_OWNER_DSN=dsn(owner_login, core.PASSWORD, core.UPGRADE),
+        OPS03_WORKER_DSN=dsn(core.WORKER, core.PASSWORD, core.UPGRADE),
     )
     subprocess.run([
         "cargo", "test", "--manifest-path", str(core.ROOT / "server/Cargo.toml"),
-        "--locked", "-p", "pos-api", "--test", "ops01_tickets", "--", "--ignored",
+        "--locked", "-p", "pos-api", "--test", "ops01_tickets", "--", "--ignored", "--show-output",
     ], env=env, check=True)
-    print("PASS OPS-01 scoped PostgreSQL ticket operations suite", flush=True)
+    print("PASS OPS-01 and OPS-03 scoped PostgreSQL operations suite", flush=True)
 
 
 if __name__ == "__main__":

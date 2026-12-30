@@ -19,6 +19,9 @@ use uuid::Uuid;
 use webauthn_authenticator_rs::{WebauthnAuthenticator, softpasskey::SoftPasskey};
 use webauthn_rs::prelude::Url;
 
+#[path = "ops03/production.rs"]
+mod production;
+
 const PEPPER: [u8; 32] = [41; 32];
 const OWNER_ORIGIN: &str = "https://tickets.example.test";
 const OWNER_EMAIL: &str = "tickets-owner@example.test";
@@ -475,6 +478,7 @@ async fn named_tickets_atomic_rounds_concurrency_rename_replay_and_scope() {
     assert_eq!(data["ticket_version"], 1);
     assert_eq!(data["round_no"], 1);
     assert_eq!(data["added_unit_count"], 3);
+    assert_eq!(data["production_jobs_created"], 2);
     assert_eq!(data["added_total_lak"], 84000);
     assert_eq!(data["ticket_total_lak"], 84000);
     assert_eq!(data["lines"][0]["station_id"], station_a.to_string());
@@ -1435,6 +1439,18 @@ async fn named_tickets_atomic_rounds_concurrency_rename_replay_and_scope() {
     println!(
         "PASS OPS-01 atomic tickets, concurrent appends, rename, replay, presets, immutability and scope"
     );
+
+    production::verify(production::Fixture {
+        app: &app,
+        admin: &admin,
+        device: &device,
+        owner: &owner,
+        owner_no_origin: &owner_no_origin,
+        staff: &staff_a,
+        other_staff: &staff_b,
+        unassigned_kitchen: &kitchen,
+    })
+    .await;
 }
 
 async fn assert_consistent_ticket_read(
@@ -1454,7 +1470,7 @@ async fn assert_consistent_ticket_read(
 
     let read = send(app, session, Method::GET, &ticket_path, None, None);
     let write = async {
-        // Pause the reader at its first job-summary query. OPS-01 appends do not write jobs.
+        // Pause the reader at its first job-summary query. This append uses a counter-only item.
         tokio::time::timeout(Duration::from_secs(10), async {
             loop {
                 let reading: bool = sqlx::query_scalar(

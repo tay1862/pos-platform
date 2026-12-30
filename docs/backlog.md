@@ -24,11 +24,11 @@ Check each listed dependency and the relevant gate before implementation. Record
 | [CORE-02](qa/CORE-02.md) | Rust / CORE-01 | Owner auth/recovery, employee activation/PIN/session/revoke; verify one-time code, rate limits, secure rotation. | VERIFIED |
 | [CORE-03](qa/CORE-03.md) | Rust / CORE-02 | Three roles, individual grants, station scope, exact approval, last owner; table-driven permission tests. | VERIFIED |
 | [CORE-04](qa/CORE-04.md) | Rust / CORE-01, CORE-03 | Catalog/price/options/tax/station routes/version and availability; snapshot historical-price tests. | VERIFIED |
-| CORE-05 | Flutter / FND-02, CORE-02, CORE-03 | Login, secure storage, one-app workspace, bounded offline grant; role/device tests. | TODO |
-| [OPS-01](qa/OPS-01.md) | Rust / CORE-03, CORE-04 | Named ticket, atomic first round, immutable lines/units, append/rename; no floor dependency. | REVIEW |
-| FIN-01 | Rust / OPS-01 | Checked integer money and deterministic allocations, tax fixtures; property tests conserve every kip. | TODO |
+| CORE-05 | Flutter / FND-02, CORE-02, CORE-03 | Login, secure storage, one-app workspace, bounded offline grant; role/device tests. | REVIEW in its own branch |
+| [OPS-01](qa/OPS-01.md) | Rust / CORE-03, CORE-04 | Named ticket, atomic first round, immutable lines/units, append/rename; no floor dependency. | VERIFIED on the reviewed source |
+| FIN-01 | Rust / OPS-01 | Checked integer money and deterministic allocations, tax fixtures; property tests conserve every kip. | VERIFIED in its own branch |
 | OPS-02 | Rust / OPS-01, FIN-01, OPS-03 | Merge/split/cancel/bill/void and approval; stable jobs and amounts, concurrency tests. | TODO |
-| OPS-03 | Rust / OPS-01, CORE-04 | Station jobs, state transitions, transactional cursor/outbox; no duplicate jobs, correct audience. | TODO |
+| [OPS-03](qa/OPS-03.md) | Rust / OPS-01, CORE-04 | Station jobs, state transitions, transactional cursor/outbox; no duplicate jobs, correct audience. | VERIFIED on the reviewed backend source |
 | OPS-04 | Flutter+Rust / OPS-01, OPS-03, CORE-05 | Persistent command queue, snapshots, filtered replay, WSS, conflict handling; fault injection and cache purge. | TODO |
 | OPS-05 | Flutter / FND-02, FND-03, CORE-05, OPS-02, OPS-04 | Real Sales/Tickets UI against staging; complete staff flow on both OS. | TODO |
 | OPS-06 | Flutter / OPS-03, OPS-04 | Assigned KDS, timers, ready/serve notifications; routing and reconnect latency. | TODO |
@@ -48,6 +48,8 @@ Check each listed dependency and the relevant gate before implementation. Record
 | QA-04 | DevOps / QA-02, QA-03 | Staging deploy, backup/restore, migration and monitoring rehearsal; measured RPO/RTO. | TODO |
 | QA-05 | Owner+QA / QA-04 | Three-day suggested synthetic pilot, staff feedback and owner acceptance; no critical defects. | TODO |
 | REL-01 | DevOps+Owner / QA-05 | Confirm tax/compliance/production budget, signed release, monitoring and owner approval; no real-money test sale. | TODO |
+
+Independent review accepted OPS-01 at `9e4c0c57908348881a3388db43a1d577b14af26e`, FIN-01 at `277f0a678f5a35d8baf8c620a1f0d30c5bae5cba` and OPS-03 at `3c988f189cf5543289b7f8d337c5ca4cbcfcd5a3`. OPS-02's three task dependencies are satisfied on their reviewed sources. FIN-01 needs a catalog tax-policy compatibility check before FIN-02 wiring. [OPS-01 and FIN-01 reviews](https://github.com/tay1862/pos-platform/issues/13#issuecomment-8212025811) · [OPS-03 review evidence](qa/OPS-03.md)
 
 ## Sequence and gates
 

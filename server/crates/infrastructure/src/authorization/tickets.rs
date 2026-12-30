@@ -20,6 +20,8 @@ use uuid::Uuid;
 
 use super::{StoreAuthorization, Target, unavailable};
 
+pub mod production;
+
 const TICKET_COMMAND_LOCK_SEED: i64 = 2026122901;
 const TICKET_NAME_LOCK_SEED: i64 = 2026122902;
 const PRESET_LOCK_SEED: i64 = 2026122903;
@@ -35,6 +37,8 @@ pub struct OrderUnitDetail {
     pub voided_at: Option<String>,
     pub void_reason: Option<String>,
     pub production_status: Option<String>,
+    pub production_job_id: Option<Uuid>,
+    pub production_job_version: Option<i64>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -191,6 +195,7 @@ impl StoreAuthorization<'_> {
         let line_receipts = self
             .insert_round_lines_units(input.ticket_id, round_id, 1, input.command_id, prepared)
             .await?;
+        let production_events = self.enqueue_round_jobs(round_id).await?;
 
         let short = short_id(input.ticket_id);
         self.insert_audit(
@@ -228,6 +233,7 @@ impl StoreAuthorization<'_> {
                 }),
             )
             .await?;
+        self.append_station_stream(&production_events).await?;
 
         let receipt = TicketRoundReceipt {
             status: "committed".to_owned(),
@@ -243,6 +249,8 @@ impl StoreAuthorization<'_> {
             added_unit_count,
             added_total_lak,
             ticket_total_lak: added_total_lak,
+            production_jobs_created: u32::try_from(production_events.len())
+                .map_err(|_| AuthError::Unavailable)?,
             event_cursor,
         };
         self.record_command(input.command_id, action, &hash, &receipt)
@@ -374,6 +382,7 @@ impl StoreAuthorization<'_> {
                 prepared,
             )
             .await?;
+        let production_events = self.enqueue_round_jobs(round_id).await?;
 
         let short = short_id(ticket_id);
         self.insert_audit(
@@ -413,6 +422,7 @@ impl StoreAuthorization<'_> {
                 }),
             )
             .await?;
+        self.append_station_stream(&production_events).await?;
 
         let receipt = TicketRoundReceipt {
             status: "committed".to_owned(),
@@ -428,6 +438,8 @@ impl StoreAuthorization<'_> {
             added_unit_count,
             added_total_lak,
             ticket_total_lak,
+            production_jobs_created: u32::try_from(production_events.len())
+                .map_err(|_| AuthError::Unavailable)?,
             event_cursor,
         };
         self.record_command(input.command_id, action, &hash, &receipt)
@@ -535,6 +547,8 @@ impl StoreAuthorization<'_> {
                     "name": name,
                 }),
             )
+            .await?;
+        self.notify_production_label(ticket_id, &name, next_version)
             .await?;
 
         let receipt = TicketRenameReceipt {
@@ -821,7 +835,9 @@ impl StoreAuthorization<'_> {
                                                      THEN to_char(u.voided_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"')
                                                  END,
                                                  'void_reason', u.void_reason,
-                                                 'production_status', pj.status
+                                                 'production_status', pj.status,
+                                                 'production_job_id', pj.id,
+                                                 'production_job_version', pj.version
                                              ) ORDER BY u.unit_no ASC
                                          )
                                          FROM pos.order_units u

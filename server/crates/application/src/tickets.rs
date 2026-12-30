@@ -3,6 +3,8 @@
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+pub mod production;
+
 use crate::{
     authentication::AuthError,
     catalog::{CatalogError, MAX_LAK, SaleItem},
@@ -24,6 +26,7 @@ pub enum TicketError {
     NotFound,
     VersionConflict,
     TicketLocked,
+    StationDenied,
     DuplicateTicketName(Option<DuplicateTicketConflict>),
     BusinessRuleViolation,
 }
@@ -293,6 +296,8 @@ pub struct TicketRoundReceipt {
     pub added_unit_count: u32,
     pub added_total_lak: i64,
     pub ticket_total_lak: i64,
+    #[serde(default)]
+    pub production_jobs_created: u32,
     pub event_cursor: i64,
 }
 

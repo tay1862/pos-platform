@@ -25,3 +25,11 @@ curl -i http://127.0.0.1:3001/v1/health/ready
 If the API responds but readiness returns HTTP 503, check `docker compose -p pos-dev -f deploy/compose/development.yaml ps` and `logs postgres` via the same Compose project. Check the port and the development role credentials. Stop and start the same Compose project to preserve the named volume. Initialization runs when the volume is empty. Keep existing development data intact if bootstrap or upgrade fails and diagnose before replacing a volume.
 
 To stop PostgreSQL, use `docker compose -p pos-dev -f deploy/compose/development.yaml stop`. Readiness reports HTTP 503 during an outage while liveness continues to report HTTP 200. After PostgreSQL is healthy, a subsequent readiness check returns HTTP 200. [Automated checks](../engineering/development.md#rust-contracts-and-postgresql) exercise this recovery with a dedicated test project.
+
+## Production outbox
+
+To verify OPS-03, run `python tests/integration/ops01_tickets_postgres.py` against a disposable loopback PostgreSQL 17.12 cluster with `PGHOST`, `PGPORT`, `PGUSER` and `PGPASSWORD` configured. The integration fixture provisions temporary database logins and a synthetic restaurant. It tests the worker with the restricted role and a PostgreSQL listener.
+
+For local manual operation, the worker takes `POS_WORKER_DATABASE_URL` from the environment. Use a login that inherits the `pos_worker` role from the CORE-01 bootstrap. Set `POS_OUTBOX_SCOPES` to a JSON array of configured objects containing `tenant_id`, `store_id`, `membership_id` and `user_id`. Scope values must correspond to an active member assigned to each store. The worker uses these values in each transaction and PostgreSQL applies row-level security. With those values configured, start it with `cargo run --locked --manifest-path server/Cargo.toml -p pos-worker`.
+
+Inspect the sanitized worker log and, via scoped operational access, the age of pending `store_notifications` records if delivery stalls. Check connectivity, effective role and membership assignment. Rows remain available after a failed attempt. A listener on `pos_store_notifications` receives references to committed events. The connection can miss hints during downtime. After reconnect, use authorized replay once OPS-04 is available. [Production decision](../adr/ops-03-production.md)

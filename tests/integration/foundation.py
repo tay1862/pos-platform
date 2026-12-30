@@ -116,9 +116,43 @@ def check_contracts(openapi):
             "name": "VIP",
         },
     }
-    for valid in (ticket_created, ticket_updated, ticket_renamed):
+    station_id = "39f2b60f-8aae-4d72-8406-47595b6b57a8"
+    station_audience = {
+        "roles": ["OWNER", "STAFF", "KITCHEN"],
+        "station_id": station_id,
+        "staff_capability": "ticket.read_all",
+        "kitchen_capability": "production.read",
+    }
+    production = {
+        **example,
+        "aggregate_version": 3,
+        "type": "production.ready",
+        "audience": station_audience,
+        "payload": {
+            "job_id": example["aggregate_id"],
+            "order_unit_id": "59f2b60f-8aae-4d72-8406-47595b6b57a8",
+            "ticket_id": ticket_created["payload"]["ticket_id"],
+            "station_id": station_id,
+            "status": "READY",
+        },
+    }
+    label = {
+        **ticket_renamed,
+        "type": "production.ticket_label_changed",
+        "audience": station_audience,
+        "payload": {**ticket_renamed["payload"], "station_id": station_id},
+    }
+    station = {
+        **example,
+        "type": "station.changed",
+        "aggregate_id": station_id,
+        "audience": station_audience,
+        "payload": {"station_id": station_id, "change": "members_updated"},
+    }
+    fixtures = (ticket_created, ticket_updated, ticket_renamed, production, label, station)
+    for valid in fixtures:
         validator.validate(valid)
-    for invalid in (
+    invalid_fixtures = (
         {key: value for key, value in example.items() if key != "cursor"},
         {**example, "event_id": "invalid"},
         {**example, "cursor": 0},
@@ -131,10 +165,16 @@ def check_contracts(openapi):
         {**ticket_updated, "payload": {**ticket_updated["payload"], "bill_requested": True}},
         {**ticket_renamed, "audience": {"roles": ["OWNER", "KITCHEN"], "capability": "ticket.read_all"}},
         {**ticket_renamed, "payload": {**ticket_renamed["payload"], "ticket_total_lak": 90000}},
-    ):
+        {**production, "audience": ticket_audience},
+        {**production, "payload": {**production["payload"], "status": "WAITING"}},
+        {**production, "payload": {**production["payload"], "price_lak": 1000}},
+        {**label, "payload": {**label["payload"], "discount_lak": 200}},
+        {**station, "payload": {**station["payload"], "membership_ids": []}},
+    )
+    for invalid in invalid_fixtures:
         if validator.is_valid(invalid):
             raise AssertionError("The event schema accepted an invalid example")
-    print("PASS event envelope schema, 5 valid fixtures and 12 invalid fixtures", flush=True)
+    print(f"PASS event envelope schema, {len(fixtures) + 2} valid fixtures and {len(invalid_fixtures)} invalid fixtures", flush=True)
 
 
 def check_http(openapi, address, path, expected_status, expected_value):

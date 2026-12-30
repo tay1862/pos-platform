@@ -31,4 +31,6 @@ The [CORE-04 catalog decision](core-04-catalog.md) records branch versions, effe
 
 The [OPS-01 ticket decision](ops-01-tickets.md) records short IDs, duplicate-name advisory guards, atomic round limits, safe stale-version appends, and Kitchen audience exclusion.
 
+The [OPS-03 production decision](ops-03-production.md) records immutable routing identity, scoped station projections, production state changes and the committed notification worker.
+
 For any approved architecture change, record the ADR, update the Master Blueprint with the owner-approved change, and review task, contract and deployment impact together.

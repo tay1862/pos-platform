@@ -18,6 +18,31 @@
     "audience": { "type": "object" },
     "payload": { "type": "object" }
   },
+  "$defs": {
+    "stationAudience": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["roles", "station_id", "staff_capability", "kitchen_capability"],
+      "properties": {
+        "roles": { "const": ["OWNER", "STAFF", "KITCHEN"] },
+        "station_id": { "type": "string", "format": "uuid" },
+        "staff_capability": { "const": "ticket.read_all" },
+        "kitchen_capability": { "const": "production.read" }
+      }
+    },
+    "jobPayload": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["job_id", "order_unit_id", "ticket_id", "station_id", "status"],
+      "properties": {
+        "job_id": { "type": "string", "format": "uuid" },
+        "order_unit_id": { "type": "string", "format": "uuid" },
+        "ticket_id": { "type": "string", "format": "uuid" },
+        "station_id": { "type": "string", "format": "uuid" },
+        "status": { "enum": ["WAITING", "PREPARING", "READY", "SERVED"] }
+      }
+    }
+  },
   "allOf": [
     {
       "if": { "properties": { "type": { "const": "catalog.updated" } }, "required": ["type"] },
@@ -141,6 +166,60 @@
               "ticket_id": { "type": "string", "format": "uuid" },
               "short_id": { "type": "string", "pattern": "^#[0-9A-F]{4}$" },
               "name": { "type": "string", "minLength": 1, "maxLength": 120 }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": { "type": { "enum": ["production.created", "production.started", "production.ready", "production.served", "production.recalled"] } },
+        "required": ["type"]
+      },
+      "then": {
+        "properties": {
+          "audience": { "$ref": "#/$defs/stationAudience" },
+          "payload": { "$ref": "#/$defs/jobPayload" }
+        },
+        "oneOf": [
+          { "properties": { "type": { "const": "production.created" }, "payload": { "properties": { "status": { "const": "WAITING" } } } } },
+          { "properties": { "type": { "enum": ["production.started", "production.recalled"] }, "payload": { "properties": { "status": { "const": "PREPARING" } } } } },
+          { "properties": { "type": { "const": "production.ready" }, "payload": { "properties": { "status": { "const": "READY" } } } } },
+          { "properties": { "type": { "const": "production.served" }, "payload": { "properties": { "status": { "const": "SERVED" } } } } }
+        ]
+      }
+    },
+    {
+      "if": { "properties": { "type": { "const": "production.ticket_label_changed" } }, "required": ["type"] },
+      "then": {
+        "properties": {
+          "audience": { "$ref": "#/$defs/stationAudience" },
+          "payload": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["station_id", "ticket_id", "short_id", "name"],
+            "properties": {
+              "station_id": { "type": "string", "format": "uuid" },
+              "ticket_id": { "type": "string", "format": "uuid" },
+              "short_id": { "type": "string", "pattern": "^#[0-9A-F]{4}$" },
+              "name": { "type": "string", "minLength": 1, "maxLength": 120 }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": { "properties": { "type": { "const": "station.changed" } }, "required": ["type"] },
+      "then": {
+        "properties": {
+          "audience": { "$ref": "#/$defs/stationAudience" },
+          "payload": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["station_id", "change"],
+            "properties": {
+              "station_id": { "type": "string", "format": "uuid" },
+              "change": { "enum": ["saved", "members_updated"] }
             }
           }
         }
