@@ -4705,6 +4705,7 @@ components:
           type: [string, 'null']
           minLength: 1
           maxLength: 256
+          description: Retain the existing server-managed reference or explicitly clear it; new media is a separate server-managed operation.
         base_price_lak:
           $ref: '#/components/schemas/CatalogPriceLak'
         tax_profile_id:
@@ -5142,7 +5143,7 @@ components:
           type: [string, 'null']
         image_key:
           type: [string, 'null']
-          description: The private media reference.
+          description: Opaque private media reference, not a URL. Resolve only through authorized media delivery.
         effective_base_price_lak:
           type: integer
           minimum: 0

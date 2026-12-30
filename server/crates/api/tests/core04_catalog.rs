@@ -1125,6 +1125,55 @@ async fn owner_catalog_commands_conflict_replay_scope_and_availability_controls(
         );
         assert_eq!(saved["data"], json!({"id":id,"version":1}));
     }
+    let media_product = Uuid::new_v4();
+    let asset = Uuid::new_v4();
+    let media_key = format!("tenants/{tenant}/products/{product}/assets/{asset}/thumbnail.jpg");
+    let mut arbitrary = product_data.clone();
+    arbitrary["sku"] = json!("QA-UNMANAGED-MEDIA");
+    arbitrary["image_key"] = json!("external-image-reference");
+    expect_status(
+        catalog_request(
+            &app,
+            &owner,
+            Method::POST,
+            "/v1/products",
+            Some(&create(media_product, arbitrary)),
+        )
+        .await,
+        StatusCode::UNPROCESSABLE_ENTITY,
+    );
+    let mut unattached = product_data.clone();
+    unattached["image_key"] = json!(media_key);
+    expect_status(
+        catalog_request(
+            &app,
+            &owner,
+            Method::PATCH,
+            &products,
+            Some(&edit(1, unattached)),
+        )
+        .await,
+        StatusCode::UNPROCESSABLE_ENTITY,
+    );
+    assert!(
+        sqlx::query("UPDATE pos.products SET image_key=$3 WHERE (tenant_id,id)=($1,$2)")
+            .bind(tenant)
+            .bind(product)
+            .bind("external-image-reference")
+            .execute(&admin)
+            .await
+            .is_err()
+    );
+    let image_ref: Option<String> =
+        sqlx::query_scalar("SELECT image_key FROM pos.products WHERE (tenant_id,id)=($1,$2)")
+            .bind(tenant)
+            .bind(product)
+            .fetch_one(&admin)
+            .await
+            .unwrap();
+    assert!(image_ref.is_none());
+    println!("PASS generic product forms cannot introduce unmanaged media references");
+
     let page_path = format!("{categories}?limit=1");
     let page = expect_status(
         catalog_request(&app, &owner, Method::GET, &page_path, None).await,

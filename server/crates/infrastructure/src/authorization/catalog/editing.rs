@@ -173,6 +173,26 @@ impl StoreAuthorization<'_> {
         expected: i64,
         data: ProductInput,
     ) -> CatalogResult<i64> {
+        // Image creation/attachment is a separate server-managed media
+        // operation. Generic product forms can retain the exact existing key
+        // or explicitly clear it, but cannot introduce any arbitrary path.
+        if let Some(media) = &data.image_key {
+            if expected == 0 {
+                return Err(CatalogError::CatalogRuleViolation);
+            }
+            let previous: Option<Option<String>> = sqlx::query_scalar(
+                "SELECT image_key FROM pos.products WHERE (tenant_id,id,version)=($1,$2,$3)",
+            )
+            .bind(self.actor.tenant_id)
+            .bind(id)
+            .bind(expected)
+            .fetch_optional(self.tx.as_mut())
+            .await
+            .map_err(unavailable)?;
+            if previous.ok_or(CatalogError::VersionConflict)?.as_ref() != Some(media) {
+                return Err(CatalogError::CatalogRuleViolation);
+            }
+        }
         if let Some(profile) = data.tax_profile_id {
             let row: Option<(i64, i32, bool, String)> = sqlx::query_as(
                 "SELECT version,rate_bps,inclusive,rounding_policy FROM pos.tax_profiles
