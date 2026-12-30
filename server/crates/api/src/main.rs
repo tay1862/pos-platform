@@ -128,6 +128,11 @@ async fn main() -> io::Result<()> {
                 device.clone(),
                 owner.clone(),
             ))
+            .merge(pos_api::registers::routes(
+                authorization.clone(),
+                device.clone(),
+                owner.clone(),
+            ))
             .merge(pos_api::tickets::routes(
                 authorization,
                 device.clone(),

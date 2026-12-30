@@ -7,14 +7,14 @@ use axum::{
         rejection::{JsonRejection, PathRejection, QueryRejection},
     },
     http::{HeaderMap, StatusCode},
-    response::Response,
-    routing::{get, put},
+    response::{IntoResponse, Response},
+    routing::{get, post, put},
 };
 use pos_application::{
     authentication::AuthError,
     catalog::editing::{
-        AvailabilityInput, BranchPrice, CatalogChange, CategoryInput, ModifierGroupInput,
-        ProductInput, RouteInput, RouteTarget, TaxInput,
+        AvailabilityInput, BranchPrice, BulkProductUpdate, CatalogChange, CategoryInput,
+        ModifierGroupInput, ProductInput, RouteInput, RouteTarget, TaxInput,
     },
 };
 use pos_infrastructure::authorization::catalog::inspection::CatalogResource;
@@ -38,6 +38,7 @@ pub(super) fn routes() -> Router<Routes> {
             "/v1/products",
             get(list::<ProductInput>).post(create::<ProductInput>),
         )
+        .route("/v1/products/bulk-update", post(bulk_update))
         .route(
             "/v1/products/{id}",
             get(detail::<ProductInput>).patch(edit::<ProductInput>),
@@ -279,4 +280,56 @@ async fn save(
     scope.commit().await?;
     drop(guard);
     Ok(success(status, request_id, stored))
+}
+
+async fn bulk_update(
+    State(state): State<Routes>,
+    headers: HeaderMap,
+    input: Result<Json<BulkProductUpdate>, JsonRejection>,
+) -> Result<Response, Failure> {
+    use pos_infrastructure::authorization::catalog::editing::BulkProductOutcome;
+    let Json(input) = input.map_err(|_| AuthError::InvalidRequest)?;
+    let (actor, owner) = state.command_actor(&headers).await?;
+    let owner = owner.ok_or(AuthError::Forbidden)?;
+    check_command_id(&headers, input.command_id)?;
+    let request = Uuid::new_v4();
+    let mut scope = state.auth.begin(actor).await?;
+    match scope.bulk_update_products(input, request).await? {
+        BulkProductOutcome::Applied(items) => {
+            let guard = owner.lock().await?;
+            scope.commit().await?;
+            drop(guard);
+            Ok(success(StatusCode::OK, request, items))
+        }
+        BulkProductOutcome::Rejected(issues) => {
+            // No command result or edit commits on a rejected batch.
+            let guard = owner.lock().await?;
+            drop(scope);
+            drop(guard);
+            #[derive(serde::Serialize)]
+            struct ErrorEnvelope {
+                request_id: Uuid,
+                error: BulkError,
+            }
+            #[derive(serde::Serialize)]
+            struct BulkError {
+                code: &'static str,
+                message_key: &'static str,
+                details: Vec<pos_infrastructure::authorization::catalog::editing::BulkProductIssue>,
+            }
+            Ok((
+                StatusCode::CONFLICT,
+                [(axum::http::header::CACHE_CONTROL, "no-store")],
+                Json(ErrorEnvelope {
+                    request_id: request,
+                    error: BulkError {
+                        code: "VERSION_CONFLICT",
+                        message_key: "catalog.bulk_rejected",
+                        details: issues,
+                    },
+                }),
+            )
+                .into_response())
+        }
+    }
 }
