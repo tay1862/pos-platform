@@ -105,6 +105,15 @@ def check_contracts(openapi):
             "bill_requested": False,
         },
     }
+    bill_requested = {
+        **ticket_updated,
+        "payload": {
+            "change": "bill_requested",
+            "ticket_id": ticket_created["payload"]["ticket_id"],
+            "short_id": "#A3FC",
+            "bill_requested": True,
+        },
+    }
     ticket_renamed = {
         **example,
         "type": "ticket.renamed",
@@ -149,7 +158,7 @@ def check_contracts(openapi):
         "audience": station_audience,
         "payload": {"station_id": station_id, "change": "members_updated"},
     }
-    fixtures = (ticket_created, ticket_updated, ticket_renamed, production, label, station)
+    fixtures = (ticket_created, ticket_updated, ticket_renamed, bill_requested, production, label, station)
     for valid in fixtures:
         validator.validate(valid)
     invalid_fixtures = (
@@ -163,6 +172,9 @@ def check_contracts(openapi):
         {**ticket_created, "payload": {**ticket_created["payload"], "round_no": 2}},
         {**ticket_updated, "audience": {"roles": ["KITCHEN"], "capability": "ticket.read_all"}},
         {**ticket_updated, "payload": {**ticket_updated["payload"], "bill_requested": True}},
+        {**bill_requested, "payload": {**bill_requested["payload"], "bill_requested": False}},
+        {**bill_requested, "payload": {**bill_requested["payload"], "round_no": 2}},
+        {**bill_requested, "audience": {"roles": ["KITCHEN"], "capability": "ticket.read_all"}},
         {**ticket_renamed, "audience": {"roles": ["OWNER", "KITCHEN"], "capability": "ticket.read_all"}},
         {**ticket_renamed, "payload": {**ticket_renamed["payload"], "ticket_total_lak": 90000}},
         {**production, "audience": ticket_audience},

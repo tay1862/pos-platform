@@ -14,8 +14,9 @@ use pos_application::{
     authentication::AuthError,
     catalog::CatalogError,
     tickets::{
-        AppendRoundInput, CreatePresetInput, CreateTicketInput, DuplicateTicketConflict,
-        RenameTicketInput, TicketError, TicketStatusFilter, UpdatePresetInput,
+        AppendRoundInput, BillRequestInput, CreatePresetInput, CreateTicketInput,
+        DuplicateTicketConflict, RenameTicketInput, TicketError, TicketStatusFilter,
+        UpdatePresetInput,
     },
 };
 use pos_infrastructure::{
@@ -64,6 +65,7 @@ pub fn routes(
         .route("/v1/tickets/{id}", get(get_ticket))
         .route("/v1/tickets/{id}/rounds", post(append_round))
         .route("/v1/tickets/{id}/rename", post(rename_ticket))
+        .route("/v1/tickets/{id}/bill-request", post(request_bill))
         .route(
             "/v1/ticket-name-presets",
             get(list_presets).post(create_preset),
@@ -217,6 +219,27 @@ async fn rename_ticket(
     let request_id = Uuid::new_v4();
     let mut scope = state.auth.begin(actor).await?;
     let receipt = scope.rename_ticket(ticket_id, input, request_id).await?;
+    let _guard = match owner {
+        Some(owner) => Some(owner.lock().await?),
+        None => None,
+    };
+    scope.commit().await?;
+    Ok(success(StatusCode::OK, request_id, receipt))
+}
+
+async fn request_bill(
+    State(state): State<Routes>,
+    headers: HeaderMap,
+    path: Result<Path<Uuid>, PathRejection>,
+    input: Result<Json<BillRequestInput>, JsonRejection>,
+) -> Result<Response, Failure> {
+    let (actor, owner) = state.command_actor(&headers).await?;
+    let Path(ticket_id) = path.map_err(|_| AuthError::InvalidRequest)?;
+    let Json(input) = input.map_err(|_| AuthError::InvalidRequest)?;
+    check_command_id(&headers, input.command_id)?;
+    let request_id = Uuid::new_v4();
+    let mut scope = state.auth.begin(actor).await?;
+    let receipt = scope.request_bill(ticket_id, input, request_id).await?;
     let _guard = match owner {
         Some(owner) => Some(owner.lock().await?),
         None => None,

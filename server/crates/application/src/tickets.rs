@@ -233,6 +233,22 @@ pub struct RenameTicketInput {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+pub struct BillRequestInput {
+    pub command_id: Uuid,
+    pub expected_version: i64,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct BillRequestReceipt {
+    pub status: String,
+    pub ticket_id: Uuid,
+    pub ticket_version: i64,
+    pub bill_requested: bool,
+    pub event_cursor: i64,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct CreatePresetInput {
     pub command_id: Uuid,
     pub id: Uuid,

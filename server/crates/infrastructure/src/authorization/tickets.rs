@@ -20,6 +20,7 @@ use uuid::Uuid;
 
 use super::{StoreAuthorization, Target, unavailable};
 
+mod mutations;
 pub mod production;
 
 const TICKET_COMMAND_LOCK_SEED: i64 = 2026122901;

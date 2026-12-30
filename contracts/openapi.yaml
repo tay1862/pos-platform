@@ -1732,6 +1732,42 @@ paths:
           $ref: '#/components/responses/TicketError'
         '503':
           $ref: '#/components/responses/TicketError'
+  /v1/tickets/{id}/bill-request:
+    post:
+      operationId: requestBill
+      summary: Flag an open ticket for a bill without charging or dispatching a print job
+      security:
+        - nativeDevice: []
+        - ownerWeb: []
+      parameters:
+        - $ref: '#/components/parameters/CatalogResourceId'
+        - $ref: '#/components/parameters/CatalogMutationOrigin'
+        - $ref: '#/components/parameters/ApprovalIdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BillRequest'
+      responses:
+        '200':
+          description: Committed bill request receipt (or matching idempotent replay).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BillRequestReceiptEnvelope'
+        '400':
+          $ref: '#/components/responses/TicketError'
+        '401':
+          $ref: '#/components/responses/TicketError'
+        '403':
+          $ref: '#/components/responses/TicketError'
+        '404':
+          $ref: '#/components/responses/TicketError'
+        '409':
+          $ref: '#/components/responses/TicketError'
+        '503':
+          $ref: '#/components/responses/TicketError'
   /v1/ticket-name-presets:
     get:
       operationId: listTicketNamePresets
@@ -2278,6 +2314,17 @@ components:
           maxItems: 50
           items:
             $ref: '#/components/schemas/OrderItemInput'
+    BillRequest:
+      type: object
+      additionalProperties: false
+      required: [command_id, expected_version]
+      properties:
+        command_id:
+          type: string
+          format: uuid
+        expected_version:
+          type: integer
+          minimum: 1
     RenameTicketRequest:
       type: object
       additionalProperties: false
@@ -2449,6 +2496,24 @@ components:
           type: integer
           minimum: 0
           maximum: 200
+        event_cursor:
+          type: integer
+          minimum: 1
+    BillRequestReceipt:
+      type: object
+      additionalProperties: false
+      required: [status, ticket_id, ticket_version, bill_requested, event_cursor]
+      properties:
+        status:
+          const: committed
+        ticket_id:
+          type: string
+          format: uuid
+        ticket_version:
+          type: integer
+          minimum: 2
+        bill_requested:
+          const: true
         event_cursor:
           type: integer
           minimum: 1
@@ -2705,6 +2770,15 @@ components:
           format: uuid
         data:
           $ref: '#/components/schemas/TicketRoundReceipt'
+    BillRequestReceiptEnvelope:
+      type: object
+      required: [data, request_id]
+      properties:
+        request_id:
+          type: string
+          format: uuid
+        data:
+          $ref: '#/components/schemas/BillRequestReceipt'
     TicketRenameReceiptEnvelope:
       type: object
       required: [data, request_id]

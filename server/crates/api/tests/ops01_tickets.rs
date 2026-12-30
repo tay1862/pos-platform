@@ -1451,6 +1451,173 @@ async fn named_tickets_atomic_rounds_concurrency_rename_replay_and_scope() {
         unassigned_kitchen: &kitchen,
     })
     .await;
+
+    // TKT-09: actual bill request, exact retry, role/store fences, conflicting
+    // concurrent requests, and subsequent append invalidation.
+    let bill_path = format!("/v1/tickets/{colliding_id}/bill-request");
+    let bill = json!({"command_id": Uuid::new_v4(), "expected_version": 1});
+    expect_status(
+        send(&app, &kitchen, Method::POST, &bill_path, Some(&bill), None).await,
+        StatusCode::FORBIDDEN,
+    );
+    expect_status(
+        send(&app, &staff_b, Method::POST, &bill_path, Some(&bill), None).await,
+        StatusCode::NOT_FOUND,
+    );
+    let before = expect_status(
+        send(
+            &app,
+            &staff_a,
+            Method::GET,
+            &format!("/v1/tickets/{colliding_id}"),
+            None,
+            None,
+        )
+        .await,
+        StatusCode::OK,
+    );
+    assert_eq!(before["data"]["version"], 1);
+    assert_eq!(before["data"]["bill_requested"], false);
+    let second_bill = json!({"command_id": Uuid::new_v4(), "expected_version": 1});
+    let (first, second) = tokio::join!(
+        send(&app, &staff_a, Method::POST, &bill_path, Some(&bill), None),
+        send(
+            &app,
+            &staff_a2,
+            Method::POST,
+            &bill_path,
+            Some(&second_bill),
+            None
+        ),
+    );
+    let (winner_payload, winner, loser) = if first.0 == StatusCode::OK {
+        (&bill, first, second)
+    } else {
+        (&second_bill, second, first)
+    };
+    let committed = expect_status(winner, StatusCode::OK);
+    let rejected = expect_status(loser, StatusCode::CONFLICT);
+    assert_eq!(rejected["error"]["code"], "VERSION_CONFLICT");
+    assert_eq!(committed["data"]["ticket_version"], 2);
+    assert_eq!(committed["data"]["bill_requested"], true);
+    let replay = expect_status(
+        send(
+            &app,
+            &staff_a,
+            Method::POST,
+            &bill_path,
+            Some(winner_payload),
+            None,
+        )
+        .await,
+        StatusCode::OK,
+    );
+    assert_eq!(replay["data"], committed["data"]);
+    let changed_payload =
+        json!({"command_id": winner_payload["command_id"], "expected_version": 2});
+    let mismatch = expect_status(
+        send(
+            &app,
+            &staff_a,
+            Method::POST,
+            &bill_path,
+            Some(&changed_payload),
+            None,
+        )
+        .await,
+        StatusCode::CONFLICT,
+    );
+    assert_eq!(mismatch["error"]["code"], "IDEMPOTENCY_CONFLICT");
+    let count: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM pos.store_event_stream e
+         JOIN pos.outbox_events o ON (o.tenant_id, o.store_id, o.event_id) = (e.tenant_id, e.store_id, e.event_id)
+         WHERE (e.tenant_id, e.store_id, e.aggregate_id) = ($1, $2, $3)
+           AND e.event_type = 'ticket.updated' AND e.payload->>'change' = 'bill_requested'",
+    ).bind(tenant).bind(store_a).bind(colliding_id).fetch_one(&admin).await.unwrap();
+    assert_eq!(count, 1);
+    let after = expect_status(
+        send(
+            &app,
+            &staff_a,
+            Method::GET,
+            &format!("/v1/tickets/{colliding_id}"),
+            None,
+            None,
+        )
+        .await,
+        StatusCode::OK,
+    );
+    assert_eq!(after["data"]["bill_requested"], true);
+    assert_eq!(
+        after["data"]["gross_total_lak"],
+        before["data"]["gross_total_lak"]
+    );
+    assert_eq!(
+        after["data"]["active_unit_count"],
+        before["data"]["active_unit_count"]
+    );
+    let catalog = expect_status(
+        send(
+            &app,
+            &staff_a,
+            Method::GET,
+            "/v1/catalog/snapshot",
+            None,
+            None,
+        )
+        .await,
+        StatusCode::OK,
+    );
+    let append = json!({
+        "command_id": Uuid::new_v4(), "expected_version": 2,
+        "catalog_version": catalog["data"]["catalog_version"],
+        "items": [{"product_id": counter, "quantity": 1, "expected_unit_price_lak": 10000,
+        "expected_route_version": catalog["data"]["routing_version"], "modifier_option_ids": []}]
+    });
+    let appended = expect_status(
+        send(
+            &app,
+            &staff_a,
+            Method::POST,
+            &format!("/v1/tickets/{colliding_id}/rounds"),
+            Some(&append),
+            None,
+        )
+        .await,
+        StatusCode::OK,
+    );
+    assert_eq!(appended["data"]["ticket_version"], 3);
+    assert_eq!(appended["data"]["bill_requested"], false);
+    let retry = expect_status(
+        send(
+            &app,
+            &staff_a,
+            Method::POST,
+            &bill_path,
+            Some(winner_payload),
+            None,
+        )
+        .await,
+        StatusCode::OK,
+    );
+    assert_eq!(retry["data"], committed["data"]);
+    let current = expect_status(
+        send(
+            &app,
+            &staff_a,
+            Method::GET,
+            &format!("/v1/tickets/{colliding_id}"),
+            None,
+            None,
+        )
+        .await,
+        StatusCode::OK,
+    );
+    assert_eq!(current["data"]["bill_requested"], false);
+    assert_eq!(current["data"]["version"], 3);
+    println!(
+        "PASS TKT-09 bill flag, same-version race, exact replay, audience, append invalidation"
+    );
 }
 
 async fn assert_consistent_ticket_read(
