@@ -1661,6 +1661,23 @@ async fn owner_catalog_commands_conflict_replay_scope_and_availability_controls(
         )["data"],
         attached
     );
+    // Replayed assignment results obey the same current visibility gate as
+    // other reads. Temporarily change only the synthetic target branch.
+    for status in ["INACTIVE", "ACTIVE"] {
+        sqlx::query("UPDATE pos.stores SET status=$1 WHERE (tenant_id,id)=($2,$3)")
+            .bind(status)
+            .bind(tenant)
+            .bind(other_store)
+            .execute(&admin)
+            .await
+            .unwrap();
+        let reply = catalog_request(&app, &owner, Method::PUT, &target_path, Some(&add)).await;
+        if status == "INACTIVE" {
+            expect_status(reply, StatusCode::NOT_FOUND);
+        } else {
+            assert_eq!(expect_status(reply, StatusCode::OK)["data"], attached);
+        }
+    }
 
     let primary_code = expect_status(
         catalog_request(

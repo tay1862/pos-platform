@@ -585,6 +585,9 @@ impl PgOwnerAuth {
                 .map_err(|_| AuthError::Unavailable)?,
         );
         if let Some(prior) = replay(&mut tx, &scope, input.command_id, action, &hash).await? {
+            // A stored command result is not authority to read an assignment.
+            // Recheck current visibility without repeating the mutation.
+            store_assignment(&mut tx, id, store).await?;
             check_scope(&mut tx, &scope).await?;
             tx.commit().await.map_err(unavailable)?;
             return Ok(prior);
