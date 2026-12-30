@@ -1,6 +1,7 @@
 use std::{
     env, io,
     net::{IpAddr, SocketAddr},
+    sync::Arc,
 };
 
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
@@ -11,6 +12,7 @@ use pos_infrastructure::{
     device_auth::PgDeviceAuth,
     owner_auth::PgOwnerAuth,
     owner_enrollment::{PgEnrollment, SmtpVerificationMail},
+    product_media_storage::{ProductMediaBackend, ProductMediaS3Config, ProductMediaStorage},
 };
 use tokio::net::TcpListener;
 
@@ -35,6 +37,7 @@ async fn main() -> io::Result<()> {
     let mail = (enrollment_url.is_some() || owner_url.is_some())
         .then(owner_mail)
         .transpose()?;
+    let media = configured_media()?;
     let mut readiness = pos_api::Readiness::new(postgres);
     let mut app = axum::Router::new();
     if let Some(database_url) = enrollment_url {
@@ -123,10 +126,11 @@ async fn main() -> io::Result<()> {
                 device.clone(),
                 owner.clone(),
             ))
-            .merge(pos_api::catalog::routes(
+            .merge(pos_api::catalog::routes_with_media(
                 authorization.clone(),
                 device.clone(),
                 owner.clone(),
+                media,
             ))
             .merge(pos_api::registers::routes(
                 authorization.clone(),
@@ -213,6 +217,52 @@ fn validate_service_configuration() -> io::Result<()> {
     let configured =
         ROLE_DATABASES.map(|name| env::var_os(name).is_some_and(|value| !value.is_empty()));
     validate_deployment_mode(&mode, configured)
+}
+
+fn configured_media() -> io::Result<Option<Arc<dyn ProductMediaBackend>>> {
+    const NAMES: [&str; 5] = [
+        "POS_MEDIA_S3_ENDPOINT",
+        "POS_MEDIA_S3_BUCKET",
+        "POS_MEDIA_S3_REGION",
+        "POS_MEDIA_S3_ACCESS_KEY",
+        "POS_MEDIA_S3_SECRET_KEY",
+    ];
+    let count = NAMES
+        .iter()
+        .filter(|name| env::var_os(name).is_some())
+        .count();
+    let production = env::var("POS_DEPLOYMENT_MODE").as_deref() == Ok("production");
+    if count == 0 && !production {
+        return Ok(None);
+    }
+    if count != NAMES.len() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "Private media storage configuration must be complete",
+        ));
+    }
+    let allow_loopback = env::var("POS_MEDIA_ALLOW_LOOPBACK_HTTP").as_deref() == Ok("1");
+    if production && allow_loopback {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "Production media requires HTTPS",
+        ));
+    }
+    let storage = ProductMediaStorage::connect(ProductMediaS3Config {
+        endpoint: required_env(NAMES[0])?,
+        bucket: required_env(NAMES[1])?,
+        region: required_env(NAMES[2])?,
+        access_key: required_env(NAMES[3])?,
+        secret_key: required_env(NAMES[4])?,
+        allow_loopback_http: allow_loopback,
+    })
+    .map_err(|_| {
+        io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "Private media storage configuration is invalid",
+        )
+    })?;
+    Ok(Some(Arc::new(storage)))
 }
 
 fn required_env(name: &'static str) -> io::Result<String> {

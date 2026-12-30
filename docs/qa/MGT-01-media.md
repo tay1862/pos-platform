@@ -14,3 +14,7 @@ Added vetted pinned Rust `image=0.25.10` with JPEG/PNG only (no default formats)
 No storage adapter, signed media URL endpoint, real bucket, or actual upload is claimed by this initial checkpoint. Full MGT01 remains IN_PROGRESS pending adapter, actual integration, UI, and sync. No deployment.
 
 Final actual fresh CORE01 69-table migration/restore, CORE04 3/3 (unmanaged media attachment denied), OPS1/1 and locked Rust41 ordinary (includes real PNG/JPEG thumbnail and identity unit regressions), strict fmt/clippy and event fixtures20/39 PASS. No old dependency version changed; pinned image features/jpeg/png added. Actual S3 adapter and delivery remain separate; exact hosted CI and independent review pending.
+
+## Transport correction
+
+The candidate object_store adapter is superseded by the corrective API/transport checkpoint described in [MGT-01-media-api.md](MGT-01-media-api.md). Its initial hosted S3 write and active dependency policy checks failed; the replacement uses rust-s3 and rustls with no active chrono dependency. The original design constraints above remain unchanged. Actual provider compatibility must be proven by the exact hosted candidate.

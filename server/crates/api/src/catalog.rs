@@ -1,5 +1,7 @@
 //! HTTP entry point for the selected branch's sales catalog.
 
+use std::sync::Arc;
+
 use axum::{
     Json, Router,
     extract::State,
@@ -12,6 +14,7 @@ use pos_infrastructure::{
     authorization::{PgAuthorization, StoreActor},
     device_auth::PgDeviceAuth,
     owner_auth::{OwnerIdentity, OwnerStoreGuard, PgOwnerAuth},
+    product_media_storage::ProductMediaBackend,
 };
 use serde::Serialize;
 use uuid::Uuid;
@@ -23,12 +26,15 @@ use crate::{
 };
 
 mod editing;
+mod media;
 
 #[derive(Clone)]
 struct Routes {
     auth: PgAuthorization,
     device: Option<PgDeviceAuth>,
     owner: Option<PgOwnerAuth>,
+    media: Option<Arc<dyn ProductMediaBackend>>,
+    media_slots: Arc<tokio::sync::Semaphore>,
 }
 
 struct OwnerCommand<'a> {
@@ -50,13 +56,25 @@ pub fn routes(
     device: Option<PgDeviceAuth>,
     owner: Option<PgOwnerAuth>,
 ) -> Router {
+    routes_with_media(auth, device, owner, None)
+}
+
+pub fn routes_with_media(
+    auth: PgAuthorization,
+    device: Option<PgDeviceAuth>,
+    owner: Option<PgOwnerAuth>,
+    media: Option<Arc<dyn ProductMediaBackend>>,
+) -> Router {
     Router::new()
         .route("/v1/catalog/snapshot", get(snapshot))
         .merge(editing::routes())
+        .merge(media::routes())
         .with_state(Routes {
             auth,
             device,
             owner,
+            media,
+            media_slots: Arc::new(tokio::sync::Semaphore::new(2)),
         })
 }
 

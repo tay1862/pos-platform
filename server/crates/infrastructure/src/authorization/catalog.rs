@@ -54,3 +54,31 @@ impl StoreAuthorization<'_> {
             .map_err(|_| AuthError::Unavailable.into())
     }
 }
+
+impl StoreAuthorization<'_> {
+    /// Resolve from the authorized sales projection, never a caller key.
+    pub async fn catalog_thumbnail_key(
+        &mut self,
+        product: Uuid,
+    ) -> CatalogResult<pos_application::catalog::media::ProductMediaKey> {
+        if product.is_nil() {
+            return Err(AuthError::InvalidRequest.into());
+        }
+        let catalog = self.read_sales_catalog(Some(product)).await?;
+        let product_row = catalog
+            .products
+            .iter()
+            .find(|p| p.id == product)
+            .ok_or(pos_application::catalog::CatalogError::NotFound)?;
+        let raw = product_row
+            .image_key
+            .as_deref()
+            .ok_or(pos_application::catalog::CatalogError::NotFound)?;
+        pos_application::catalog::media::ProductMediaKey::parse_thumbnail(
+            catalog.tenant_id,
+            product,
+            raw,
+        )
+        .ok_or(pos_application::catalog::CatalogError::NotFound)
+    }
+}

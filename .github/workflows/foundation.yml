@@ -35,23 +35,10 @@ jobs:
       - name: Private media transport on disposable S3-compatible server
         if: ${{ hashFiles('server/crates/infrastructure/src/product_media_storage.rs') != '' }}
         run: |
-          export AWS_ACCESS_KEY_ID="$(openssl rand -hex 16)"
-          export AWS_SECRET_ACCESS_KEY="$(openssl rand -hex 24)"
-          export AWS_DEFAULT_REGION=us-east-1 S3_BUCKET=pos-media-qa
           name="pos-media-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
           trap 'docker rm -f "$name" >/dev/null 2>&1 || true' EXIT
-          docker run --rm -d --name "$name" -p 127.0.0.1::8333 \
-            -e AWS_ACCESS_KEY_ID -e AWS_SECRET_ACCESS_KEY -e S3_BUCKET \
-            chrislusf/seaweedfs:4.59
-          docker inspect --format '{{.Image}}' "$name"
-          docker image inspect chrislusf/seaweedfs:4.59 --format '{{index .RepoDigests 0}}'
-          export POS_QA_MEDIA_ENDPOINT="http://127.0.0.1:$(docker port "$name" 8333/tcp | cut -d: -f2)"
-          export POS_QA_MEDIA_BUCKET="$S3_BUCKET" POS_QA_MEDIA_ACCESS_KEY="$AWS_ACCESS_KEY_ID" POS_QA_MEDIA_SECRET_KEY="$AWS_SECRET_ACCESS_KEY"
-          for attempt in $(seq 1 60); do
-            aws --endpoint-url "$POS_QA_MEDIA_ENDPOINT" s3api head-bucket --bucket "$S3_BUCKET" >/dev/null 2>&1 && break
-            sleep 1
-          done
-          aws --endpoint-url "$POS_QA_MEDIA_ENDPOINT" s3api head-bucket --bucket "$S3_BUCKET"
+          source tests/integration/start-media-s3.sh
+          start_media_s3 "$name"
           cargo test --manifest-path server/Cargo.toml --workspace --locked product_media_storage::s3_private_transport_integration -- --ignored --exact
 
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -121,7 +108,8 @@ jobs:
           image="$(docker compose -f deploy/compose/development.yaml config --images)"
           export PGPASSWORD="$(openssl rand -hex 24)" PGUSER=postgres PGHOST=127.0.0.1
           export POS_CORE01_PG_CONTAINER="core04-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
-          trap 'docker rm -f "$POS_CORE01_PG_CONTAINER" >/dev/null 2>&1 || true' EXIT
+          POS_QA_MEDIA_CONTAINER="core04-media-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          trap 'docker rm -f "$POS_CORE01_PG_CONTAINER" "$POS_QA_MEDIA_CONTAINER" >/dev/null 2>&1 || true' EXIT
           docker run --rm -d --name "$POS_CORE01_PG_CONTAINER" \
             -e "POSTGRES_PASSWORD=$PGPASSWORD" -p 127.0.0.1::5432 "$image"
           for attempt in $(seq 1 45); do
@@ -130,6 +118,10 @@ jobs:
           done
           docker exec "$POS_CORE01_PG_CONTAINER" pg_isready -h 127.0.0.1 -U postgres
           export PGPORT="$(docker port "$POS_CORE01_PG_CONTAINER" 5432/tcp | cut -d: -f2)"
+          if [ -f server/crates/api/src/catalog/media.rs ]; then
+            source tests/integration/start-media-s3.sh
+            start_media_s3 "$POS_QA_MEDIA_CONTAINER"
+          fi
           python tests/integration/core04_catalog_postgres.py
 
       - name: Tickets, production and outbox on pinned PostgreSQL

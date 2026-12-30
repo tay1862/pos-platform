@@ -2057,6 +2057,67 @@ paths:
           $ref: '#/components/responses/CatalogError'
         '503':
           $ref: '#/components/responses/CatalogError'
+  /v1/products/{id}/image:
+    parameters:
+      - $ref: '#/components/parameters/CatalogResourceId'
+    get:
+      operationId: getProductThumbnail
+      summary: Get short-lived signed thumbnail for a currently authorized catalog product
+      description: Resolve only the current server-managed private thumbnail reference. Never accepts an object path and never signs originals.
+      security:
+        - ownerWeb: []
+        - nativeDevice: []
+      responses:
+        '200':
+          description: Short-lived private thumbnail link
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/CatalogEnvelope'
+                  - properties:
+                      data: { $ref: '#/components/schemas/ProductThumbnailLink' }
+        '404': { $ref: '#/components/responses/CatalogError' }
+        '503': { $ref: '#/components/responses/CatalogError' }
+        default: { $ref: '#/components/responses/CatalogError' }
+    post:
+      operationId: uploadProductImage
+      summary: Recent-MFA Owner uploads a bounded JPEG or PNG and atomically attaches its prepared thumbnail
+      description: The server generates all private object paths from the authorized tenant, product and command. The existing product version is required. At most 8 MiB; max dimensions and pixel count validated. Exact command and bytes can be retried.
+      security:
+        - ownerWeb: []
+      parameters:
+        - $ref: '#/components/parameters/OwnerOrigin'
+        - $ref: '#/components/parameters/ApprovalIdempotencyKey'
+        - name: command_id
+          in: query
+          required: true
+          schema: { type: string, format: uuid }
+        - name: expected_version
+          in: query
+          required: true
+          schema: { type: integer, minimum: 1, maximum: 9007199254740990 }
+      requestBody:
+        required: true
+        content:
+          image/jpeg:
+            schema: { type: string, format: binary }
+          image/png:
+            schema: { type: string, format: binary }
+      responses:
+        '200':
+          description: Attached media or exact prior result
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/CatalogEnvelope'
+                  - properties:
+                      data: { $ref: '#/components/schemas/ProductMediaSaved' }
+        '409': { $ref: '#/components/responses/CatalogError' }
+        '422': { $ref: '#/components/responses/CatalogError' }
+        '503': { $ref: '#/components/responses/CatalogError' }
+        default: { $ref: '#/components/responses/CatalogError' }
   /v1/products/{id}/availability:
     parameters:
       - $ref: '#/components/parameters/CatalogResourceId'
@@ -4953,6 +5014,22 @@ components:
           minimum: 1
         data:
           $ref: '#/components/schemas/ProductDraft'
+    ProductMediaSaved:
+      type: object
+      additionalProperties: false
+      required: [id, version, image_key]
+      properties:
+        id: { type: string, format: uuid }
+        version: { type: integer, minimum: 1, maximum: 9007199254740991 }
+        image_key: { type: string, pattern: '^tenants/[0-9a-f-]{36}/products/[0-9a-f-]{36}/assets/[0-9a-f-]{36}/thumbnail[.]jpg$' }
+    ProductThumbnailLink:
+      type: object
+      additionalProperties: false
+      required: [image_key, url, expires_in]
+      properties:
+        image_key: { type: string, pattern: '^tenants/[0-9a-f-]{36}/products/[0-9a-f-]{36}/assets/[0-9a-f-]{36}/thumbnail[.]jpg$' }
+        url: { type: string, format: uri }
+        expires_in: { const: 60 }
     ProductSettings:
       allOf:
         - $ref: '#/components/schemas/ProductDraft'

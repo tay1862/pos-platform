@@ -152,6 +152,20 @@ def check_contracts(openapi):
     assert not settings.is_valid({**setting_edit,"tax_profile":"unapproved"})
     print("PASS typed store settings and 4 invalid variants",flush=True)
 
+    media_saved=Draft202012Validator({"$ref":"#/components/schemas/ProductMediaSaved",
+        "components":openapi["components"]},format_checker=FormatChecker())
+    media_link=Draft202012Validator({"$ref":"#/components/schemas/ProductThumbnailLink",
+        "components":openapi["components"]},format_checker=FormatChecker())
+    key=f"tenants/{reg['id']}/products/{reg['id']}/assets/{reg['command_id']}/thumbnail.jpg"
+    media_saved.validate({"id":reg["id"],"version":2,"image_key":key})
+    link={"image_key":key,"url":"https://media.example.test/fixture","expires_in":60}
+    media_link.validate(link)
+    assert not media_link.is_valid({**link,"expires_in":3600})
+    assert not media_link.is_valid({**link,"original_url":"https://media.example.test/original"})
+    assert not media_saved.is_valid({"id":reg["id"],"version":0,"image_key":key})
+    assert not media_link.is_valid({**link,"image_key":"https://media.example.test/unmanaged"})
+    print("PASS private product media response contracts and 4 invalid variants",flush=True)
+
     employee = Draft202012Validator({"$ref":"#/components/schemas/EmployeeCreate","components":openapi["components"]},
                                     format_checker=FormatChecker())
     example_employee = {"id":"a72e4985-b34c-4a94-932d-e87228ec3191",
