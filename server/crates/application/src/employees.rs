@@ -49,6 +49,8 @@ pub struct EmployeeEdit {
     pub expected_version: i64,
     pub display_name: String,
     pub status: EmployeeStatus,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub role: Option<EmployeeRole>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]

@@ -31,6 +31,7 @@ fn write_error(error: sqlx::Error) -> EmployeeError {
         Some("23505") => AuthError::Conflict.into(),
         Some("42501") => AuthError::Forbidden.into(),
         Some("22023") => AuthError::InvalidRequest.into(),
+        Some("55000") => EmployeeError::Ineligible,
         _ => unavailable(error).into(),
     }
 }
@@ -136,10 +137,13 @@ impl PgOwnerAuth {
         let name = normalize_name(&input.display_name)?;
         let (mut tx, scope) = self.device_transaction(access, true).await?;
         let action = "EMPLOYEE_EDITED";
-        let hash = Sha256::digest(
+        let canonical = if let Some(role) = input.role {
+            serde_json::to_vec(&(id, input.expected_version, &name, input.status, role))
+        } else {
             serde_json::to_vec(&(id, input.expected_version, &name, input.status))
-                .map_err(|_| AuthError::Unavailable)?,
-        );
+        }
+        .map_err(|_| AuthError::Unavailable)?;
+        let hash = Sha256::digest(canonical);
         if let Some(prior) = replay(&mut tx, &scope, input.command_id, action, &hash).await? {
             check_scope(&mut tx, &scope).await?;
             tx.commit().await.map_err(unavailable)?;
@@ -171,28 +175,54 @@ impl PgOwnerAuth {
         if !single {
             return Err(EmployeeError::MultiStore);
         }
-        if before.status == "REVOKED"
-            || (before.display_name == name && before.status == input.status.key())
-        {
+        let role_change = input.role.filter(|role| role.key() != before.role);
+        if before.status == "REVOKED" {
             return Err(EmployeeError::Ineligible);
         }
-        // The database increments management_version; status transitions also
-        // advance the pre-existing auth epoch and session floor trigger.
-        let row: EmployeeRow = sqlx::query_as(
-            "UPDATE pos.memberships SET display_name=$4,status=$5
-            WHERE (tenant_id,id,management_version)=($1,$2,$3) AND role IN ('STAFF','KITCHEN')
-            RETURNING id,display_name,role,status,management_version",
-        )
-        .bind(scope.tenant_id)
-        .bind(id)
-        .bind(input.expected_version)
-        .bind(name)
-        .bind(input.status.key())
-        .fetch_optional(tx.as_mut())
-        .await
-        .map_err(write_error)?
-        .ok_or(EmployeeError::VersionConflict)?;
-        let saved = view(row);
+        let saved = if let Some(role) = role_change {
+            if before.status != "INACTIVE"
+                || input.status.key() != "INACTIVE"
+                || before.display_name != name
+            {
+                return Err(EmployeeError::Ineligible);
+            }
+            let version: Option<i64> =
+                sqlx::query_scalar("SELECT pos_private.change_store_employee_role($1,$2,$3)")
+                    .bind(id)
+                    .bind(input.expected_version)
+                    .bind(role.key())
+                    .fetch_one(tx.as_mut())
+                    .await
+                    .map_err(write_error)?;
+            EmployeeView {
+                id,
+                display_name: name,
+                role: role.key().to_owned(),
+                status: "INACTIVE".to_owned(),
+                version: version.ok_or(EmployeeError::VersionConflict)?,
+            }
+        } else {
+            if before.display_name == name && before.status == input.status.key() {
+                return Err(EmployeeError::Ineligible);
+            }
+            // The database increments management_version; status transitions also
+            // advance the pre-existing auth epoch and session floor trigger.
+            let row: EmployeeRow = sqlx::query_as(
+                "UPDATE pos.memberships SET display_name=$4,status=$5
+                WHERE (tenant_id,id,management_version)=($1,$2,$3) AND role IN ('STAFF','KITCHEN')
+                RETURNING id,display_name,role,status,management_version",
+            )
+            .bind(scope.tenant_id)
+            .bind(id)
+            .bind(input.expected_version)
+            .bind(name)
+            .bind(input.status.key())
+            .fetch_optional(tx.as_mut())
+            .await
+            .map_err(write_error)?
+            .ok_or(EmployeeError::VersionConflict)?;
+            view(row)
+        };
         if saved.version != before.version + 1 {
             return Err(AuthError::Unavailable.into());
         }
