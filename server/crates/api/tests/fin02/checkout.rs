@@ -450,6 +450,7 @@ pub(super) async fn exercise(f: Fixture<'_>) {
     context.discounted_sales().await;
     context.authorize_free_sale().await;
     context.staff_discount_limit().await;
+    context.bulk_catalog_checkout().await;
 }
 
 struct CheckoutContext<'a> {
@@ -463,6 +464,76 @@ struct CheckoutContext<'a> {
 }
 
 impl CheckoutContext<'_> {
+    async fn bulk_catalog_checkout(&self) {
+        let catalog = get(self.app, self.staff, "/v1/catalog/snapshot", StatusCode::OK).await;
+        let product = catalog["data"]["products"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["id"] == json!(fixture(920)))
+            .unwrap();
+        let old_price = product["effective_base_price_lak"].as_i64().unwrap();
+        let old_ticket = self.ticket("QA pre-bulk historical price", old_price).await;
+        let new_price = 12000;
+        let bulk = json!({"command_id":Uuid::new_v4(),"rows":[{"id":fixture(920),"expected_version":product["store_version"]}],
+            "patch":{"branch_price":{"kind":"override","price_lak":new_price},"available":true}});
+        post(
+            self.app,
+            self.owner,
+            "/v1/products/bulk-update",
+            &bulk,
+            StatusCode::OK,
+        )
+        .await;
+        let mut stale = self.counter_round(old_price).await;
+        stale["ticket_id"] = json!(Uuid::new_v4());
+        stale["name"] = json!("QA old price must reject");
+        let stale_result = post(
+            self.app,
+            self.staff,
+            "/v1/tickets",
+            &stale,
+            StatusCode::CONFLICT,
+        )
+        .await;
+        assert_eq!(stale_result["error"]["code"], "PRICE_CHANGED");
+        let new_ticket = self.ticket("QA post-bulk current price", new_price).await;
+        for (ticket, expected) in [(old_ticket, old_price), (new_ticket, new_price)] {
+            let checkout = Uuid::new_v4();
+            let quote = post(
+                self.app,
+                self.staff,
+                &format!("/v1/tickets/{ticket}/checkout"),
+                &self.request(checkout, 1),
+                StatusCode::OK,
+            )
+            .await;
+            assert_eq!(quote["data"]["quote"]["total_due_lak"], expected);
+            let payment = json!({"command_id":Uuid::new_v4(),"expected_version":1,"confirmed":true,
+                "tenders":[{"method":"CASH","tender_id":Uuid::new_v4(),"applied_lak":expected,"received_lak":expected}]});
+            let paid = post(
+                self.app,
+                self.staff,
+                &format!("/v1/checkouts/{checkout}/commit"),
+                &payment,
+                StatusCode::OK,
+            )
+            .await;
+            let receipt = paid["data"]["receipt_id"].as_str().unwrap();
+            let bill = get(
+                self.app,
+                self.staff,
+                &format!("/v1/receipts/{receipt}"),
+                StatusCode::OK,
+            )
+            .await;
+            assert_eq!(bill["data"]["quote"]["total_due_lak"], expected);
+        }
+        println!(
+            "PASS MGT01 bulk branch price affects subsequent sales only; stale price rejected, historical receipt and current receipt exact"
+        );
+    }
+
     async fn counter_round(&self, price: i64) -> Value {
         let catalog = get(self.app, self.staff, "/v1/catalog/snapshot", StatusCode::OK).await;
         json!({"command_id":Uuid::new_v4(),"catalog_version":catalog["data"]["catalog_version"],
