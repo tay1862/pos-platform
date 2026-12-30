@@ -105,6 +105,10 @@ def check_contracts(openapi):
             "bill_requested": False,
         },
     }
+    split_target_first_round = {
+        **ticket_updated,
+        "payload": {**ticket_updated["payload"], "round_no": 1},
+    }
     bill_requested = {
         **ticket_updated,
         "payload": {
@@ -177,6 +181,36 @@ def check_contracts(openapi):
         "audience": station_audience,
         "payload": {**ticket_renamed["payload"], "station_id": station_id},
     }
+    merged = {
+        **ticket_renamed,
+        "type": "ticket.merged",
+        "payload": {
+            "transfer_id": example["event_id"],
+            "source_id": ticket_created["payload"]["ticket_id"],
+            "source_version": 2,
+            "source_status": "MERGED",
+            "target_id": "6af2b60f-8aae-4d72-8406-47595b6b57a8",
+            "target_version": 2,
+            "unit_ids": [production["payload"]["order_unit_id"]],
+            "bill_requested": False,
+        },
+    }
+    split = {**merged, "type": "ticket.split",
+             "payload": {**merged["payload"], "source_status": "OPEN", "target_version": 1}}
+    transfer_station = {
+        **label,
+        "type": "production.ticket_units_transferred",
+        "payload": {
+            "station_id": station_id,
+            "from_ticket_id": merged["payload"]["source_id"],
+            "to_ticket_id": merged["payload"]["target_id"],
+            "from_version": 2,
+            "to_version": 2,
+            "unit_ids": merged["payload"]["unit_ids"],
+            "short_id": "#57A8",
+            "name": "VIP",
+        },
+    }
     station = {
         **example,
         "type": "station.changed",
@@ -184,7 +218,7 @@ def check_contracts(openapi):
         "audience": station_audience,
         "payload": {"station_id": station_id, "change": "members_updated"},
     }
-    fixtures = (ticket_created, ticket_updated, ticket_renamed, bill_requested, production, label, station, ticket_voided, production_cancelled, units_cancelled)
+    fixtures = (ticket_created, ticket_updated, ticket_renamed, bill_requested, production, label, station, ticket_voided, production_cancelled, units_cancelled, merged, split, transfer_station, split_target_first_round)
     for valid in fixtures:
         validator.validate(valid)
     invalid_fixtures = (
@@ -200,6 +234,10 @@ def check_contracts(openapi):
         {**ticket_updated, "payload": {**ticket_updated["payload"], "bill_requested": True}},
         {**bill_requested, "payload": {**bill_requested["payload"], "bill_requested": False}},
         {**bill_requested, "payload": {**bill_requested["payload"], "round_no": 2}},
+        {**merged, "payload": {**merged["payload"], "source_status": "OPEN"}},
+        {**split, "payload": {**split["payload"], "target_version": 2}},
+        {**transfer_station, "payload": {**transfer_station["payload"], "tax_lak": 1}},
+        {**transfer_station, "audience": ticket_audience},
         {**units_cancelled, "payload": {**units_cancelled["payload"], "unit_ids": []}},
         {**units_cancelled, "payload": {**units_cancelled["payload"], "bill_requested": True}},
         {**units_cancelled, "audience": {"roles": ["KITCHEN"], "capability": "ticket.read_all"}},

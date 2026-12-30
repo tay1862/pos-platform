@@ -377,6 +377,32 @@ impl StoreAuthorization<'_> {
             .collect())
     }
 
+    #[allow(clippy::too_many_arguments)]
+    pub(super) async fn notify_production_transfer(
+        &mut self,
+        source: Uuid,
+        target: Uuid,
+        source_version: i64,
+        target_version: i64,
+        name: &str,
+        units: &[Uuid],
+    ) -> TicketResult<()> {
+        let rows: Vec<(Uuid,Vec<Uuid>)> = sqlx::query_as(
+            "SELECT station_id,array_agg(order_unit_id ORDER BY order_unit_id) FROM pos.production_jobs
+             WHERE (tenant_id,store_id)=($1,$2) AND order_unit_id=ANY($3::uuid[])
+             GROUP BY station_id ORDER BY station_id",
+        ).bind(self.actor.tenant_id).bind(self.actor.store_id).bind(units)
+        .fetch_all(self.tx.as_mut()).await.map_err(unavailable)?;
+        let events: Vec<_> = rows.into_iter().map(|(station_id,unit_ids)| StreamEvent {
+            event_type:"production.ticket_units_transferred", aggregate_id:target, aggregate_version:target_version,
+            audience:station_audience(station_id),
+            payload:json!({"station_id":station_id,"from_ticket_id":source,"to_ticket_id":target,
+                 "from_version":source_version,"to_version":target_version,"unit_ids":unit_ids,
+                 "short_id":short_id(target),"name":name}),
+        }).collect();
+        self.append_station_stream(&events).await
+    }
+
     pub(super) async fn notify_production_label(
         &mut self,
         ticket_id: Uuid,

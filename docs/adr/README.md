@@ -35,4 +35,6 @@ The [OPS-03 production decision](ops-03-production.md) records immutable routing
 
 The [FIN-01 money decision](fin-01-money.md) records JSON-safe integer LAK bounds, pure `u128` ratio rounding, largest-remainder + ascending-UUID allocations, exclusive/inclusive tax identities, and kip-conserving split/merge/settlement invariants.
 
+The [OPS-02 ticket transfer decision](ops-02-ticket-transfers.md) records stable whole-unit ownership, immutable original financial allocations, and exact conservation before split/merge.
+
 For any approved architecture change, record the ADR, update the Master Blueprint with the owner-approved change, and review task, contract and deployment impact together.

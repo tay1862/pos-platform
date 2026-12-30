@@ -138,7 +138,7 @@
                   "ticket_id": { "type": "string", "format": "uuid" },
                   "short_id": { "type": "string", "pattern": "^#[0-9A-F]{4}$" },
                   "round_id": { "type": "string", "format": "uuid" },
-                  "round_no": { "type": "integer", "minimum": 2 },
+                  "round_no": { "type": "integer", "minimum": 1 },
                   "added_unit_count": { "type": "integer", "minimum": 1, "maximum": 200 },
                   "ticket_total_lak": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
                   "bill_requested": { "const": false }
@@ -200,6 +200,42 @@
       }
     },
     {
+      "if": { "properties": { "type": { "enum": ["ticket.merged", "ticket.split"] } }, "required": ["type"] },
+      "then": {
+        "properties": {
+          "audience": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["roles", "capability"],
+            "properties": {
+              "roles": { "const": ["OWNER", "STAFF"] },
+              "capability": { "const": "ticket.read_all" }
+            }
+          },
+          "payload": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["transfer_id","source_id","source_version","source_status","target_id","target_version","unit_ids","bill_requested"],
+            "properties": {
+              "transfer_id": { "type": "string", "format": "uuid" },
+              "source_id": { "type": "string", "format": "uuid" },
+              "source_version": { "type": "integer", "minimum": 2 },
+              "source_status": { "enum": ["OPEN", "MERGED"] },
+              "target_id": { "type": "string", "format": "uuid" },
+              "target_version": { "type": "integer", "minimum": 1 },
+              "unit_ids": { "type": "array", "minItems": 1, "maxItems": 5000, "uniqueItems": true,
+                "items": { "type": "string", "format": "uuid" } },
+              "bill_requested": { "const": false }
+            }
+          }
+        },
+        "oneOf": [
+          { "properties": { "type": { "const": "ticket.merged" }, "payload": { "properties": { "source_status": { "const": "MERGED" }, "target_version": { "minimum": 2 } } } } },
+          { "properties": { "type": { "const": "ticket.split" }, "payload": { "properties": { "source_status": { "const": "OPEN" }, "target_version": { "const": 1 }, "unit_ids": { "maxItems": 200 } } } } }
+        ]
+      }
+    },
+    {
       "if": { "properties": { "type": { "const": "ticket.voided" } }, "required": ["type"] },
       "then": {
         "properties": {
@@ -244,6 +280,29 @@
           { "properties": { "type": { "const": "production.served" }, "payload": { "properties": { "status": { "const": "SERVED" } } } } },
           { "properties": { "type": { "const": "production.cancelled" }, "payload": { "properties": { "status": { "const": "CANCELLED" } } } } }
         ]
+      }
+    },
+    {
+      "if": { "properties": { "type": { "const": "production.ticket_units_transferred" } }, "required": ["type"] },
+      "then": {
+        "properties": {
+          "audience": { "$ref": "#/$defs/stationAudience" },
+          "payload": {
+            "type": "object", "additionalProperties": false,
+            "required": ["station_id","from_ticket_id","to_ticket_id","from_version","to_version","unit_ids","short_id","name"],
+            "properties": {
+              "station_id": { "type": "string", "format": "uuid" },
+              "from_ticket_id": { "type": "string", "format": "uuid" },
+              "to_ticket_id": { "type": "string", "format": "uuid" },
+              "from_version": { "type": "integer", "minimum": 2 },
+              "to_version": { "type": "integer", "minimum": 1 },
+              "unit_ids": { "type": "array", "minItems": 1, "maxItems": 5000, "uniqueItems": true,
+                "items": { "type": "string", "format": "uuid" } },
+              "short_id": { "type": "string", "pattern": "^#[0-9A-F]{4}$" },
+              "name": { "type": "string", "minLength": 1, "maxLength": 120 }
+            }
+          }
+        }
       }
     },
     {

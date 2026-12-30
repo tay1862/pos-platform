@@ -2059,6 +2059,333 @@ async fn named_tickets_atomic_rounds_concurrency_rename_replay_and_scope() {
     println!(
         "PASS TKT-07 concurrent Start versus waiting cancellation commits exactly one transition"
     );
+    // TKT-04/05: freeze one-kip tax rounding and a prior DISCOUNT;
+    // transfer actual unit/job IDs, append new units, then merge without repricing.
+    let tax_product = Uuid::new_v4();
+    let tax_id = Uuid::new_v4();
+    sqlx::query(
+        "INSERT INTO pos.tax_profiles (tenant_id,id,name,rate_bps,inclusive,rounding_policy)
+        VALUES ($1,$2,'QA 50 percent',5000,false,'group_half_up')",
+    )
+    .bind(tenant)
+    .bind(tax_id)
+    .execute(&admin)
+    .await
+    .unwrap();
+    sqlx::query("INSERT INTO pos.products (tenant_id,id,category_id,name,normalized_sku,base_price,tax_profile_id)
+        VALUES ($1,$2,$3,'One kip QA','qa-one-kip',1,$4)")
+        .bind(tenant).bind(tax_product).bind(category).bind(tax_id).execute(&admin).await.unwrap();
+    let catalog = expect_status(
+        send(
+            &app,
+            &staff_a,
+            Method::GET,
+            "/v1/catalog/snapshot",
+            None,
+            None,
+        )
+        .await,
+        StatusCode::OK,
+    );
+    let source_id = Uuid::new_v4();
+    let target_id = Uuid::new_v4();
+    let source_create = json!({"command_id":Uuid::new_v4(),"ticket_id":source_id,"name":"QA transfer source",
+        "catalog_version":catalog["data"]["catalog_version"],"items":[
+        {"product_id":tax_product,"quantity":2,"expected_unit_price_lak":1,
+          "expected_route_version":catalog["data"]["routing_version"],"modifier_option_ids":[]},
+        {"product_id":counter,"quantity":1,"expected_unit_price_lak":10000,
+          "expected_route_version":catalog["data"]["routing_version"],"modifier_option_ids":[]}]});
+    let created = expect_status(
+        send(
+            &app,
+            &staff_a,
+            Method::POST,
+            "/v1/tickets",
+            Some(&source_create),
+            None,
+        )
+        .await,
+        StatusCode::CREATED,
+    );
+    let tax_units: Vec<Uuid> =
+        serde_json::from_value(created["data"]["lines"][0]["unit_ids"].clone()).unwrap();
+    let counter_unit =
+        Uuid::parse_str(created["data"]["lines"][1]["unit_ids"][0].as_str().unwrap()).unwrap();
+    let discount = Uuid::new_v4();
+    sqlx::query("INSERT INTO pos.ticket_adjustments (tenant_id,store_id,id,origin_ticket_id,kind,amount,policy_snapshot,actor_id)
+        VALUES ($1,$2,$3,$4,'DISCOUNT',1000,$5,$6)")
+        .bind(tenant).bind(store_a).bind(discount).bind(source_id).bind(json!({"kind":"fixed","amount_lak":1000})).bind(staff_a_member)
+        .execute(&admin).await.unwrap();
+    sqlx::query("INSERT INTO pos.unit_adjustments (tenant_id,store_id,adjustment_id,order_unit_id,allocated_amount)
+        VALUES ($1,$2,$3,$4,1000)").bind(tenant).bind(store_a).bind(discount).bind(counter_unit).execute(&admin).await.unwrap();
+    let jobs_before: Vec<(Uuid, Uuid)> = sqlx::query_as(
+        "SELECT id,order_unit_id FROM pos.production_jobs WHERE order_unit_id=ANY($1) ORDER BY id",
+    )
+    .bind(&tax_units)
+    .fetch_all(&admin)
+    .await
+    .unwrap();
+    assert_eq!(jobs_before.len(), 2);
+    let split_path = format!("/v1/tickets/{source_id}/split");
+    let split = json!({"command_id":Uuid::new_v4(),"expected_version":1,"target_id":target_id,"target_name":"QA transfer target","unit_ids":[tax_units[0]]});
+    expect_status(
+        send(
+            &app,
+            &staff_a,
+            Method::POST,
+            &split_path,
+            Some(&split),
+            None,
+        )
+        .await,
+        StatusCode::FORBIDDEN,
+    );
+    let mut all = split.clone();
+    all["command_id"] = json!(Uuid::new_v4());
+    all["unit_ids"] = json!([tax_units[0], tax_units[1], counter_unit]);
+    expect_status(
+        send(&app, &owner, Method::POST, &split_path, Some(&all), None).await,
+        StatusCode::UNPROCESSABLE_ENTITY,
+    );
+    // A late event failure must not leave frozen amounts, a target ticket, or transferred units.
+    sqlx::raw_sql(
+        "CREATE FUNCTION public.qa_reject_split_event() RETURNS trigger
+         LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'synthetic split stream failure'; END $$;
+         CREATE TRIGGER qa_reject_split_event BEFORE INSERT ON pos.store_event_stream FOR EACH ROW
+         WHEN (NEW.event_type = 'ticket.split') EXECUTE FUNCTION public.qa_reject_split_event()",
+    )
+    .execute(&admin)
+    .await
+    .unwrap();
+    expect_status(
+        send(&app, &owner, Method::POST, &split_path, Some(&split), None).await,
+        StatusCode::SERVICE_UNAVAILABLE,
+    );
+    sqlx::raw_sql(
+        "DROP TRIGGER qa_reject_split_event ON pos.store_event_stream;
+        DROP FUNCTION public.qa_reject_split_event()",
+    )
+    .execute(&admin)
+    .await
+    .unwrap();
+    let frozen_count:i64=sqlx::query_scalar("SELECT COUNT(*) FROM pos.ticket_adjustments WHERE origin_ticket_id=$1 AND kind='UNIT_QUOTE_V1'")
+        .bind(source_id).fetch_one(&admin).await.unwrap();
+    let target_exists: bool =
+        sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM pos.tickets WHERE id=$1)")
+            .bind(target_id)
+            .fetch_one(&admin)
+            .await
+            .unwrap();
+    assert_eq!(frozen_count, 0);
+    assert!(!target_exists);
+    let still_source: Uuid =
+        sqlx::query_scalar("SELECT current_ticket_id FROM pos.order_units WHERE id=$1")
+            .bind(tax_units[0])
+            .fetch_one(&admin)
+            .await
+            .unwrap();
+    assert_eq!(still_source, source_id);
+    println!("PASS TKT-05 forced stream failure rolls back allocation freeze, target and transfer");
+    let receipt = expect_status(
+        send(&app, &owner, Method::POST, &split_path, Some(&split), None).await,
+        StatusCode::OK,
+    );
+    assert_eq!(receipt["data"]["source_version"], 2);
+    assert_eq!(receipt["data"]["target_version"], 1);
+    let sum = |key: &str| {
+        receipt["data"]["source_amounts"][key].as_i64().unwrap()
+            + receipt["data"]["target_amounts"][key].as_i64().unwrap()
+    };
+    assert_eq!(sum("gross_lak"), 10002);
+    assert_eq!(sum("discount_lak"), 1000);
+    assert_eq!(sum("tax_lak"), 1);
+    assert_eq!(sum("total_due_lak"), 9003);
+    let replay = expect_status(
+        send(&app, &owner, Method::POST, &split_path, Some(&split), None).await,
+        StatusCode::OK,
+    );
+    assert_eq!(receipt["data"], replay["data"]);
+    let current_target: Uuid =
+        sqlx::query_scalar("SELECT current_ticket_id FROM pos.order_units WHERE id=$1")
+            .bind(tax_units[0])
+            .fetch_one(&admin)
+            .await
+            .unwrap();
+    assert_eq!(current_target, target_id);
+    let frozen_before:Vec<(Uuid,Value)>=sqlx::query_as("SELECT ua.order_unit_id,a.policy_snapshot FROM pos.ticket_adjustments a
+        JOIN pos.unit_adjustments ua ON (ua.tenant_id,ua.store_id,ua.adjustment_id)=(a.tenant_id,a.store_id,a.id)
+        WHERE a.kind='UNIT_QUOTE_V1' AND ua.order_unit_id=ANY($1) ORDER BY ua.order_unit_id")
+        .bind(vec![tax_units[0],tax_units[1],counter_unit]).fetch_all(&admin).await.unwrap();
+    assert_eq!(frozen_before.len(), 3);
+    let station_move: (Value,Value) = sqlx::query_as(
+        "SELECT payload,audience FROM pos.store_event_stream WHERE event_type='production.ticket_units_transferred'
+        AND payload->>'to_ticket_id' = $1"
+    ).bind(target_id.to_string()).fetch_one(&admin).await.unwrap();
+    assert_eq!(station_move.0["unit_ids"], json!([tax_units[0]]));
+    assert_eq!(station_move.0["name"], "QA transfer target");
+    assert!(station_move.0.get("discount_lak").is_none());
+    assert!(station_move.0.get("tax_lak").is_none());
+    assert_eq!(station_move.1["station_id"], json!(station_a));
+    let duplicate_freeze = sqlx::query("INSERT INTO pos.ticket_adjustments
+        (tenant_id,store_id,id,origin_ticket_id,kind,amount,policy_snapshot,actor_id)
+        SELECT tenant_id,store_id,gen_random_uuid(),origin_ticket_id,kind,amount,policy_snapshot,actor_id
+        FROM pos.ticket_adjustments WHERE origin_ticket_id=$1 AND kind='UNIT_QUOTE_V1' LIMIT 1")
+        .bind(source_id).execute(&admin).await;
+    assert!(
+        duplicate_freeze.is_err(),
+        "database must reject a duplicate original freeze"
+    );
+    // New round uses only new tax rounding; existing split rounding remainder is retained.
+    let append = json!({"command_id":Uuid::new_v4(),"expected_version":2,"catalog_version":catalog["data"]["catalog_version"],
+        "items":[{"product_id":tax_product,"quantity":1,"expected_unit_price_lak":1,
+          "expected_route_version":catalog["data"]["routing_version"],"modifier_option_ids":[]}]});
+    let appended = expect_status(
+        send(
+            &app,
+            &staff_a,
+            Method::POST,
+            &format!("/v1/tickets/{source_id}/rounds"),
+            Some(&append),
+            None,
+        )
+        .await,
+        StatusCode::OK,
+    );
+    assert_eq!(appended["data"]["ticket_version"], 3);
+    // A split-created target owns no original round: its first own append has round_no=1.
+    let mut target_append = append.clone();
+    target_append["command_id"] = json!(Uuid::new_v4());
+    target_append["expected_version"] = json!(1);
+    let target_round = expect_status(
+        send(
+            &app,
+            &staff_a,
+            Method::POST,
+            &format!("/v1/tickets/{target_id}/rounds"),
+            Some(&target_append),
+            None,
+        )
+        .await,
+        StatusCode::OK,
+    );
+    assert_eq!(target_round["data"]["round_no"], 1);
+    assert_eq!(target_round["data"]["ticket_version"], 2);
+    let merge = json!({"command_id":Uuid::new_v4(),"source_id":target_id,"source_version":2,
+        "target_id":source_id,"target_version":3});
+    expect_status(
+        send(
+            &app,
+            &staff_b,
+            Method::POST,
+            "/v1/tickets/merge",
+            Some(&merge),
+            None,
+        )
+        .await,
+        StatusCode::NOT_FOUND,
+    );
+    let merged = expect_status(
+        send(
+            &app,
+            &staff_a,
+            Method::POST,
+            "/v1/tickets/merge",
+            Some(&merge),
+            None,
+        )
+        .await,
+        StatusCode::OK,
+    );
+    assert_eq!(merged["data"]["source_status"], "MERGED");
+    assert_eq!(merged["data"]["target_version"], 4);
+    assert_eq!(merged["data"]["target_amounts"]["gross_lak"], 10004);
+    assert_eq!(merged["data"]["target_amounts"]["discount_lak"], 1000);
+    assert_eq!(merged["data"]["target_amounts"]["tax_lak"], 3);
+    assert_eq!(merged["data"]["target_amounts"]["total_due_lak"], 9007);
+    let jobs_after: Vec<(Uuid, Uuid)> = sqlx::query_as(
+        "SELECT id,order_unit_id FROM pos.production_jobs WHERE order_unit_id=ANY($1) ORDER BY id",
+    )
+    .bind(&tax_units)
+    .fetch_all(&admin)
+    .await
+    .unwrap();
+    assert_eq!(jobs_before, jobs_after);
+    let frozen_after:Vec<(Uuid,Value)>=sqlx::query_as("SELECT ua.order_unit_id,a.policy_snapshot FROM pos.ticket_adjustments a
+        JOIN pos.unit_adjustments ua ON (ua.tenant_id,ua.store_id,ua.adjustment_id)=(a.tenant_id,a.store_id,a.id)
+        WHERE a.kind='UNIT_QUOTE_V1' AND ua.order_unit_id=ANY($1) ORDER BY ua.order_unit_id")
+        .bind(vec![tax_units[0],tax_units[1],counter_unit]).fetch_all(&admin).await.unwrap();
+    assert_eq!(frozen_before, frozen_after);
+    let merged_replay = expect_status(
+        send(
+            &app,
+            &staff_a,
+            Method::POST,
+            "/v1/tickets/merge",
+            Some(&merge),
+            None,
+        )
+        .await,
+        StatusCode::OK,
+    );
+    assert_eq!(merged["data"], merged_replay["data"]);
+    let transfer_count: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM pos.ticket_transfer_units WHERE order_unit_id=$1")
+            .bind(tax_units[0])
+            .fetch_one(&admin)
+            .await
+            .unwrap();
+    assert_eq!(transfer_count, 2);
+    // Existing malformed legacy DISCOUNT fixture cannot silently lose value.
+    let incompatible = json!({"command_id":Uuid::new_v4(),"source_id":adj_ticket,"source_version":2,
+        "target_id":source_id,"target_version":4});
+    expect_status(
+        send(
+            &app,
+            &staff_a,
+            Method::POST,
+            "/v1/tickets/merge",
+            Some(&incompatible),
+            None,
+        )
+        .await,
+        StatusCode::UNPROCESSABLE_ENTITY,
+    );
+    // Competing splits from the same version: one transfer or conflict, never both.
+    let split_race1 = json!({"command_id":Uuid::new_v4(),"expected_version":4,"target_id":Uuid::new_v4(),
+        "target_name":"QA split race A","unit_ids":[tax_units[0]]});
+    let split_race2 = json!({"command_id":Uuid::new_v4(),"expected_version":4,"target_id":Uuid::new_v4(),
+        "target_name":"QA split race B","unit_ids":[tax_units[1]]});
+    let (one, two) = tokio::join!(
+        send(
+            &app,
+            &owner,
+            Method::POST,
+            &split_path,
+            Some(&split_race1),
+            None
+        ),
+        send(
+            &app,
+            &owner,
+            Method::POST,
+            &split_path,
+            Some(&split_race2),
+            None
+        ),
+    );
+    assert!(
+        matches!(
+            (one.0, two.0),
+            (StatusCode::OK, StatusCode::CONFLICT) | (StatusCode::CONFLICT, StatusCode::OK)
+        ),
+        "split race: {:?} {:?}",
+        one,
+        two
+    );
+    println!("PASS TKT-05 concurrent splits accept exactly one current version");
+    println!(
+        "PASS TKT-04/05 split, appended new tax, merge, exact kip/discount conservation, stable jobs and immutable allocation"
+    );
 }
 
 async fn assert_consistent_ticket_read(

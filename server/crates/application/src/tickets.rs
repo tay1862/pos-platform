@@ -250,6 +250,51 @@ pub struct BillRequestReceipt {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+pub struct MergeTicketsInput {
+    pub command_id: Uuid,
+    pub source_id: Uuid,
+    pub source_version: i64,
+    pub target_id: Uuid,
+    pub target_version: i64,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SplitTicketInput {
+    pub command_id: Uuid,
+    pub expected_version: i64,
+    pub target_id: Uuid,
+    pub target_name: String,
+    #[serde(default)]
+    pub allow_duplicate_name: bool,
+    pub unit_ids: Vec<Uuid>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct TransferAmounts {
+    pub gross_lak: i64,
+    pub discount_lak: i64,
+    pub tax_lak: i64,
+    pub total_due_lak: i64,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct TicketTransferReceipt {
+    pub status: String,
+    pub transfer_id: Uuid,
+    pub source_id: Uuid,
+    pub source_version: i64,
+    pub source_status: String,
+    pub target_id: Uuid,
+    pub target_version: i64,
+    pub moved_unit_ids: Vec<Uuid>,
+    pub source_amounts: TransferAmounts,
+    pub target_amounts: TransferAmounts,
+    pub event_cursor: i64,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct CancelUnitsInput {
     pub command_id: Uuid,
     pub expected_version: i64,

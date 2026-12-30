@@ -15,8 +15,8 @@ use pos_application::{
     catalog::CatalogError,
     tickets::{
         AppendRoundInput, BillRequestInput, CancelUnitsInput, CreatePresetInput, CreateTicketInput,
-        DuplicateTicketConflict, RenameTicketInput, TicketError, TicketStatusFilter,
-        UpdatePresetInput, VoidTicketInput,
+        DuplicateTicketConflict, MergeTicketsInput, RenameTicketInput, SplitTicketInput,
+        TicketError, TicketStatusFilter, UpdatePresetInput, VoidTicketInput,
     },
 };
 use pos_infrastructure::{
@@ -62,6 +62,8 @@ pub fn routes(
 ) -> Router {
     Router::new()
         .route("/v1/tickets", get(list_tickets).post(create_ticket))
+        .route("/v1/tickets/merge", post(merge_tickets))
+        .route("/v1/tickets/{id}/split", post(split_ticket))
         .route("/v1/tickets/{id}", get(get_ticket))
         .route("/v1/tickets/{id}/rounds", post(append_round))
         .route("/v1/tickets/{id}/rename", post(rename_ticket))
@@ -246,6 +248,49 @@ async fn request_bill(
         Some(owner) => Some(owner.lock().await?),
         None => None,
     };
+    scope.commit().await?;
+    Ok(success(StatusCode::OK, request_id, receipt))
+}
+
+async fn merge_tickets(
+    State(state): State<Routes>,
+    headers: HeaderMap,
+    input: Result<Json<MergeTicketsInput>, JsonRejection>,
+) -> Result<Response, Failure> {
+    let (actor, owner) = state.command_actor(&headers).await?;
+    let Json(input) = input.map_err(|_| AuthError::InvalidRequest)?;
+    check_command_id(&headers, input.command_id)?;
+    let request_id = Uuid::new_v4();
+    let mut scope = state.auth.begin(actor).await?;
+    let receipt = scope.merge_tickets(input, request_id).await?;
+    let _guard = match owner {
+        Some(owner) => Some(owner.lock().await?),
+        None => None,
+    };
+    scope.commit().await?;
+    Ok(success(StatusCode::OK, request_id, receipt))
+}
+
+async fn split_ticket(
+    State(state): State<Routes>,
+    headers: HeaderMap,
+    path: Result<Path<Uuid>, PathRejection>,
+    input: Result<Json<SplitTicketInput>, JsonRejection>,
+) -> Result<Response, Failure> {
+    let actor = if let Some(access) = cookie(&headers, SESSION_COOKIE)? {
+        let owner = state.owner.as_ref().ok_or(AuthError::Rejected)?;
+        check_origin(&headers, owner, true)?;
+        StoreActor::from_recent_owner(owner.recent_store_owner(access).await?)?
+    } else {
+        state.read_actor(&headers).await?;
+        return Err(AuthError::Forbidden.into());
+    };
+    let Path(ticket) = path.map_err(|_| AuthError::InvalidRequest)?;
+    let Json(input) = input.map_err(|_| AuthError::InvalidRequest)?;
+    check_command_id(&headers, input.command_id)?;
+    let request_id = Uuid::new_v4();
+    let mut scope = state.auth.begin(actor).await?;
+    let receipt = scope.split_ticket(ticket, input, request_id).await?;
     scope.commit().await?;
     Ok(success(StatusCode::OK, request_id, receipt))
 }

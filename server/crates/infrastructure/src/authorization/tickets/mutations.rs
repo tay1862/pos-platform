@@ -204,7 +204,7 @@ impl StoreAuthorization<'_> {
         Ok(receipt)
     }
 
-    async fn ensure_no_financial_lock(&mut self, ticket_id: Uuid) -> TicketResult<()> {
+    pub(super) async fn ensure_no_financial_lock(&mut self, ticket_id: Uuid) -> TicketResult<()> {
         let financially_locked: bool = sqlx::query_scalar(
             "SELECT EXISTS (SELECT 1 FROM pos.payments WHERE (tenant_id,store_id,ticket_id) = ($1,$2,$3))
                 OR EXISTS (SELECT 1 FROM pos.checkout_sessions
