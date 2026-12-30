@@ -39,7 +39,7 @@ Check each listed dependency and the relevant gate before implementation. Record
 | FIN-05 | Flutter+Rust / OPS-07, FIN-02, FIN-03 | Bill/receipt/refund/COPY templates; printing never rolls back payment. | TODO |
 | MGT-01 | Flutter+Rust / CORE-04, FND-02 | Back Office catalog, routes, bulk editing; changes sync to POS. | TODO |
 | MGT-02 | Flutter+Rust / MGT-01 | CSV/XLSX mapping/validation/atomic import/export; malformed and replay tests. | TODO |
-| [MGT-03](qa/MGT-03-employees.md) | Flutter+Rust / CORE-02, CORE-03 | Employee/permissions/station/device/register management and onboarding; self-service evidence. | IN_PROGRESS (employee backend slice) |
+| [MGT-03](qa/MGT-03-employees.md) | Flutter+Rust / CORE-02, CORE-03 | Employee/permissions/station/device/register management and onboarding; self-service evidence. | IN_PROGRESS (employee and permission backend slices) |
 | MGT-04 | Rust / FIN-03, OPS-03 | Rebuildable report projections, business days/branches; exact ledger reconciliation. | TODO |
 | MGT-05 | Flutter / MGT-04, MGT-03, OPS-04 | Owner dashboard, alerts, approvals, preferences, stale state; branch scope verified. | TODO |
 | QA-01 | QA / OPS-05, OPS-06, OPS-07, FIN-04, FIN-05, MGT-02, MGT-05 | Complete staging E2E, no mocks substituted for integrations. | TODO |

@@ -1029,6 +1029,55 @@ paths:
         '409': { $ref: '#/components/responses/CatalogError' }
         '422': { $ref: '#/components/responses/CatalogError' }
         '503': { $ref: '#/components/responses/CatalogError' }
+  /v1/employees/{id}/permissions:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    get:
+      operationId: listEmployeePermissions
+      summary: Owner reads selected-store Staff overrides and inherited tenant grants
+      security:
+        - ownerWeb: []
+      responses:
+        '200':
+          description: Current authority epoch and explicit overrides.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/EmployeePermissionsEnvelope' }
+        '400': { $ref: '#/components/responses/CatalogError' }
+        '401': { $ref: '#/components/responses/CatalogError' }
+        '403': { $ref: '#/components/responses/CatalogError' }
+        '404': { $ref: '#/components/responses/CatalogError' }
+        '503': { $ref: '#/components/responses/CatalogError' }
+    put:
+      operationId: editEmployeePermissions
+      summary: Recent-MFA Owner replaces selected-store Staff overrides at expected authority epoch
+      description: Empty overrides restore defaults/inherited grants. Role-denied capabilities cannot be granted. Owner approval remains required where specified by the role matrix.
+      security:
+        - ownerWeb: []
+      parameters:
+        - $ref: '#/components/parameters/OwnerOrigin'
+        - $ref: '#/components/parameters/ApprovalIdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/EmployeePermissionsEdit' }
+      responses:
+        '200':
+          description: Committed overrides and current epoch, or exact replay.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/EmployeePermissionsEnvelope' }
+        '400': { $ref: '#/components/responses/CatalogError' }
+        '401': { $ref: '#/components/responses/CatalogError' }
+        '403': { $ref: '#/components/responses/CatalogError' }
+        '404': { $ref: '#/components/responses/CatalogError' }
+        '409': { $ref: '#/components/responses/CatalogError' }
+        '422': { $ref: '#/components/responses/CatalogError' }
+        '503': { $ref: '#/components/responses/CatalogError' }
   /v1/categories:
     get:
       operationId: listCategorySettings
@@ -2369,6 +2418,63 @@ components:
         default: 25
   schemas:
 
+    EmployeePermission:
+      type: object
+      additionalProperties: false
+      required: [permission_key, allowed]
+      properties:
+        permission_key: { type: string, minLength: 1 }
+        allowed: { type: boolean }
+        amount_limit_lak: { type: [integer, 'null'], minimum: 0, maximum: 9007199254740991 }
+    EmployeePermissionOverride:
+      allOf:
+        - $ref: '#/components/schemas/EmployeePermission'
+        - type: object
+          properties:
+            permission_key:
+              enum: [ticket.read_all, ticket.create, ticket.append, ticket.rename, ticket.merge,
+                     ticket.cancel_waiting, ticket.cancel_started, ticket.bill_request, production.serve,
+                     discount.apply, payment.collect, receipt.read, receipt.reprint, shift.open, shift.close,
+                     shift.cash_move, shift.expected_cash.read, catalog.read, catalog.availability.write,
+                     printer.use, report.read, report.export]
+          if:
+            anyOf:
+              - properties: { allowed: { const: false } }
+              - properties:
+                  permission_key:
+                    not:
+                      enum: [ticket.cancel_waiting, ticket.cancel_started, discount.apply, payment.collect, shift.cash_move]
+          then:
+            properties:
+              amount_limit_lak: { type: 'null' }
+    EmployeePermissionsEdit:
+      type: object
+      additionalProperties: false
+      required: [command_id, expected_permission_epoch, overrides]
+      properties:
+        command_id: { type: string, format: uuid }
+        expected_permission_epoch: { type: integer, minimum: 1, maximum: 9007199254740990 }
+        overrides:
+          type: array
+          maxItems: 40
+          items: { $ref: '#/components/schemas/EmployeePermissionOverride' }
+    EmployeePermissionsEnvelope:
+      type: object
+      required: [request_id, data]
+      properties:
+        request_id: { type: string, format: uuid }
+        data:
+          type: object
+          required: [id, permission_epoch, overrides, inherited]
+          properties:
+            id: { type: string, format: uuid }
+            permission_epoch: { type: integer, minimum: 1 }
+            overrides:
+              type: array
+              items: { $ref: '#/components/schemas/EmployeePermission' }
+            inherited:
+              type: array
+              items: { $ref: '#/components/schemas/EmployeePermission' }
     EmployeeCreate:
       type: object
       required: [id, command_id, display_name, role]

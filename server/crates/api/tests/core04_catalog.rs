@@ -968,6 +968,227 @@ async fn owner_catalog_commands_conflict_replay_scope_and_availability_controls(
         .await
         .unwrap();
     assert_eq!(native.identity.membership_id, employee_id);
+    use pos_application::authorization::{Capability, Decision};
+    use pos_infrastructure::authorization::Target;
+    let permission_path = format!("{edit_path}/permissions");
+    // Legacy tenant-wide grants are retained and visible, never silently
+    // erased by a store-specific replacement.
+    sqlx::query(
+        "INSERT INTO pos.employee_permissions
+        (tenant_id,id,membership_id,store_id,permission_key,allowed)
+        VALUES ($1,gen_random_uuid(),$2,NULL,'ticket.rename',false)",
+    )
+    .bind(tenant)
+    .bind(employee_id)
+    .execute(&admin)
+    .await
+    .unwrap();
+    let native = device
+        .refresh(
+            &native.refresh.expose_for_delivery(),
+            "192.0.2.89".parse().unwrap(),
+            Uuid::new_v4(),
+        )
+        .await
+        .unwrap();
+    let first = expect_status(
+        catalog_request(&app, &owner, Method::GET, &permission_path, None).await,
+        StatusCode::OK,
+    )["data"]
+        .clone();
+    assert_eq!(first["overrides"], json!([]));
+    assert_eq!(
+        first["inherited"],
+        json!([{"permission_key":"ticket.rename","allowed":false,"amount_limit_lak":null}])
+    );
+    owner_auth
+        .select_store(&owner_access, tenant, other_store, Uuid::new_v4())
+        .await
+        .unwrap();
+    expect_status(
+        catalog_request(&app, &owner, Method::GET, &permission_path, None).await,
+        StatusCode::NOT_FOUND,
+    );
+    owner_auth
+        .select_store(&owner_access, tenant, store, Uuid::new_v4())
+        .await
+        .unwrap();
+    let multi_path = format!("{employee_path}/{member}/permissions");
+    let multi_view = expect_status(
+        catalog_request(&app, &owner, Method::GET, &multi_path, None).await,
+        StatusCode::OK,
+    )["data"]
+        .clone();
+    let multi_edit = json!({"command_id":Uuid::new_v4(),"expected_permission_epoch":multi_view["permission_epoch"],"overrides":[]});
+    expect_status(
+        catalog_request(&app, &owner, Method::PUT, &multi_path, Some(&multi_edit)).await,
+        StatusCode::CONFLICT,
+    );
+    let auth = PgAuthorization::connect(&env::var("CORE04_RUNTIME_DSN").unwrap())
+        .await
+        .unwrap();
+    let mut scoped = auth
+        .begin(StoreActor::from_device(&native.identity).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(
+        scoped
+            .check(Capability::PaymentCollect, Target::Store, Some(1000))
+            .await
+            .unwrap(),
+        Decision::PermissionDenied
+    );
+    scoped.commit().await.unwrap();
+    let override_request = json!({"command_id":Uuid::new_v4(),"expected_permission_epoch":first["permission_epoch"],
+        "overrides":[{"permission_key":"ticket.append","allowed":false,"amount_limit_lak":null},
+                    {"permission_key":"payment.collect","allowed":true,"amount_limit_lak":1000},
+                    {"permission_key":"ticket.cancel_started","allowed":true,"amount_limit_lak":1000}]});
+    let bad = json!({"command_id":Uuid::new_v4(),"expected_permission_epoch":first["permission_epoch"],
+        "overrides":[{"permission_key":"payment.refund","allowed":true,"amount_limit_lak":null}]});
+    expect_status(
+        catalog_request(&app, &owner, Method::PUT, &permission_path, Some(&bad)).await,
+        StatusCode::BAD_REQUEST,
+    );
+    expect_status(
+        catalog_request(
+            &app,
+            &staff_session,
+            Method::PUT,
+            &permission_path,
+            Some(&override_request),
+        )
+        .await,
+        StatusCode::UNAUTHORIZED,
+    );
+    expect_status(
+        catalog_request(
+            &app,
+            &owner,
+            Method::GET,
+            &format!("{employee_path}/{kitchen_id}/permissions"),
+            None,
+        )
+        .await,
+        StatusCode::NOT_FOUND,
+    );
+    let changed = expect_status(
+        catalog_request(
+            &app,
+            &owner,
+            Method::PUT,
+            &permission_path,
+            Some(&override_request),
+        )
+        .await,
+        StatusCode::OK,
+    )["data"]
+        .clone();
+    assert!(
+        changed["permission_epoch"].as_i64().unwrap() > first["permission_epoch"].as_i64().unwrap()
+    );
+    assert_eq!(changed["overrides"][0]["permission_key"], "payment.collect");
+    let mut replay = override_request.clone();
+    replay["overrides"].as_array_mut().unwrap().reverse();
+    assert_eq!(
+        expect_status(
+            catalog_request(&app, &owner, Method::PUT, &permission_path, Some(&replay)).await,
+            StatusCode::OK
+        )["data"],
+        changed
+    );
+    let mut stale = override_request.clone();
+    stale["command_id"] = json!(Uuid::new_v4());
+    expect_status(
+        catalog_request(&app, &owner, Method::PUT, &permission_path, Some(&stale)).await,
+        StatusCode::CONFLICT,
+    );
+    assert!(
+        device
+            .identify(&native.access.expose_for_delivery())
+            .await
+            .is_err()
+    );
+    let native = device
+        .refresh(
+            &native.refresh.expose_for_delivery(),
+            "192.0.2.89".parse().unwrap(),
+            Uuid::new_v4(),
+        )
+        .await
+        .unwrap();
+    let mut scoped = auth
+        .begin(StoreActor::from_device(&native.identity).unwrap())
+        .await
+        .unwrap();
+    for (cap, amount, decision) in [
+        (Capability::PaymentCollect, Some(1000), Decision::Allowed),
+        (
+            Capability::PaymentCollect,
+            Some(1001),
+            Decision::PermissionDenied,
+        ),
+        (Capability::TicketAppend, None, Decision::PermissionDenied),
+        (
+            Capability::TicketCancelStarted,
+            Some(1000),
+            Decision::OwnerApprovalRequired,
+        ),
+        (
+            Capability::PaymentRefund,
+            Some(1000),
+            Decision::PermissionDenied,
+        ),
+    ] {
+        assert_eq!(
+            scoped.check(cap, Target::Store, amount).await.unwrap(),
+            decision
+        );
+    }
+    scoped.commit().await.unwrap();
+
+    // Clearing store overrides restores existing default role policy.
+    let clear = json!({"command_id":Uuid::new_v4(),"expected_permission_epoch":changed["permission_epoch"],"overrides":[]});
+    let cleared = expect_status(
+        catalog_request(&app, &owner, Method::PUT, &permission_path, Some(&clear)).await,
+        StatusCode::OK,
+    )["data"]
+        .clone();
+    assert_eq!(cleared["overrides"], json!([]));
+    assert_eq!(cleared["inherited"], first["inherited"]);
+    assert!(
+        cleared["permission_epoch"].as_i64().unwrap()
+            > changed["permission_epoch"].as_i64().unwrap()
+    );
+    let native = device
+        .refresh(
+            &native.refresh.expose_for_delivery(),
+            "192.0.2.89".parse().unwrap(),
+            Uuid::new_v4(),
+        )
+        .await
+        .unwrap();
+    let mut scoped = auth
+        .begin(StoreActor::from_device(&native.identity).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(
+        scoped
+            .check(Capability::PaymentCollect, Target::Store, Some(1000))
+            .await
+            .unwrap(),
+        Decision::PermissionDenied
+    );
+    assert_eq!(
+        scoped
+            .check(Capability::TicketAppend, Target::Store, None)
+            .await
+            .unwrap(),
+        Decision::Allowed
+    );
+    scoped.commit().await.unwrap();
+    println!(
+        "PASS selected-store Staff permission overrides, current epoch, exact replay, approval and money cap, default restoration"
+    );
     let inactive = expect_status(
         catalog_request(&app, &owner, Method::PATCH, &edit_path, Some(&disabled)).await,
         StatusCode::OK,
@@ -1016,7 +1237,7 @@ async fn owner_catalog_commands_conflict_replay_scope_and_availability_controls(
     .fetch_one(&admin)
     .await
     .unwrap();
-    assert_eq!(count, 3);
+    assert_eq!(count, 5);
     println!(
         "PASS MGT-03 scoped employee create Staff/Kitchen, no Owner/user linking, replay/rollback, current activation and disable/re-enable revocation"
     );

@@ -11,7 +11,7 @@ use axum::{
 };
 use pos_application::{
     authentication::AuthError,
-    employees::{EmployeeCreate, EmployeeEdit, EmployeeError},
+    employees::{EmployeeCreate, EmployeeEdit, EmployeeError, EmployeePermissionsEdit},
 };
 use serde::Deserialize;
 use uuid::Uuid;
@@ -23,6 +23,10 @@ pub(super) fn routes() -> Router<Sessions> {
     Router::new()
         .route("/v1/employees", get(list).post(create))
         .route("/v1/employees/{id}", patch(edit))
+        .route(
+            "/v1/employees/{id}/permissions",
+            get(permissions).put(edit_permissions),
+        )
 }
 
 #[derive(Deserialize)]
@@ -133,4 +137,39 @@ impl IntoResponse for EmployeeFailure {
         )
             .into_response()
     }
+}
+
+async fn permissions(
+    State(state): State<Sessions>,
+    headers: HeaderMap,
+    path: Result<Path<Uuid>, PathRejection>,
+) -> Result<Response, EmployeeFailure> {
+    let owner = state.owner.ok_or(AuthError::Rejected)?;
+    check_origin(&headers, &owner, false)?;
+    let access = cookie(&headers, SESSION_COOKIE)?.ok_or(AuthError::Rejected)?;
+    let Path(id) = path.map_err(|_| AuthError::InvalidRequest)?;
+    Ok(success(
+        Uuid::new_v4(),
+        owner.employee_permissions(access, id).await?,
+    ))
+}
+async fn edit_permissions(
+    State(state): State<Sessions>,
+    headers: HeaderMap,
+    path: Result<Path<Uuid>, PathRejection>,
+    input: Result<Json<EmployeePermissionsEdit>, JsonRejection>,
+) -> Result<Response, EmployeeFailure> {
+    let owner = state.owner.ok_or(AuthError::Rejected)?;
+    check_origin(&headers, &owner, true)?;
+    let access = cookie(&headers, SESSION_COOKIE)?.ok_or(AuthError::Rejected)?;
+    let Path(id) = path.map_err(|_| AuthError::InvalidRequest)?;
+    let Json(input) = input.map_err(|_| AuthError::InvalidRequest)?;
+    check_command_id(&headers, input.command_id)?;
+    let request = Uuid::new_v4();
+    Ok(success(
+        request,
+        owner
+            .edit_employee_permissions(access, id, input, request)
+            .await?,
+    ))
 }
