@@ -37,7 +37,7 @@ Check each listed dependency and the relevant gate before implementation. Record
 | FIN-03 | Rust / FIN-02 | Full refund, shift ledger/reconciliation; immutable history and cap tests. | TODO |
 | FIN-04 | Flutter / FIN-02, FIN-03, OPS-05 | Checkout and receipt UI, change/recovery/shift; insufficient funds and unknown outcome handling. | TODO |
 | FIN-05 | Flutter+Rust / OPS-07, FIN-02, FIN-03 | Bill/receipt/refund/COPY templates; printing never rolls back payment. | TODO |
-| [MGT-01](qa/MGT-01-bulk-products.md) | Flutter+Rust / CORE-04, FND-02 | Back Office catalog, routes, bulk editing; changes sync to POS. | IN_PROGRESS (shared product bulk backend slice) |
+| [MGT-01](qa/MGT-01-bulk-products.md) | Flutter+Rust / CORE-04, FND-02 | Back Office catalog, routes, bulk editing; changes sync to POS. | IN_PROGRESS (shared and branch product bulk backend slices) |
 | MGT-02 | Flutter+Rust / MGT-01 | CSV/XLSX mapping/validation/atomic import/export; malformed and replay tests. | TODO |
 | MGT-03 | Flutter+Rust / CORE-02, CORE-03 | Employee/permissions/station/device/register management and onboarding; self-service evidence. | TODO |
 | MGT-04 | Rust / FIN-03, OPS-03 | Rebuildable report projections, business days/branches; exact ledger reconciliation. | TODO |

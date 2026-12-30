@@ -876,6 +876,78 @@ async fn owner_catalog_commands_conflict_replay_scope_and_availability_controls(
     assert_eq!(winner[0].2, winner[1].2);
     assert_eq!(winner[0].1, updated[0].1 + 1);
     assert_eq!(winner[1].1, updated[1].1 + 1);
+    let read_branch = |branch| {
+        let admin = &admin;
+        async move {
+            sqlx::query_as::<_,(Uuid,i64,Option<i64>,bool)>("SELECT p.id,COALESCE(s.version,0),s.price_override,COALESCE(s.availability,true)
+            FROM pos.products p LEFT JOIN pos.store_products s ON (s.tenant_id,s.product_id,s.store_id)=(p.tenant_id,p.id,$3)
+            WHERE p.tenant_id=$1 AND p.id=ANY($2) ORDER BY p.id").bind(tenant).bind(vec![fixture(718),fixture(719)]).bind(branch)
+            .fetch_all(admin).await.unwrap()
+        }
+    };
+    let branch_before = read_branch(store).await;
+    let other_before = read_branch(other_store).await;
+    let branch_cursor = snapshot(&app, &staff).await.cursor;
+    let other_cursor = snapshot(&app, &sibling).await.cursor;
+    let branch_cmd = json!({"command_id":Uuid::new_v4(),"rows":[
+        {"id":branch_before[0].0,"expected_version":branch_before[0].1},
+        {"id":branch_before[1].0,"expected_version":branch_before[1].1}],
+        "patch":{"branch_price":{"kind":"override","price_lak":16000},"available":false}});
+    let mut stale_branch = branch_cmd.clone();
+    stale_branch["rows"][1]["expected_version"] = json!(branch_before[1].1 + 1);
+    expect_status(
+        catalog_request(&app, &owner, Method::POST, path, Some(&stale_branch)).await,
+        StatusCode::CONFLICT,
+    );
+    assert_eq!(read_branch(store).await, branch_before);
+    expect_status(
+        catalog_request(&app, &owner, Method::POST, path, Some(&branch_cmd)).await,
+        StatusCode::OK,
+    );
+    let branch_after = read_branch(store).await;
+    assert!(
+        branch_after
+            .iter()
+            .zip(&branch_before)
+            .all(|(after, before)| after.1 == before.1 + 1 && after.2 == Some(16000) && !after.3)
+    );
+    assert_eq!(read_branch(other_store).await, other_before);
+    assert_eq!(read_products().await, winner);
+    assert_eq!(snapshot(&app, &staff).await.cursor, branch_cursor + 2);
+    assert_eq!(snapshot(&app, &sibling).await.cursor, other_cursor);
+    let clear = json!({"command_id":Uuid::new_v4(),"rows":[
+        {"id":branch_after[0].0,"expected_version":branch_after[0].1},
+        {"id":branch_after[1].0,"expected_version":branch_after[1].1}],
+        "patch":{"branch_price":{"kind":"base"}}});
+    expect_status(
+        catalog_request(&app, &owner, Method::POST, path, Some(&clear)).await,
+        StatusCode::OK,
+    );
+    assert!(
+        read_branch(store)
+            .await
+            .iter()
+            .all(|r| r.2.is_none() && !r.3)
+    );
+    let no_override = fixture(720);
+    let new_branch = json!({"command_id":Uuid::new_v4(),"rows":[{"id":no_override,"expected_version":0}],
+        "patch":{"available":false}});
+    let created = expect_status(
+        catalog_request(&app, &owner, Method::POST, path, Some(&new_branch)).await,
+        StatusCode::OK,
+    );
+    assert_eq!(created["data"][0]["version"], 1);
+    let inserted: (i64, Option<i64>, bool) = sqlx::query_as(
+        "SELECT version,price_override,availability FROM pos.store_products
+        WHERE (tenant_id,store_id,product_id)=($1,$2,$3)",
+    )
+    .bind(tenant)
+    .bind(store)
+    .bind(no_override)
+    .fetch_one(&admin)
+    .await
+    .unwrap();
+    assert_eq!(inserted, (1, None, false));
     race_a["command_id"] = json!(Uuid::new_v4());
     race_a["rows"] = json!([{"id":winner[0].0,"expected_version":winner[0].1},
         {"id":winner[1].0,"expected_version":winner[1].1}]);

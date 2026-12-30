@@ -56,7 +56,13 @@ def check_contracts(openapi):
                     {**body,"patch":{"base_price_lak":-1}},
                     {**body,"patch":{"name":"must use individual editor"}}):
         assert not bulk.is_valid(invalid)
-    print("PASS atomic product bulk update contract and 5 invalid variants",flush=True)
+    bulk.validate({**body,"rows":[{**body["rows"][0],"expected_version":0}],
+                   "patch":{"branch_price":{"kind":"base"},"available":False}})
+    for invalid in ({**body,"patch":{"branch_price":{"kind":"override","price_lak":-1}}},
+                    {**body,"patch":{"base_price_lak":1000,"available":False}},
+                    {**body,"rows":[{**body["rows"][0],"expected_version":0}]}):
+        assert not bulk.is_valid(invalid)
+    print("PASS atomic shared/branch product bulk update contracts and 8 invalid variants",flush=True)
 
     schema = json.loads(EVENT_FILE.read_text())
     Draft202012Validator.check_schema(schema)

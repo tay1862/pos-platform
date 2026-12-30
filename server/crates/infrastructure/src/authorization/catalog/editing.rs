@@ -459,6 +459,9 @@ impl StoreAuthorization<'_> {
             .map_err(unavailable)?;
         self.authorize_catalog_change(Capability::CatalogWrite)
             .await?;
+        if input.patch.is_branch() {
+            return self.apply_bulk_branch(input, result, request).await;
+        }
         if let Some(category) = input.patch.category_id {
             let exists: Option<Uuid> = sqlx::query_scalar(
                 "SELECT id FROM pos.categories WHERE (tenant_id,id)=($1,$2) FOR SHARE",
@@ -526,6 +529,86 @@ impl StoreAuthorization<'_> {
             .await?;
             sqlx::query("SELECT pos_private.append_catalog_update($1,'catalog.product_saved')")
                 .bind(row.id)
+                .execute(self.tx.as_mut())
+                .await
+                .map_err(unavailable)?;
+        }
+        self.authorize_catalog_change(Capability::CatalogWrite)
+            .await?;
+        Ok(BulkProductOutcome::Applied(result))
+    }
+    async fn apply_bulk_branch(
+        &mut self,
+        input: BulkProductUpdate,
+        result: Vec<SavedCatalogResource>,
+        request: Uuid,
+    ) -> CatalogResult<BulkProductOutcome> {
+        let tenant = self.actor.tenant_id;
+        let store = self.actor.store_id;
+        let mut issues = Vec::new();
+        for row in &input.rows {
+            let active:Option<bool>=sqlx::query_scalar("SELECT p.archived_at IS NULL AND c.archived_at IS NULL
+                FROM pos.products p JOIN pos.categories c ON (p.tenant_id,p.category_id)=(c.tenant_id,c.id)
+                WHERE (p.tenant_id,p.id)=($1,$2) FOR SHARE OF p,c")
+                .bind(tenant).bind(row.id).fetch_optional(self.tx.as_mut()).await.map_err(unavailable)?;
+            let code = match active {
+                None => Some("RESOURCE_NOT_FOUND"),
+                Some(false) => Some("BUSINESS_RULE_VIOLATION"),
+                Some(true) => {
+                    let version: Option<i64> = sqlx::query_scalar(
+                        "SELECT version FROM pos.store_products
+                        WHERE (tenant_id,store_id,product_id)=($1,$2,$3) FOR UPDATE",
+                    )
+                    .bind(tenant)
+                    .bind(store)
+                    .bind(row.id)
+                    .fetch_optional(self.tx.as_mut())
+                    .await
+                    .map_err(unavailable)?;
+                    (version.unwrap_or(0) != row.expected_version).then_some("VERSION_CONFLICT")
+                }
+            };
+            if let Some(code) = code {
+                issues.push(BulkProductIssue { id: row.id, code });
+            }
+        }
+        if !issues.is_empty() {
+            self.authorize_catalog_change(Capability::CatalogWrite)
+                .await?;
+            return Ok(BulkProductOutcome::Rejected(issues));
+        }
+        let has_price = input.patch.branch_price.is_some();
+        let price = input
+            .patch
+            .branch_price
+            .as_ref()
+            .and_then(|value| value.value());
+        let available = input.patch.available;
+        let action = if has_price {
+            "catalog.branch_price_saved"
+        } else {
+            "catalog.availability_saved"
+        };
+        for (row, saved) in input.rows.iter().zip(&result) {
+            let actual:Option<i64>=sqlx::query_scalar("WITH created AS (
+                INSERT INTO pos.store_products (tenant_id,store_id,product_id,price_override,availability)
+                SELECT $1,$2,$3,$5,COALESCE($6::boolean,true) WHERE $4::bigint=0
+                ON CONFLICT (tenant_id,store_id,product_id) DO NOTHING RETURNING version
+            ), updated AS (
+                UPDATE pos.store_products SET price_override=CASE WHEN $7 THEN $5 ELSE price_override END,
+                    availability=COALESCE($6,availability),version=version+1
+                WHERE (tenant_id,store_id,product_id,version)=($1,$2,$3,$4) AND $4>0 RETURNING version
+            ) SELECT COALESCE((SELECT version FROM created),(SELECT version FROM updated))")
+                .bind(tenant).bind(store).bind(row.id).bind(row.expected_version).bind(price)
+                .bind(available).bind(has_price).fetch_one(self.tx.as_mut()).await.map_err(write_error)?;
+            if actual != Some(saved.version) {
+                return Err(CatalogError::VersionConflict);
+            }
+            self.audit_catalog_change(saved, row.expected_version, action, request)
+                .await?;
+            sqlx::query("SELECT pos_private.append_catalog_update($1,$2)")
+                .bind(row.id)
+                .bind(action)
                 .execute(self.tx.as_mut())
                 .await
                 .map_err(unavailable)?;
