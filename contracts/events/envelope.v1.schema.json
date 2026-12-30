@@ -45,6 +45,32 @@
   },
   "allOf": [
     {
+      "if": { "properties": { "type": { "const": "register.updated" } }, "required": ["type"] },
+      "then": {
+        "properties": {
+          "audience": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["roles", "capability"],
+            "properties": {
+              "roles": { "const": ["OWNER"] },
+              "capability": { "const": "settings.manage" }
+            }
+          },
+          "payload": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["register_id", "active", "version"],
+            "properties": {
+              "register_id": { "type": "string", "format": "uuid" },
+              "active": { "type": "boolean" },
+              "version": { "type": "integer", "minimum": 1, "maximum": 9007199254740991 }
+            }
+          }
+        }
+      }
+    },
+    {
       "if": { "properties": { "type": { "const": "catalog.updated" } }, "required": ["type"] },
       "then": {
         "properties": {

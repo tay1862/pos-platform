@@ -16,6 +16,7 @@ use crate::{
 
 pub mod approvals;
 pub mod catalog;
+pub mod registers;
 pub mod tickets;
 
 pub struct StoreActor {

@@ -264,7 +264,13 @@ async fn owner_catalog_commands_conflict_replay_scope_and_availability_controls(
     };
     let staff_access = staff.access.expose_for_delivery();
     let staff_session = Session::Native(&staff_access);
-    let app = pos_api::catalog::routes(auth, Some(device.clone()), Some(owner_auth.clone()));
+    let app =
+        pos_api::catalog::routes(auth.clone(), Some(device.clone()), Some(owner_auth.clone()))
+            .merge(pos_api::registers::routes(
+                auth,
+                Some(device.clone()),
+                Some(owner_auth.clone()),
+            ));
 
     let category = fixture(735);
     let group = fixture(736);
@@ -792,6 +798,145 @@ async fn owner_catalog_commands_conflict_replay_scope_and_availability_controls(
             .await
             .unwrap();
     assert_eq!(foreign_event_count, 0);
+
+    let register_id = Uuid::new_v4();
+    let command = json!({"id":register_id,"command_id":Uuid::new_v4(),"name":"ຈຸດຊຳລະ QA"});
+    let register_path = "/v1/registers";
+    expect_status(
+        catalog_request(&app, &staff_session, Method::GET, register_path, None).await,
+        StatusCode::FORBIDDEN,
+    );
+    expect_status(
+        catalog_request(
+            &app,
+            &staff_session,
+            Method::POST,
+            register_path,
+            Some(&command),
+        )
+        .await,
+        StatusCode::FORBIDDEN,
+    );
+    expect_status(
+        catalog_request(
+            &app,
+            &no_origin,
+            Method::POST,
+            register_path,
+            Some(&command),
+        )
+        .await,
+        StatusCode::UNAUTHORIZED,
+    );
+    let created = expect_status(
+        catalog_request(&app, &owner, Method::POST, register_path, Some(&command)).await,
+        StatusCode::CREATED,
+    );
+    let saved = created["data"].clone();
+    assert_eq!(saved["id"], json!(register_id));
+    assert_eq!(saved["version"], 1);
+    assert_eq!(saved["active"], true);
+    let series = Uuid::parse_str(saved["receipt_series_id"].as_str().unwrap()).unwrap();
+    let row:(String,i64,i64)=sqlx::query_as("SELECT document_type,next_no,version FROM pos.receipt_series WHERE (tenant_id,store_id,id)=($1,$2,$3)")
+        .bind(tenant).bind(store).bind(series).fetch_one(&admin).await.unwrap();
+    assert_eq!(row, ("RECEIPT".to_owned(), 1, 1));
+    assert_eq!(
+        expect_status(
+            catalog_request(&app, &owner, Method::POST, register_path, Some(&command)).await,
+            StatusCode::CREATED
+        )["data"],
+        saved
+    );
+    let mut changed = command.clone();
+    changed["name"] = json!("Changed replay");
+    expect_status(
+        catalog_request(&app, &owner, Method::POST, register_path, Some(&changed)).await,
+        StatusCode::CONFLICT,
+    );
+    let mut duplicate = command.clone();
+    duplicate["command_id"] = json!(Uuid::new_v4());
+    expect_status(
+        catalog_request(&app, &owner, Method::POST, register_path, Some(&duplicate)).await,
+        StatusCode::CONFLICT,
+    );
+    let series_count: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM pos.receipt_series WHERE (tenant_id,store_id)=($1,$2)",
+    )
+    .bind(tenant)
+    .bind(store)
+    .fetch_one(&admin)
+    .await
+    .unwrap();
+    assert_eq!(series_count, 1);
+    let listed = expect_status(
+        catalog_request(&app, &owner, Method::GET, "/v1/registers?limit=1", None).await,
+        StatusCode::OK,
+    );
+    assert_eq!(listed["data"]["items"], json!([saved]));
+    owner_auth
+        .select_store(&owner_access, tenant, other_store, Uuid::new_v4())
+        .await
+        .unwrap();
+    assert_eq!(
+        expect_status(
+            catalog_request(&app, &owner, Method::GET, register_path, None).await,
+            StatusCode::OK
+        )["data"]["items"],
+        json!([])
+    );
+    let edit_path = format!("/v1/registers/{register_id}");
+    let inactive = json!({"command_id":Uuid::new_v4(),"expected_version":1,"name":"QA inactive","active":false});
+    expect_status(
+        catalog_request(&app, &owner, Method::PATCH, &edit_path, Some(&inactive)).await,
+        StatusCode::NOT_FOUND,
+    );
+    owner_auth
+        .select_store(&owner_access, tenant, store, Uuid::new_v4())
+        .await
+        .unwrap();
+    let shift = Uuid::new_v4();
+    sqlx::query("INSERT INTO pos.shifts (tenant_id,store_id,id,register_id,opened_by,opening_cash) VALUES ($1,$2,$3,$4,$5,0)")
+        .bind(tenant).bind(store).bind(shift).bind(register_id).bind(member).execute(&admin).await.unwrap();
+    let rejected = expect_status(
+        catalog_request(&app, &owner, Method::PATCH, &edit_path, Some(&inactive)).await,
+        StatusCode::CONFLICT,
+    );
+    assert_eq!(rejected["error"]["message_key"], "register.active_shift");
+    sqlx::query("UPDATE pos.shifts SET closed_at=clock_timestamp(),expected_at_close=0,actual_cash=0 WHERE id=$1")
+        .bind(shift).execute(&admin).await.unwrap();
+    let saved_edit = expect_status(
+        catalog_request(&app, &owner, Method::PATCH, &edit_path, Some(&inactive)).await,
+        StatusCode::OK,
+    )["data"]
+        .clone();
+    assert_eq!(saved_edit["version"], 2);
+    assert_eq!(saved_edit["active"], false);
+    assert_eq!(saved_edit["receipt_series_id"], json!(series));
+    let stale =
+        json!({"command_id":Uuid::new_v4(),"expected_version":1,"name":"stale","active":true});
+    expect_status(
+        catalog_request(&app, &owner, Method::PATCH, &edit_path, Some(&stale)).await,
+        StatusCode::CONFLICT,
+    );
+    let first = json!({"command_id":Uuid::new_v4(),"expected_version":2,"name":"QA active A","active":true});
+    let second = json!({"command_id":Uuid::new_v4(),"expected_version":2,"name":"QA active B","active":true});
+    let (one, two) = tokio::join!(
+        catalog_request(&app, &owner, Method::PATCH, &edit_path, Some(&first)),
+        catalog_request(&app, &owner, Method::PATCH, &edit_path, Some(&second))
+    );
+    assert!(matches!(
+        (one.0, two.0),
+        (StatusCode::OK, StatusCode::CONFLICT) | (StatusCode::CONFLICT, StatusCode::OK)
+    ));
+    let counts:(i64,i64)=sqlx::query_as("SELECT
+        (SELECT count(*) FROM pos.audit_events WHERE target_type='register' AND target_id=$1),
+        (SELECT count(*) FROM pos.store_event_stream e JOIN pos.outbox_events o USING(tenant_id,store_id,event_id)
+         WHERE e.aggregate_id=$1 AND e.event_type='register.updated' AND e.audience=jsonb_build_object('roles',jsonb_build_array('OWNER'),'capability','settings.manage'))")
+        .bind(register_id).fetch_one(&admin).await.unwrap();
+    assert_eq!(counts, (3, 3));
+    println!(
+        "PASS MGT-03 Owner register create, series, scoped list, replay, rollback, active-shift guard, concurrent version and audit/outbox"
+    );
 }
 
 #[tokio::test]

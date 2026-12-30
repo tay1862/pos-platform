@@ -45,6 +45,15 @@ def check_contracts(openapi):
         validate_response(openapi, path, status, example, expected)
     print("PASS OpenAPI 3.1 and 3 response examples", flush=True)
 
+    create_register = Draft202012Validator({"$ref":"#/components/schemas/RegisterCreate",
+        "components":openapi["components"]}, format_checker=FormatChecker())
+    reg = {"command_id":"158e72f4-54ce-4176-9436-f80a63830d81",
+           "id":"a72e4985-b34c-4a94-932d-e87228ec3191","name":"QA register"}
+    create_register.validate(reg)
+    if create_register.is_valid({**reg,"receipt_series_id":reg["id"]}) or create_register.is_valid({**reg,"name":""}):
+        raise AssertionError("Register create accepted invalid settings")
+    print("PASS Owner register OpenAPI create and two invalid variants", flush=True)
+
     schema = json.loads(EVENT_FILE.read_text())
     Draft202012Validator.check_schema(schema)
     validator = Draft202012Validator(schema, format_checker=FormatChecker())
@@ -218,10 +227,16 @@ def check_contracts(openapi):
         "audience": station_audience,
         "payload": {"station_id": station_id, "change": "members_updated"},
     }
-    fixtures = (ticket_created, ticket_updated, ticket_renamed, bill_requested, production, label, station, ticket_voided, production_cancelled, units_cancelled, merged, split, transfer_station, split_target_first_round)
+    register = {**example, "type": "register.updated",
+                "audience": {"roles": ["OWNER"], "capability": "settings.manage"},
+                "payload": {"register_id": example["aggregate_id"], "active": True, "version": 1}}
+    fixtures = (register, ticket_created, ticket_updated, ticket_renamed, bill_requested, production, label, station, ticket_voided, production_cancelled, units_cancelled, merged, split, transfer_station, split_target_first_round)
     for valid in fixtures:
         validator.validate(valid)
     invalid_fixtures = (
+        {**register, "audience": {"roles": ["STAFF"], "capability": "settings.manage"}},
+        {**register, "payload": {**register["payload"], "version": 0}},
+        {**register, "payload": {**register["payload"], "receipt_series_id": example["aggregate_id"]}},
         {key: value for key, value in example.items() if key != "cursor"},
         {**example, "event_id": "invalid"},
         {**example, "cursor": 0},
