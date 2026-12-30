@@ -2,6 +2,12 @@
 
 The [Master Blueprint v1.0](blueprint/POS_Master_Blueprint_v1.0.md) is the approved design. Its SHA-256 is `de8a31e415beffbbb9543bcf308c2e4b67f3a6749ef50c4f26db2e03336faa12`, identical to the owner's attached copy. The [backlog](backlog.md) records all 32 tasks, dependencies and acceptance criteria.
 
+## Latest integrated backend checkpoint — 31 December 2026, 05:54 Laos
+
+The most recent published integrated **code** candidate is [draft PR49](https://github.com/tay1862/pos-platform/pull/49), exact head `f763489730e7af83782db9d5e471a1bc35ab02b1`, tree `eef22606f0bca7a697d84ae7f63c685c70b0f903`. Its stacked ancestry retains the earlier accepted task sources. That does not make the latest combined tree independently approved. See [backend handoff and remaining gates](engineering/backend-handoff-dec31.md) for exact CI, review and required next work. The shared AI coordination is [Issue #13](https://github.com/tay1862/pos-platform/issues/13).
+
+Across development branches, 10/32 tasks are VERIFIED on their independently reviewed sources, 4/32 REVIEW, 2/32 IN_PROGRESS, and 16/32 TODO. Main remains at two independently verified foundational tasks at the last observed main checkpoint. All release gates remain open; no staging/production cutover, physical printer/device acceptance, or real-money test is claimed. The owner’s sequencing decision allows eligible software work while physical tests are consolidated; it is not a test waiver.
+
 ## GitHub and checked-out code
 
 | Scope | Observed state |
@@ -11,7 +17,7 @@ The [Master Blueprint v1.0](blueprint/POS_Master_Blueprint_v1.0.md) is the appro
 | Verified development source | The independent reviewer approved CORE-02 at `ce4756dc3413d707df3e8cf50333a8ebb5f6c544`. All four Foundation CI jobs passed on that source, stacked on verified CORE-01. [CORE-02 PR](https://github.com/tay1862/pos-platform/pull/9) · [Foundation CI](https://github.com/tay1862/pos-platform/actions/runs/52210881555) |
 | Verified authorization | The independent reviewer approved CORE-03 at `360bf6d7b610df9ae7b516b3ec8c27d0c4b64946`. All four Foundation CI jobs passed. [CORE-03 PR](https://github.com/tay1862/pos-platform/pull/10) · [Foundation CI](https://github.com/tay1862/pos-platform/actions/runs/52258447381) |
 | Verified catalog | The independent reviewer approved CORE-04 at `fc6ca76b8524e51ff20e8cec82b654ff28501879`. All four Foundation CI jobs passed at `1b58f29fbc3e0ec55598105a4d37b2932c2cac0a`, which adds the QA documentation to that source. [CORE-04 PR](https://github.com/tay1862/pos-platform/pull/11) · [Foundation CI](https://github.com/tay1862/pos-platform/actions/runs/52309646876) |
-| Development task counts across branches | 10 VERIFIED, 4 REVIEW and 18 TODO. Pending physical evidence keeps Gate A open. |
+| Development task counts across branches | 10 VERIFIED, 4 REVIEW, 2 IN_PROGRESS and 16 TODO. Pending physical evidence keeps Gate A open. |
 
 | Task | Development status | What has been demonstrated |
 |---|---|---|
@@ -29,6 +35,7 @@ The [Master Blueprint v1.0](blueprint/POS_Master_Blueprint_v1.0.md) is the appro
 | OPS-03 | VERIFIED | Independent review accepted unit-to-station routing, scoped inbox, versioned transitions and PostgreSQL outbox after validating the shared approval lock order and the Staff handoff. [Evidence](qa/OPS-03.md) |
 | OPS-02 | VERIFIED on the reviewed backend source | Independent cross-test approved exact head 1cbafa7a26d396830144d43ffb921a6d9416d7a6, including PostgreSQL operations, exact quote conservation and rollback; hosted CI 4/4. [Evidence](qa/OPS-02.md) |
 | FIN-02 | REVIEW | Checkout API, exact cash/transfer settlement, review of uncertain funds, receipt/ledger/print intent, fixed/percent discounts and business-time snapshot passed actual local PostgreSQL; independent review and exact hosted CI pending. [Evidence](qa/FIN-02.md) |
+| MGT-01 and MGT-03 | IN_PROGRESS | Bulk catalog, private media, Owner business/store/employee/register/device settings, module metadata and audit metadata backend slices. UI, sync and remaining reviewed management policy still pending. |
 | Later tasks | TODO | Refunds, shift lifecycle, sync, printing and management follow their dependencies in the backlog. |
 
 The development branches demonstrate the Lao-first gallery, synthetic local drafts, scoped backend identity and catalog, named tickets and the independently reviewed kitchen workflow. Payment, production sync to devices, printer dispatch and reporting remain scheduled in the backlog.
