@@ -3383,7 +3383,7 @@ components:
             status: { enum: [ACTIVE, REVIEW, CANCELLED, EXPIRED, COMMITTED] }
             collection_allowed:
               type: boolean
-              description: Current server decision; false for expired, review or terminal state. Never collect when false.
+              description: Current server decision; false for expired, review or terminal state, current discount authority denied, or the frozen ticket/register/shift no longer collectible. Never collect when false. A prior uncertain tender attempt also requires original-command recovery and explicit review before any further collection.
             expires_at: { type: string, format: date-time }
             register_id: { type: string, format: uuid }
             shift_id: { type: string, format: uuid }

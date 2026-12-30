@@ -252,11 +252,51 @@ impl StoreAuthorization<'_> {
         self.require_register_binding(row.view.register_id).await
     }
 
+    /// Recovery must not present an offer to collect that the current actor
+    /// cannot settle. Keep the authorized quote visible so it can be reviewed
+    /// or cancelled without inventing a new quote or collecting money again.
+    async fn recover_checkout(&mut self, mut row: CheckoutRecord) -> TicketResult<CheckoutView> {
+        self.authorize_checkout(&row).await?;
+        if row.view.collection_allowed {
+            if let Some(discount) = &row.view.discount {
+                row.view.collection_allowed = self
+                    .check(
+                        Capability::DiscountApply,
+                        Target::Store,
+                        Some(discount.amount_lak.get()),
+                    )
+                    .await?
+                    == Decision::Allowed;
+            }
+            if row.view.collection_allowed {
+                let current: bool = sqlx::query_scalar(
+                    "SELECT EXISTS (SELECT 1 FROM pos.registers r JOIN pos.shifts s
+                      ON (s.tenant_id,s.store_id,s.register_id)=(r.tenant_id,r.store_id,r.id)
+                     WHERE (r.tenant_id,r.store_id,r.id)=($1,$2,$3) AND r.active
+                       AND s.id=$4 AND s.closed_at IS NULL)
+                     AND EXISTS (SELECT 1 FROM pos.tickets t
+                     WHERE (t.tenant_id,t.store_id,t.id)=($1,$2,$5) AND t.status='CHECKOUT'
+                       AND t.version=$6)",
+                )
+                .bind(self.actor.tenant_id)
+                .bind(self.actor.store_id)
+                .bind(row.view.register_id)
+                .bind(row.view.shift_id)
+                .bind(row.view.ticket_id)
+                .bind(row.frozen_ticket_version)
+                .fetch_one(self.tx.as_mut())
+                .await
+                .map_err(unavailable)?;
+                row.view.collection_allowed = current;
+            }
+        }
+        Ok(row.view)
+    }
+
     pub async fn get_checkout(&mut self, id: Uuid) -> TicketResult<CheckoutView> {
         self.require_collect(0).await?;
         let row = self.checkout_record(id, false).await?;
-        self.authorize_checkout(&row).await?;
-        Ok(row.view)
+        self.recover_checkout(row).await
     }
 
     pub async fn create_checkout(
@@ -286,15 +326,11 @@ impl StoreAuthorization<'_> {
             .await?
         {
             self.require_collect(view.quote.total_due_lak.get()).await?;
-            if let Some(discount) = &view.discount {
-                self.require_discount(discount).await?;
-            }
             self.require_register_binding(view.register_id).await?;
             // A replay never creates a new quote. Return its current state, not
             // a historical ACTIVE command result which could prompt collection.
             let current = self.checkout_record(view.checkout_id, false).await?;
-            self.authorize_checkout(&current).await?;
-            return Ok(current.view);
+            return self.recover_checkout(current).await;
         }
         let (status, version, _) = self.checkout_ticket(ticket).await?;
         if status != "OPEN" {
