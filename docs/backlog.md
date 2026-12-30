@@ -34,7 +34,7 @@ Check each listed dependency and the relevant gate before implementation. Record
 | OPS-06 | Flutter / OPS-03, OPS-04 | Assigned KDS, timers, ready/serve notifications; routing and reconnect latency. | TODO |
 | OPS-07 | Flutter+Rust / FND-04, OPS-03, OPS-04 | Printer setup/routing/queue/fencing/review; real slips and failure recovery. | TODO |
 | [FIN-02](qa/FIN-02.md) | Rust / FIN-01, CORE-03, OPS-02 | Checkout lock, atomic tenders/receipt/ledger, review of uncertain money; double-pay tests. | VERIFIED on independently cross-tested backend PR50 |
-| FIN-03 | Rust / FIN-02 | Full refund, shift ledger/reconciliation; immutable history and cap tests. | IN_PROGRESS (Codex isolated branch; see Issue #13 claim) |
+| FIN-03 | Rust / FIN-02 | Full refund, shift ledger/reconciliation; immutable history and cap tests. | REVIEW (separate draft [PR55](https://github.com/tay1862/pos-platform/pull/55); native tests pass, independent corrections outstanding; not integrated) |
 | FIN-04 | Flutter / FIN-02, FIN-03, OPS-05 | Checkout and receipt UI, change/recovery/shift; insufficient funds and unknown outcome handling. | TODO |
 | FIN-05 | Flutter+Rust / OPS-07, FIN-02, FIN-03 | Bill/receipt/refund/COPY templates; printing never rolls back payment. | TODO |
 | [MGT-01](qa/MGT-01-bulk-products.md) ([private media checkpoint](qa/MGT-01-media.md), [storage adapter](qa/MGT-01-media-storage.md), [media API](qa/MGT-01-media-api.md)) | Flutter+Rust / CORE-04, FND-02 | Back Office catalog, routes, bulk editing; changes sync to POS. | IN_PROGRESS (shared/branch bulk, bounded media preparation and authorized attachment backend slices; actual S3, independent review, UI and sync pending) |

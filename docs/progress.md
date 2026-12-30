@@ -6,11 +6,11 @@ The [Master Blueprint v1.0](blueprint/POS_Master_Blueprint_v1.0.md) is the appro
 
 Codex PR50 exact `22add1f9b07b4eebb847753c0a20dee4bac8a4d3`, tree `a6918cb9608a73f64763a8a840042a1e108f9219`, resolves the independently reproduced duplicate transfer recovery defect. Dot cross-tested exact source via fresh PostgreSQL17.12 full OPS, pinned contracts and strict Clippy; exact hosted Foundation and image CI 5/5. [Independent acceptance](https://github.com/tay1862/pos-platform/issues/13#issuecomment-8237813640). FIN-02 is VERIFIED on that backend source. FIN-03 is dependency-eligible and [Codex has claimed the isolated work](https://github.com/tay1862/pos-platform/issues/13#issuecomment-8237835424), not production. Unknown-outcome local FIN04 recovery and physical/release gates remain required.
 
-## Latest integrated backend checkpoint — 31 December 2026, 05:54 Laos
+## Latest integrated backend checkpoint — 31 December 2026, 06:47 Laos
 
-The most recent published integrated **code** candidate is [draft PR49](https://github.com/tay1862/pos-platform/pull/49), exact head `f763489730e7af83782db9d5e471a1bc35ab02b1`, tree `eef22606f0bca7a697d84ae7f63c685c70b0f903`. Its stacked ancestry retains the earlier accepted task sources. That does not make the latest combined tree independently approved. See [backend handoff and remaining gates](engineering/backend-handoff-dec31.md) for exact CI, review and required next work. The shared AI coordination is [Issue #13](https://github.com/tay1862/pos-platform/issues/13).
+The most recent published integrated **code** candidate is [draft PR56](https://github.com/tay1862/pos-platform/pull/56), exact head `e5df00464945f866ac56a7a043698bf0d704f152`, tree `bf0d78a18943abc63c554e4065ddd8ffb87f11f9`. It builds on PR52's actual tested integration of PR50/51, PR53 V1 module defaults, and PR54 catalog image policy. PR56 native CORE04 3/3 and OPS1/1, locked Rust48, fmt/Clippy/contracts passed; exact hosted CI remains pending. This is not independent approval of the whole integrated tree. Separate FIN-03 [PR55](https://github.com/tay1862/pos-platform/pull/55) has passed native cross-tests, but review corrections remain outstanding and it is not integrated. See [backend handoff and remaining gates](engineering/backend-handoff-dec31.md) and [Issue #13](https://github.com/tay1862/pos-platform/issues/13).
 
-Across development branches, 11/32 tasks are VERIFIED on their independently reviewed sources, 3/32 REVIEW, 3/32 IN_PROGRESS, and 15/32 TODO. Main remains at two independently verified foundational tasks at the last observed main checkpoint. All release gates remain open; no staging/production cutover, physical printer/device acceptance, or real-money test is claimed. The owner’s sequencing decision allows eligible software work while physical tests are consolidated; it is not a test waiver.
+Across development branches, 11/32 tasks are VERIFIED on their independently reviewed sources, 4/32 REVIEW, 2/32 IN_PROGRESS, and 15/32 TODO. Main remains at two independently verified foundational tasks at the last observed main checkpoint. All release gates remain open; no staging/production cutover, physical printer/device acceptance, or real-money test is claimed. The owner’s sequencing decision allows eligible software work while physical tests are consolidated; it is not a test waiver.
 
 ## GitHub and checked-out code
 
@@ -21,7 +21,7 @@ Across development branches, 11/32 tasks are VERIFIED on their independently rev
 | Verified development source | The independent reviewer approved CORE-02 at `ce4756dc3413d707df3e8cf50333a8ebb5f6c544`. All four Foundation CI jobs passed on that source, stacked on verified CORE-01. [CORE-02 PR](https://github.com/tay1862/pos-platform/pull/9) · [Foundation CI](https://github.com/tay1862/pos-platform/actions/runs/52210881555) |
 | Verified authorization | The independent reviewer approved CORE-03 at `360bf6d7b610df9ae7b516b3ec8c27d0c4b64946`. All four Foundation CI jobs passed. [CORE-03 PR](https://github.com/tay1862/pos-platform/pull/10) · [Foundation CI](https://github.com/tay1862/pos-platform/actions/runs/52258447381) |
 | Verified catalog | The independent reviewer approved CORE-04 at `fc6ca76b8524e51ff20e8cec82b654ff28501879`. All four Foundation CI jobs passed at `1b58f29fbc3e0ec55598105a4d37b2932c2cac0a`, which adds the QA documentation to that source. [CORE-04 PR](https://github.com/tay1862/pos-platform/pull/11) · [Foundation CI](https://github.com/tay1862/pos-platform/actions/runs/52309646876) |
-| Development task counts across branches | 11 VERIFIED, 3 REVIEW, 3 IN_PROGRESS and 15 TODO. Pending physical evidence keeps Gate A open. |
+| Development task counts across branches | 11 VERIFIED, 4 REVIEW, 2 IN_PROGRESS and 15 TODO. Pending physical evidence keeps Gate A open. |
 
 | Task | Development status | What has been demonstrated |
 |---|---|---|
@@ -39,8 +39,9 @@ Across development branches, 11/32 tasks are VERIFIED on their independently rev
 | OPS-03 | VERIFIED | Independent review accepted unit-to-station routing, scoped inbox, versioned transitions and PostgreSQL outbox after validating the shared approval lock order and the Staff handoff. [Evidence](qa/OPS-03.md) |
 | OPS-02 | VERIFIED on the reviewed backend source | Independent cross-test approved exact head 1cbafa7a26d396830144d43ffb921a6d9416d7a6, including PostgreSQL operations, exact quote conservation and rollback; hosted CI 4/4. [Evidence](qa/OPS-02.md) |
 | FIN-02 | VERIFIED on reviewed backend PR50 | Checkout/receipt and duplicate-transfer durable review independently checked via native actual PG and exact hosted CI; FIN04 local unknown-outcome integration pending. [Evidence](qa/FIN-02.md) |
+| FIN-03 | REVIEW, separate PR55 | Full refund/shift backend candidate passed native tests; independent corrections and exact hosted CI outstanding. No dependent task unlocked. |
 | MGT-01 and MGT-03 | IN_PROGRESS | Bulk catalog, private media, Owner business/store/employee/register/device settings, module metadata and audit metadata backend slices. UI, sync and remaining reviewed management policy still pending. |
-| Later tasks | TODO | Refunds, shift lifecycle, sync, printing and management follow their dependencies in the backlog. |
+| Later tasks | TODO | Sync, printing, reports, imports and release readiness follow dependency gates. |
 
 The development branches demonstrate the Lao-first gallery, synthetic local drafts, scoped backend identity and catalog, named tickets and the independently reviewed kitchen workflow. Payment, production sync to devices, printer dispatch and reporting remain scheduled in the backlog.
 

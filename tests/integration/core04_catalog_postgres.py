@@ -8,6 +8,7 @@ import tempfile
 
 import core01_postgres as core
 from core02_enrollment_postgres import dsn
+from staging_process_readiness import run_staging_process, run_worker_process
 
 
 def setup_catalog(db, offset, email):
@@ -196,11 +197,14 @@ def main():
         VALUES ({core.id_(701)},'CATALOG',true,'{{}}');""")
     device_login = f"core04_device_{core.SUFFIX}"
     owner_login = f"core04_owner_{core.SUFFIX}"
+    enrollment_login = f"core04_enrollment_{core.SUFFIX}"
     core.sql("postgres", f"""
         CREATE ROLE {device_login} LOGIN PASSWORD '{core.PASSWORD}';
         GRANT pos_device_auth TO {device_login} WITH INHERIT TRUE, SET FALSE;
         CREATE ROLE {owner_login} LOGIN PASSWORD '{core.PASSWORD}';
         GRANT pos_owner_auth TO {owner_login} WITH INHERIT TRUE, SET FALSE;
+        CREATE ROLE {enrollment_login} LOGIN PASSWORD '{core.PASSWORD}';
+        GRANT pos_owner_enrollment TO {enrollment_login} WITH INHERIT TRUE, SET FALSE;
     """)
     env = dict(
         os.environ,
@@ -213,6 +217,32 @@ def main():
         "cargo", "test", "--manifest-path", str(core.ROOT / "server/Cargo.toml"),
         "--locked", "-p", "pos-api", "--test", "core04_catalog", "--", "--ignored",
     ], env=env, check=True)
+    # Build and launch the real process, not the in-process Axum test router.
+    subprocess.run(["cargo", "build", "--manifest-path", str(core.ROOT / "server/Cargo.toml"),
+                    "--locked", "-p", "pos-api", "--bin", "pos-api",
+                    "-p", "pos-worker", "--bin", "pos-worker"], check=True)
+    target = Path(os.environ.get("CARGO_TARGET_DIR", core.ROOT / "server/target"))
+    run_staging_process(
+        (target / "debug/pos-api").resolve(),
+        health_dsn=dsn("pos_health", "pos_health", core.UPGRADE),
+        enrollment_dsn=dsn(enrollment_login, core.PASSWORD, core.UPGRADE),
+        owner_dsn=env["CORE04_OWNER_DSN"],
+        device_dsn=env["CORE04_DEVICE_DSN"],
+        runtime_dsn=env["CORE04_RUNTIME_DSN"],
+    )
+    # Existing fixture first store (701/703) has committed notifications
+    # after the Owner management tests. Start the real worker with its normal
+    # configured-store mechanism and observe the pending count drain.
+    tenant_id, store_id, owner_user_id, owner_id = map(core.id_, (701, 703, 710, 711))
+    scope = {"tenant_id": tenant_id.strip("'"), "store_id": store_id.strip("'"),
+             "membership_id": owner_id.strip("'"), "user_id": owner_user_id.strip("'")}
+    def pending_count():
+        return int(core.sql(core.UPGRADE, f"""SELECT count(*) FROM pos.outbox_events
+            WHERE (tenant_id,store_id)=({tenant_id},{store_id})
+            AND consumer='store_notifications' AND delivery_status='PENDING';"""))
+    run_worker_process((target / "debug/pos-worker").resolve(),
+                       worker_dsn=dsn(core.WORKER,core.PASSWORD,core.UPGRADE),
+                       scope=scope,pending_count=pending_count)
     print("PASS CORE-04 scoped PostgreSQL catalog reads, versioned management writes and historical order snapshots")
 
 
