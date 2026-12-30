@@ -335,6 +335,7 @@ pub struct TicketSummary {
     pub version: i64,
     pub opened_by: Uuid,
     pub opened_at: String,
+    pub last_changed_at: String,
     pub closed_at: Option<String>,
     pub merged_into_id: Option<Uuid>,
     pub round_count: i64,

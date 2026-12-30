@@ -153,7 +153,7 @@ async fn get_ticket(
 ) -> Result<Response, Failure> {
     let actor = state.read_actor(&headers).await?;
     let Path(ticket_id) = path.map_err(|_| AuthError::InvalidRequest)?;
-    let mut scope = state.auth.begin(actor).await?;
+    let mut scope = state.auth.begin_read_snapshot(actor).await?;
     let detail = scope.get_ticket(ticket_id).await?;
     scope.commit().await?;
     Ok(success(StatusCode::OK, Uuid::new_v4(), detail))

@@ -1,4 +1,4 @@
-use std::env;
+use std::{env, time::Duration};
 
 use argon2::{Argon2, password_hash::PasswordHasher};
 use axum::{
@@ -637,7 +637,7 @@ async fn named_tickets_atomic_rounds_concurrency_rename_replay_and_scope() {
     assert_eq!(conflict_body["error"]["code"], "DUPLICATE_TICKET_NAME");
 
     // Explicit allow_duplicate_name succeeds and disambiguates by short_id.
-    let dup_allowed_id = Uuid::new_v4();
+    let dup_allowed_id = Uuid::parse_str("22222222-2222-4222-8222-2222222201ac").unwrap();
     let dup_allowed = json!({
         "command_id": Uuid::new_v4(),
         "ticket_id": dup_allowed_id,
@@ -1318,7 +1318,186 @@ async fn named_tickets_atomic_rounds_concurrency_rename_replay_and_scope() {
     assert!(!page2_ids.contains(&next_cursor));
     assert!(!page2_ids.is_empty());
 
+    let current_catalog = expect_status(
+        send(
+            &app,
+            &staff_a,
+            Method::GET,
+            "/v1/catalog/snapshot",
+            None,
+            None,
+        )
+        .await,
+        StatusCode::OK,
+    );
+    let append_during_read = json!({
+        "command_id": Uuid::new_v4(),
+        "expected_version": 1,
+        "catalog_version": current_catalog["data"]["catalog_version"],
+        "items": [{
+            "product_id": counter,
+            "quantity": 1,
+            "expected_unit_price_lak": 10000,
+            "expected_route_version": current_catalog["data"]["routing_version"],
+            "modifier_option_ids": []
+        }]
+    });
+    assert_consistent_ticket_read(&app, &admin, &staff_a, dup_allowed_id, &append_during_read)
+        .await;
+
+    let latest_change: String = sqlx::query_scalar(
+        "SELECT to_char(committed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"')
+         FROM pos.store_event_stream
+         WHERE (tenant_id, store_id, aggregate_id) = ($1, $2, $3)
+         ORDER BY aggregate_version DESC, cursor DESC LIMIT 1",
+    )
+    .bind(tenant)
+    .bind(store_a)
+    .bind(dup_allowed_id)
+    .fetch_one(&admin)
+    .await
+    .unwrap();
+    let changed = expect_status(
+        send(
+            &app,
+            &staff_a,
+            Method::GET,
+            "/v1/tickets?query=%2301ac",
+            None,
+            None,
+        )
+        .await,
+        StatusCode::OK,
+    );
+    let first = &changed["data"]["tickets"][0];
+    assert_eq!(first["ticket_id"], dup_allowed_id.to_string());
+    assert_eq!(first["version"], 2);
+    assert_eq!(first["last_changed_at"], latest_change);
+
+    let colliding_id = Uuid::parse_str("33333333-3333-4333-8333-3333333301ac").unwrap();
+    let mut colliding_create = dup_allowed.clone();
+    colliding_create["command_id"] = json!(Uuid::new_v4());
+    colliding_create["ticket_id"] = json!(colliding_id);
+    colliding_create["catalog_version"] = current_catalog["data"]["catalog_version"].clone();
+    let collision = expect_status(
+        send(
+            &app,
+            &staff_a,
+            Method::POST,
+            "/v1/tickets",
+            Some(&colliding_create),
+            None,
+        )
+        .await,
+        StatusCode::CONFLICT,
+    );
+    assert_eq!(collision["error"]["code"], "DUPLICATE_TICKET_NAME");
+    assert_eq!(
+        collision["error"]["details"][0]["existing_short_id"],
+        "#01AC"
+    );
+
+    colliding_create["command_id"] = json!(Uuid::new_v4());
+    colliding_create["name"] = json!("Different Active Label");
+    expect_status(
+        send(
+            &app,
+            &staff_a,
+            Method::POST,
+            "/v1/tickets",
+            Some(&colliding_create),
+            None,
+        )
+        .await,
+        StatusCode::CREATED,
+    );
+    let colliding_rename = json!({
+        "command_id": Uuid::new_v4(),
+        "expected_version": 1,
+        "name": dup_allowed["name"],
+        "allow_duplicate_name": true
+    });
+    let rename_rejected = expect_status(
+        send(
+            &app,
+            &staff_a,
+            Method::POST,
+            &format!("/v1/tickets/{colliding_id}/rename"),
+            Some(&colliding_rename),
+            None,
+        )
+        .await,
+        StatusCode::CONFLICT,
+    );
+    assert_eq!(rename_rejected["error"]["code"], "DUPLICATE_TICKET_NAME");
+    println!("PASS list exposes the last committed ticket change and duplicate names disambiguate");
+
     println!(
         "PASS OPS-01 atomic tickets, concurrent appends, rename, replay, presets, immutability and scope"
     );
+}
+
+async fn assert_consistent_ticket_read(
+    app: &Router,
+    admin: &PgPool,
+    session: &Session,
+    ticket_id: Uuid,
+    append: &Value,
+) {
+    let mut gate = admin.begin().await.unwrap();
+    sqlx::query("LOCK TABLE pos.production_jobs IN ACCESS EXCLUSIVE MODE")
+        .execute(gate.as_mut())
+        .await
+        .unwrap();
+    let ticket_path = format!("/v1/tickets/{ticket_id}");
+    let rounds_path = format!("{ticket_path}/rounds");
+
+    let read = send(app, session, Method::GET, &ticket_path, None, None);
+    let write = async {
+        // Pause the reader at its first job-summary query. OPS-01 appends do not write jobs.
+        tokio::time::timeout(Duration::from_secs(10), async {
+            loop {
+                let reading: bool = sqlx::query_scalar(
+                    "SELECT EXISTS (
+                         SELECT 1 FROM pg_locks
+                         WHERE relation = 'pos.production_jobs'::regclass
+                           AND mode = 'AccessShareLock' AND NOT granted
+                     )",
+                )
+                .fetch_one(admin)
+                .await
+                .unwrap();
+                if reading {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("ticket read reached the production summary");
+        let response = tokio::time::timeout(
+            Duration::from_secs(10),
+            send(app, session, Method::POST, &rounds_path, Some(append), None),
+        )
+        .await
+        .expect("append completed while the detail read waited");
+        let committed = expect_status(response, StatusCode::OK);
+        assert_eq!(committed["data"]["ticket_version"], 2);
+        gate.rollback().await.unwrap();
+    };
+
+    let (response, ()) = tokio::join!(read, write);
+    let body = expect_status(response, StatusCode::OK);
+    let ticket = &body["data"];
+    let observed = (
+        ticket["version"].as_u64().unwrap(),
+        ticket["rounds"].as_array().unwrap().len(),
+        ticket["active_unit_count"].as_u64().unwrap(),
+        ticket["gross_total_lak"].as_u64().unwrap(),
+    );
+    assert!(
+        matches!(observed, (1, 1, 1, 10_000) | (2, 2, 2, 20_000)),
+        "mixed ticket snapshot (version, rounds, units, gross) {observed:?}"
+    );
+    println!("PASS ticket detail stays consistent across a concurrent append {observed:?}");
 }

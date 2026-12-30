@@ -163,9 +163,12 @@ impl StoreAuthorization<'_> {
         if exists {
             return Err(TicketError::VersionConflict);
         }
-        if !input.allow_duplicate_name {
-            self.ensure_no_duplicate_active_name(&name, None).await?;
-        }
+        self.ensure_disambiguated_active_name(
+            &name,
+            None,
+            input.allow_duplicate_name.then_some(input.ticket_id),
+        )
+        .await?;
 
         let (prepared, added_unit_count, added_total_lak) = self
             .prepare_order_lines(input.catalog_version, &items)
@@ -484,10 +487,12 @@ impl StoreAuthorization<'_> {
         if status != "OPEN" || current_version != input.expected_version {
             return Err(TicketError::VersionConflict);
         }
-        if !input.allow_duplicate_name {
-            self.ensure_no_duplicate_active_name(&name, Some(ticket_id))
-                .await?;
-        }
+        self.ensure_disambiguated_active_name(
+            &name,
+            Some(ticket_id),
+            input.allow_duplicate_name.then_some(ticket_id),
+        )
+        .await?;
 
         let next_version = current_version
             .checked_add(1)
@@ -616,6 +621,19 @@ impl StoreAuthorization<'_> {
                      'version', t.version,
                      'opened_by', t.opened_by,
                      'opened_at', to_char(t.opened_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"'),
+                     'last_changed_at', to_char(GREATEST(t.opened_at, t.closed_at, COALESCE(
+                         (
+                             SELECT e.committed_at FROM pos.store_event_stream e
+                             WHERE (e.tenant_id, e.store_id, e.aggregate_id) = (t.tenant_id, t.store_id, t.id)
+                               AND e.event_type LIKE 'ticket.%'
+                             ORDER BY e.aggregate_version DESC, e.cursor DESC LIMIT 1
+                         ),
+                         (
+                             SELECT MAX(a.created_at) FROM pos.audit_events a
+                             WHERE (a.tenant_id, a.store_id, a.target_type, a.target_id) =
+                                   (t.tenant_id, t.store_id, 'ticket', t.id)
+                         )
+                     )) AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"'),
                      'closed_at', CASE WHEN t.closed_at IS NOT NULL
                          THEN to_char(t.closed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"')
                      END,
@@ -1190,11 +1208,13 @@ impl StoreAuthorization<'_> {
         Ok(())
     }
 
-    async fn ensure_no_duplicate_active_name(
+    async fn ensure_disambiguated_active_name(
         &mut self,
         name: &str,
         exclude_ticket_id: Option<Uuid>,
+        allow_duplicate_for: Option<Uuid>,
     ) -> TicketResult<()> {
+        // The display code is the last four hexadecimal digits of the ticket UUID.
         let duplicate: Option<(Uuid, String)> = sqlx::query_as(
             "SELECT id, name
              FROM pos.tickets
@@ -1203,6 +1223,7 @@ impl StoreAuthorization<'_> {
                AND normalized_name = lower(btrim($3))
                AND status IN ('OPEN', 'CHECKOUT')
                AND ($4::uuid IS NULL OR id <> $4)
+               AND ($5::uuid IS NULL OR right(id::text, 4) = right($5::text, 4))
              ORDER BY opened_at ASC, id ASC
              LIMIT 1",
         )
@@ -1210,6 +1231,7 @@ impl StoreAuthorization<'_> {
         .bind(self.actor.store_id)
         .bind(name)
         .bind(exclude_ticket_id)
+        .bind(allow_duplicate_for)
         .fetch_optional(self.tx.as_mut())
         .await
         .map_err(unavailable)?;

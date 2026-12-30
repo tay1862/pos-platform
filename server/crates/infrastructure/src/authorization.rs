@@ -119,7 +119,24 @@ impl PgAuthorization {
     }
 
     pub async fn begin(&self, actor: StoreActor) -> Result<StoreAuthorization<'_>> {
-        let mut tx = self.pool.begin().await.map_err(unavailable)?;
+        let tx = self.pool.begin().await.map_err(unavailable)?;
+        Self::scope_transaction(tx, actor).await
+    }
+
+    /// Keeps authorization and the queries that assemble a read on one PostgreSQL snapshot.
+    pub async fn begin_read_snapshot(&self, actor: StoreActor) -> Result<StoreAuthorization<'_>> {
+        let tx = self
+            .pool
+            .begin_with("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY")
+            .await
+            .map_err(unavailable)?;
+        Self::scope_transaction(tx, actor).await
+    }
+
+    async fn scope_transaction<'a>(
+        mut tx: Transaction<'a, Postgres>,
+        actor: StoreActor,
+    ) -> Result<StoreAuthorization<'a>> {
         sqlx::query(
             "SELECT set_config('app.tenant_id', $1::uuid::text, true),
                     set_config('app.store_id', $2::uuid::text, true),

@@ -1933,6 +1933,7 @@ components:
         allow_duplicate_name:
           type: boolean
           default: false
+          description: Allow an existing active name when the short ID differs.
         catalog_version:
           type: integer
           minimum: 1
@@ -1980,6 +1981,7 @@ components:
         allow_duplicate_name:
           type: boolean
           default: false
+          description: Allow an existing active name when the short ID differs.
     CreateTicketPresetRequest:
       type: object
       additionalProperties: false
@@ -2153,7 +2155,7 @@ components:
           minimum: 1
     TicketSummary:
       type: object
-      required: [ticket_id, short_id, name, status, bill_requested, version, opened_by, opened_at, closed_at, merged_into_id, round_count, active_unit_count, gross_total_lak, production_summary]
+      required: [ticket_id, short_id, name, status, bill_requested, version, opened_by, opened_at, last_changed_at, closed_at, merged_into_id, round_count, active_unit_count, gross_total_lak, production_summary]
       properties:
         ticket_id:
           type: string
@@ -2174,6 +2176,9 @@ components:
           type: string
           format: uuid
         opened_at:
+          type: string
+          format: date-time
+        last_changed_at:
           type: string
           format: date-time
         closed_at:
