@@ -1163,7 +1163,7 @@ paths:
     put:
       operationId: editEmployeePermissions
       summary: Recent-MFA Owner replaces selected-store Staff overrides at expected authority epoch
-      description: Empty overrides restore defaults/inherited grants. Role-denied capabilities cannot be granted. Owner approval remains required where specified by the role matrix.
+      description: Empty overrides restore defaults/inherited grants in the selected store. Staff assigned to multiple stores can have different store overrides; changes advance the membership-wide authority epoch without changing other stores. Role-denied capabilities cannot be granted. Owner approval remains required where specified by the role matrix.
       security:
         - ownerWeb: []
       parameters:

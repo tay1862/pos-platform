@@ -1288,19 +1288,125 @@ async fn owner_catalog_commands_conflict_replay_scope_and_availability_controls(
         .await
         .unwrap();
     let multi_path = format!("{employee_path}/{member}/permissions");
+    let no_context: Option<i64> =
+        sqlx::query_scalar("SELECT pos_private.lock_owner_staff_permission_target($1)")
+            .bind(member)
+            .fetch_one(&owner_db)
+            .await
+            .unwrap();
+    assert!(no_context.is_none());
     let multi_view = expect_status(
         catalog_request(&app, &owner, Method::GET, &multi_path, None).await,
         StatusCode::OK,
     )["data"]
         .clone();
-    let multi_edit = json!({"command_id":Uuid::new_v4(),"expected_permission_epoch":multi_view["permission_epoch"],"overrides":[]});
-    expect_status(
+    owner_auth
+        .select_store(&owner_access, tenant, other_store, Uuid::new_v4())
+        .await
+        .unwrap();
+    let sibling_before = expect_status(
+        catalog_request(&app, &owner, Method::GET, &multi_path, None).await,
+        StatusCode::OK,
+    )["data"]
+        .clone();
+    owner_auth
+        .select_store(&owner_access, tenant, store, Uuid::new_v4())
+        .await
+        .unwrap();
+    let mut overrides = multi_view["overrides"].as_array().unwrap().clone();
+    overrides
+        .push(json!({"permission_key":"ticket.rename","allowed":false,"amount_limit_lak":null}));
+    let multi_edit = json!({"command_id":Uuid::new_v4(),"expected_permission_epoch":multi_view["permission_epoch"],"overrides":overrides});
+    let multi_changed = expect_status(
         catalog_request(&app, &owner, Method::PUT, &multi_path, Some(&multi_edit)).await,
-        StatusCode::CONFLICT,
+        StatusCode::OK,
+    )["data"]
+        .clone();
+    assert!(
+        multi_changed["permission_epoch"].as_i64().unwrap()
+            > multi_view["permission_epoch"].as_i64().unwrap()
     );
+    owner_auth
+        .select_store(&owner_access, tenant, other_store, Uuid::new_v4())
+        .await
+        .unwrap();
+    let sibling_after = expect_status(
+        catalog_request(&app, &owner, Method::GET, &multi_path, None).await,
+        StatusCode::OK,
+    )["data"]
+        .clone();
+    assert_eq!(sibling_after["overrides"], sibling_before["overrides"]);
+    assert_eq!(sibling_after["inherited"], sibling_before["inherited"]);
+    assert_eq!(
+        sibling_after["permission_epoch"],
+        multi_changed["permission_epoch"]
+    );
+    owner_auth
+        .select_store(&owner_access, tenant, store, Uuid::new_v4())
+        .await
+        .unwrap();
     let auth = PgAuthorization::connect(&env::var("CORE04_RUNTIME_DSN").unwrap())
         .await
         .unwrap();
+    let mut refreshed_grants = Vec::new();
+    for (grant, decision) in [
+        (&staff, Decision::PermissionDenied),
+        (&sibling, Decision::Allowed),
+    ] {
+        assert!(
+            device
+                .identify(&grant.access.expose_for_delivery())
+                .await
+                .is_err()
+        );
+        let fresh = device
+            .refresh(
+                &grant.refresh.expose_for_delivery(),
+                "192.0.2.89".parse().unwrap(),
+                Uuid::new_v4(),
+            )
+            .await
+            .unwrap();
+        let mut scope = auth
+            .begin(StoreActor::from_device(&fresh.identity).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(
+            scope
+                .check(Capability::TicketRename, Target::Store, None)
+                .await
+                .unwrap(),
+            decision
+        );
+        scope.commit().await.unwrap();
+        refreshed_grants.push(fresh);
+    }
+    let restore = json!({"command_id":Uuid::new_v4(),"expected_permission_epoch":multi_changed["permission_epoch"],"overrides":multi_view["overrides"]});
+    expect_status(
+        catalog_request(&app, &owner, Method::PUT, &multi_path, Some(&restore)).await,
+        StatusCode::OK,
+    );
+    let staff = device
+        .refresh(
+            &refreshed_grants[0].refresh.expose_for_delivery(),
+            "192.0.2.89".parse().unwrap(),
+            Uuid::new_v4(),
+        )
+        .await
+        .unwrap();
+    let sibling = device
+        .refresh(
+            &refreshed_grants[1].refresh.expose_for_delivery(),
+            "192.0.2.89".parse().unwrap(),
+            Uuid::new_v4(),
+        )
+        .await
+        .unwrap();
+    let staff_access = staff.access.expose_for_delivery();
+    let staff_session = Session::Native(&staff_access);
+    println!(
+        "PASS multi-store Staff selected-store override: both access epochs retire, fresh branch policies differ, sibling unchanged"
+    );
     let mut scoped = auth
         .begin(StoreActor::from_device(&native.identity).unwrap())
         .await
