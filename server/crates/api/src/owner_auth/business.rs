@@ -10,7 +10,7 @@ use axum::{
     routing::get,
 };
 use pos_application::authentication::AuthError;
-use pos_infrastructure::owner_auth::business::BusinessCreate;
+use pos_infrastructure::owner_auth::business::{BranchCreate, BusinessCreate};
 use serde::Deserialize;
 use uuid::Uuid;
 
@@ -19,7 +19,7 @@ use super::{Failure, SESSION_COOKIE, Sessions, check_command_id, check_origin, c
 pub(super) fn routes() -> Router<Sessions> {
     Router::new()
         .route("/v1/tenants", get(tenants).post(create))
-        .route("/v1/stores", get(stores))
+        .route("/v1/stores", get(stores).post(create_branch))
 }
 
 #[derive(Deserialize)]
@@ -83,6 +83,23 @@ async fn create(
     check_command_id(&headers, input.command_id)?;
     let request = Uuid::new_v4();
     let result = owner.create_owner_business(access, input, request).await?;
+    let mut response = success(request, result);
+    *response.status_mut() = StatusCode::CREATED;
+    Ok(response)
+}
+
+async fn create_branch(
+    State(state): State<Sessions>,
+    headers: HeaderMap,
+    input: Result<Json<BranchCreate>, JsonRejection>,
+) -> Result<Response, Failure> {
+    let owner = state.owner.ok_or(AuthError::Rejected)?;
+    check_origin(&headers, &owner, true)?;
+    let access = cookie(&headers, SESSION_COOKIE)?.ok_or(AuthError::Rejected)?;
+    let Json(input) = input.map_err(|_| AuthError::InvalidRequest)?;
+    check_command_id(&headers, input.command_id)?;
+    let request = Uuid::new_v4();
+    let result = owner.create_owner_branch(access, input, request).await?;
     let mut response = success(request, result);
     *response.status_mut() = StatusCode::CREATED;
     Ok(response)

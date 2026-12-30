@@ -202,16 +202,7 @@ impl PgOwnerAuth {
             .bind(request)
             .fetch_one(tx.as_mut())
             .await
-            .map_err(|error| {
-                match error.as_database_error().and_then(|e| e.code()).as_deref() {
-                    Some("42501") => AuthError::Forbidden,
-                    Some("P0401") => AuthError::ReauthenticationRequired,
-                    Some("22023") => AuthError::InvalidRequest,
-                    Some("23505") => AuthError::Conflict,
-                    Some("55000") => AuthError::RateLimited { retry_seconds: 900 },
-                    _ => unavailable(error),
-                }
-            })?;
+            .map_err(provision_error)?;
         tx.commit().await.map_err(unavailable)?;
         Ok(BusinessCreated {
             tenant_id,
@@ -220,5 +211,73 @@ impl PgOwnerAuth {
             register_id,
             receipt_series_id,
         })
+    }
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BranchCreate {
+    pub command_id: Uuid,
+    pub tenant_id: Uuid,
+    pub branch_name: String,
+    pub register_name: String,
+    pub timezone: String,
+    pub day_cutoff: String,
+}
+
+impl PgOwnerAuth {
+    pub async fn create_owner_branch(
+        &self,
+        access: &str,
+        input: BranchCreate,
+        request: Uuid,
+    ) -> Result<BusinessCreated> {
+        use pos_application::employees::normalize_name;
+        if input.command_id.is_nil()
+            || input.tenant_id.is_nil()
+            || input.timezone.is_empty()
+            || input.timezone.len() > 128
+            || input.timezone.chars().any(char::is_control)
+            || input.day_cutoff.len() != 5
+        {
+            return Err(AuthError::InvalidRequest);
+        }
+        let branch = normalize_name(&input.branch_name)?;
+        let register = normalize_name(&input.register_name)?;
+        let mut tx = self.business_transaction(access).await?;
+        let (tenant_id, store_id, membership_id, register_id, receipt_series_id) =
+            sqlx::query_as::<_, (Uuid, Uuid, Uuid, Uuid, Uuid)>(
+                "SELECT tenant_id,store_id,membership_id,register_id,receipt_series_id
+                 FROM pos_private.provision_owner_branch($1,$2,$3,$4,$5,$6,$7)",
+            )
+            .bind(input.command_id)
+            .bind(input.tenant_id)
+            .bind(branch)
+            .bind(register)
+            .bind(input.timezone)
+            .bind(input.day_cutoff)
+            .bind(request)
+            .fetch_one(tx.as_mut())
+            .await
+            .map_err(provision_error)?;
+        tx.commit().await.map_err(unavailable)?;
+        Ok(BusinessCreated {
+            tenant_id,
+            store_id,
+            membership_id,
+            register_id,
+            receipt_series_id,
+        })
+    }
+}
+
+fn provision_error(error: sqlx::Error) -> AuthError {
+    match error.as_database_error().and_then(|e| e.code()).as_deref() {
+        Some("42501") => AuthError::Forbidden,
+        Some("P0401") => AuthError::ReauthenticationRequired,
+        Some("22023") => AuthError::InvalidRequest,
+        Some("23505") => AuthError::Conflict,
+        Some("55000") => AuthError::RateLimited { retry_seconds: 900 },
+        _ => unavailable(error),
     }
 }
