@@ -546,15 +546,36 @@ async fn owner_catalog_commands_conflict_replay_scope_and_availability_controls(
         .unwrap();
     // Module metadata is selected-tenant Owner-only, not inferred permission.
     let modules_path = "/v1/modules";
-    let empty = expect_status(
+    let baseline = expect_status(
         catalog_request(&app, &owner, Method::GET, modules_path, None).await,
         StatusCode::OK,
     );
-    assert_eq!(empty["data"], json!({"items":[],"next_after":null}));
+    let expected_modules = pos_application::entitlements::V1Module::ALL
+        .map(|m| json!({"module_key":m.key(),"enabled":true,"limits":{}}));
+    assert_eq!(
+        baseline["data"],
+        json!({"items":expected_modules,"next_after":null})
+    );
+    // Exact initial provisioning replay must not make or alter any module rows.
+    let seeded: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM pos.tenant_modules WHERE tenant_id=$1 AND enabled AND limits='{}'",
+    )
+    .bind(new_tenant)
+    .fetch_one(&admin)
+    .await
+    .unwrap();
+    assert_eq!(seeded, 9);
     sqlx::query("INSERT INTO pos.tenant_modules(tenant_id,module_key,enabled,limits) VALUES ($1,'qa-a',true,'{}'),($1,'qa-b',false,'{}'),($2,'qa-other',true,'{}')")
        .bind(new_tenant).bind(tenant).execute(&admin).await.unwrap();
     let first = expect_status(
-        catalog_request(&app, &owner, Method::GET, "/v1/modules?limit=1", None).await,
+        catalog_request(
+            &app,
+            &owner,
+            Method::GET,
+            "/v1/modules?limit=1&after=SYNC",
+            None,
+        )
+        .await,
         StatusCode::OK,
     );
     assert_eq!(

@@ -131,6 +131,11 @@ def main():
     core.sql(core.CLEAN, f"""INSERT INTO pos.tax_profiles
         (tenant_id,id,name,rate_bps,inclusive,rounding_policy)
         VALUES ({legacy_tenant},{legacy_id},'Retained invalid QA',10001,false,'unknown_policy');""")
+    # Retained explicit baseline-disabled/limits and unknown keys must survive
+    # the seed backfill; absent defaults are initialized without a paid tier.
+    core.sql(core.CLEAN, f"""INSERT INTO pos.tenant_modules(tenant_id,module_key,enabled,limits)
+        VALUES ({legacy_tenant},'CATALOG',false,'{{"review_required":true}}'),
+               ({legacy_tenant},'qa-legacy',false,'{{}}');""")
     verify_catalog_amount_bounds(migrations)
     core.value(core.CLEAN, f"""SELECT rate_bps || ':' || rounding_policy FROM pos.tax_profiles
         WHERE (tenant_id,id)=({legacy_tenant},{legacy_id});""", "10001:unknown_policy")
@@ -164,6 +169,13 @@ def main():
     print("PASS release audit fails closed for direct restricted login, including caller without ON_ERROR_STOP", flush=True)
     print("PASS read-only tax readiness audit flags retained incomplete historical tax snapshot without modifying it", flush=True)
     core.migrate(core.UPGRADE, migrations)
+    core.value(core.CLEAN, f"""SELECT enabled::text || ':' || limits::text FROM pos.tenant_modules
+        WHERE tenant_id={legacy_tenant} AND module_key='CATALOG';""", 'false:{"review_required": true}')
+    core.value(core.CLEAN, f"""SELECT count(*) FROM pos.tenant_modules WHERE tenant_id={legacy_tenant};""", 10)
+    core.value(core.CLEAN, """SELECT count(*) FROM pg_policies WHERE policyname LIKE 'v1_module_backfill_%';""", 0)
+    core.value(core.CLEAN, "SELECT has_table_privilege('pos_runtime','pos.tenant_modules','INSERT');", "f")
+    core.value(core.CLEAN, "SELECT has_table_privilege('pos_owner_auth','pos.tenant_modules','INSERT');", "f")
+    print("PASS V1 baseline seed preserved explicit legacy rows, removed temporary policy and no runtime write",flush=True)
     core.value(core.UPGRADE, "SELECT id FROM public.fnd01_upgrade_marker;", 17)
     core.value(core.UPGRADE, f"""
         SELECT catalog_version || ':' || routing_version
