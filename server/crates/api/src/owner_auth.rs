@@ -33,6 +33,8 @@ use crate::{ErrorData, ErrorResponse, auth_peer::AuthClientIp};
 pub(crate) const SESSION_COOKIE: &str = "__Host-pos-owner";
 const REFRESH_COOKIE: &str = "__Host-pos-owner-refresh";
 
+mod employees;
+
 #[derive(Clone)]
 struct OwnerRoutes<Mail> {
     auth: PgOwnerAuth,
@@ -77,6 +79,7 @@ pub fn sessions(device: Option<PgDeviceAuth>, owner: Option<PgOwnerAuth>) -> Rou
         .route("/v1/auth/pin/reset", post(reset_employee_pin))
         .route("/v1/devices", get(list_devices))
         .route("/v1/devices/{id}/revoke", post(revoke_device))
+        .merge(employees::routes())
         .layer(DefaultBodyLimit::max(4096))
         .with_state(Sessions { device, owner })
 }

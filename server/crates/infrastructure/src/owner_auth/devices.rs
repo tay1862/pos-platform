@@ -7,6 +7,8 @@ use uuid::Uuid;
 
 use super::{PgOwnerAuth, lock_family, unavailable};
 
+mod employees;
+
 pub const ACTIVATION_SECONDS: i32 = 900;
 pub const MAX_DEVICES_PAGE: u16 = 100;
 

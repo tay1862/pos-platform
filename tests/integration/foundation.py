@@ -45,6 +45,17 @@ def check_contracts(openapi):
         validate_response(openapi, path, status, example, expected)
     print("PASS OpenAPI 3.1 and 3 response examples", flush=True)
 
+    employee = Draft202012Validator({"$ref":"#/components/schemas/EmployeeCreate","components":openapi["components"]},
+                                    format_checker=FormatChecker())
+    example_employee = {"id":"a72e4985-b34c-4a94-932d-e87228ec3191",
+        "command_id":"158e72f4-54ce-4176-9436-f80a63830d81","display_name":"QA employee","role":"STAFF"}
+    employee.validate(example_employee)
+    employee.validate({**example_employee,"role":"KITCHEN"})
+    for invalid in ({**example_employee,"role":"OWNER"},{**example_employee,"user_id":example_employee["id"]},
+                    {**example_employee,"display_name":""}):
+        if employee.is_valid(invalid): raise AssertionError("Employee create accepted invalid role/identity/name")
+    print("PASS employee Staff/Kitchen contracts and 3 invalid variants",flush=True)
+
     schema = json.loads(EVENT_FILE.read_text())
     Draft202012Validator.check_schema(schema)
     validator = Draft202012Validator(schema, format_checker=FormatChecker())
