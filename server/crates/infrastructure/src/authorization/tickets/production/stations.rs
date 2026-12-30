@@ -230,11 +230,15 @@ impl StoreAuthorization<'_> {
             .await
             .map_err(unavailable)?;
         self.lock_station_version(id, expected).await?;
+        for member in &members {
+            sqlx::query("SELECT pg_advisory_xact_lock_shared(hashtextextended($1::uuid::text||':'||$2::uuid::text,202612310035))")
+                .bind(self.actor.tenant_id).bind(member).execute(self.tx.as_mut()).await.map_err(unavailable)?;
+        }
         let valid_members: i64 = sqlx::query_scalar(
             "SELECT count(*) FROM pos.store_memberships s
              JOIN pos.memberships m ON (m.tenant_id,m.id) = (s.tenant_id,s.membership_id)
              WHERE (s.tenant_id,s.store_id) = ($1,$2) AND m.id = ANY($3::uuid[])
-               AND m.status = 'ACTIVE' AND m.role = 'KITCHEN'",
+               AND s.active AND m.status = 'ACTIVE' AND m.role = 'KITCHEN'",
         )
         .bind(self.actor.tenant_id)
         .bind(self.actor.store_id)

@@ -65,6 +65,12 @@ def check_contracts(openapi):
     assert not employee_edit.is_valid({**transition,"role":"OWNER"})
     print("PASS optional Staff/Kitchen role transition contract; Owner rejected",flush=True)
 
+    scoped_edit={**transition,"affected_store_ids":[example_employee["id"]]}
+    employee_edit.validate(scoped_edit)
+    assert not employee_edit.is_valid({**scoped_edit,"affected_store_ids":[]})
+    assert not employee_edit.is_valid({**scoped_edit,"affected_store_ids":[example_employee["id"],example_employee["id"]]})
+    print("PASS explicit active-store employee edit contract; invalid empty/duplicate scope rejected",flush=True)
+
     invitation=Draft202012Validator({"$ref":"#/components/schemas/OwnerInvitationIssue","components":openapi["components"]},
                                    format_checker=FormatChecker())
     invitation.validate({"email":"qa-owner@example.test"})
@@ -76,6 +82,16 @@ def check_contracts(openapi):
     assert not accept.is_valid({"code":"A"*4,"display_name":"QA co-owner"})
     assert not accept.is_valid({"code":"A"*43,"display_name":"QA co-owner","tenant_id":example_employee["id"]})
     print("PASS owner invitation contracts; invalid recipient/code and caller-provided privilege fields rejected",flush=True)
+
+    assignment=Draft202012Validator({"$ref":"#/components/schemas/EmployeeStoreAssignmentEdit","components":openapi["components"]},
+                                    format_checker=FormatChecker())
+    assignment_body={"command_id":example_employee["command_id"],"expected_version":0,"active":True}
+    assignment.validate(assignment_body)
+    assignment.validate({**assignment_body,"expected_version":1,"active":False})
+    for invalid in ({**assignment_body,"role":"OWNER"},{**assignment_body,"expected_version":-1},
+                    {**assignment_body,"active":"true"}):
+        assert not assignment.is_valid(invalid)
+    print("PASS branch assignment lifecycle contract and 3 invalid variants",flush=True)
 
     permissions=Draft202012Validator(
         {"$ref":"#/components/schemas/EmployeePermissionsEdit","components":openapi["components"]},

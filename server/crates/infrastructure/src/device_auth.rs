@@ -135,7 +135,7 @@ impl PgDeviceAuth {
              JOIN pos.stores st ON (st.tenant_id, st.id) = (c.tenant_id, c.store_id)
              JOIN pos.store_memberships sm ON (sm.tenant_id, sm.store_id, sm.membership_id) =
                     (c.tenant_id, c.store_id, c.membership_id)
-             WHERE c.token_hash = $1 AND c.used_at IS NULL AND c.expires_at > now()
+             WHERE c.token_hash = $1 AND c.used_at IS NULL AND c.expires_at > clock_timestamp() AND sm.active
              AND u.status = 'ACTIVE' AND t.status = 'ACTIVE' AND st.status = 'ACTIVE'
              AND m.status = 'ACTIVE' AND m.role IN ('STAFF', 'KITCHEN')
              FOR UPDATE OF c",
@@ -471,7 +471,7 @@ async fn active_session(
          JOIN pos.store_memberships sm ON (sm.tenant_id, sm.store_id, sm.membership_id) =
             (ds.tenant_id, ds.store_id, ds.membership_id)
          WHERE (($2 AND ds.refresh_token_hash = $1) OR (NOT $2 AND ds.access_token_hash = $1))
-             AND ds.revoked_at IS NULL AND ds.expires_at > now()
+             AND ds.revoked_at IS NULL AND ds.expires_at > now() AND sm.active
              AND ds.issued_auth_version >= m.session_epoch_floor
              AND ($2 OR ds.issued_auth_version = m.auth_version) AND d.status = 'ACTIVE'
              AND u.status = 'ACTIVE' AND t.status = 'ACTIVE' AND st.status = 'ACTIVE'

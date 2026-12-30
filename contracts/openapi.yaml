@@ -1092,8 +1092,8 @@ paths:
   /v1/employees/{id}:
     patch:
       operationId: editEmployee
-      summary: Rename, enable/disable or change an eligible single-store Staff/Kitchen membership at expected version
-      description: No deletion or Owner role escalation. Staff/Kitchen role transitions require an already INACTIVE membership, unchanged name/status and no retained permission or station assignments. Enable separately after role change. Multi-store global membership changes require explicit full-scope workflow.
+      summary: Rename or enable/disable Staff/Kitchen with exact active store scope; change role only when eligible single-store
+      description: No deletion or Owner role escalation. Staff/Kitchen role transitions require an already INACTIVE membership, unchanged name/status and no retained permission or station assignments. Enable separately after role change. Global multi-store name/status changes require affected_store_ids equal to every current active assignment and Owner authority in each. Disabling expires unused activation codes and retires old sessions; history is retained.
       security:
         - ownerWeb: []
       parameters:
@@ -1170,6 +1170,78 @@ paths:
         '409': { $ref: '#/components/responses/CatalogError' }
         '422': { $ref: '#/components/responses/CatalogError' }
         '503': { $ref: '#/components/responses/CatalogError' }
+  /v1/employees/{id}/stores:
+    get:
+      operationId: listEmployeeStoreAssignments
+      summary: Owner reads assigned/unassigned branches they can manage for a scoped employee
+      security:
+        - ownerWeb: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: {type: string, format: uuid}
+        - name: after
+          in: query
+          schema: {type: string, format: uuid}
+        - name: limit
+          in: query
+          schema: {type: integer, minimum: 1, maximum: 100, default: 50}
+      responses:
+        '200':
+          description: Stable selected-Owner branch page; version 0 indicates no assignment.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [request_id,data]
+                properties:
+                  request_id: {type: string,format: uuid}
+                  data:
+                    type: object
+                    required: [items,next_after]
+                    properties:
+                      items:
+                        type: array
+                        maxItems: 100
+                        items: {$ref: '#/components/schemas/EmployeeStoreAssignment'}
+                      next_after: {type: [string,'null'], format: uuid}
+        default: {$ref: '#/components/responses/CatalogError'}
+  /v1/employees/{id}/stores/{store}:
+    put:
+      operationId: changeEmployeeStoreAssignment
+      summary: Recent-MFA Owner adds, deactivates or reactivates a Staff/Kitchen branch assignment
+      description: Owner authority in source and target branch required; active target grants/station membership and unresolved checkout must be cleared before deactivation. Historical assignment retained; target devices/sessions and unused activation codes revoked. Other branches keep their grants and may refresh authority. Reactivation never resurrects revoked access. No Owner assignment changes.
+      security:
+        - ownerWeb: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: {type: string,format: uuid}
+        - name: store
+          in: path
+          required: true
+          schema: {type: string,format: uuid}
+        - $ref: '#/components/parameters/OwnerOrigin'
+        - $ref: '#/components/parameters/ApprovalIdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/EmployeeStoreAssignmentEdit'}
+      responses:
+        '200':
+          description: Committed assignment or exact replay.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [request_id,data]
+                properties:
+                  request_id: {type: string,format: uuid}
+                  data: {$ref: '#/components/schemas/EmployeeStoreAssignment'}
+        default: {$ref: '#/components/responses/CatalogError'}
   /v1/categories:
     get:
       operationId: listCategorySettings
@@ -2523,6 +2595,23 @@ components:
       properties:
         code: {type: string, minLength: 43, maxLength: 43}
         display_name: {type: string, minLength: 1, maxLength: 120}
+    EmployeeStoreAssignment:
+      type: object
+      additionalProperties: false
+      required: [store_id,store_name,active,version]
+      properties:
+        store_id: {type: string,format: uuid}
+        store_name: {type: string}
+        active: {type: boolean}
+        version: {type: integer,minimum: 0,maximum: 9007199254740991}
+    EmployeeStoreAssignmentEdit:
+      type: object
+      additionalProperties: false
+      required: [command_id,expected_version,active]
+      properties:
+        command_id: {type: string,format: uuid}
+        expected_version: {type: integer,minimum: 0,maximum: 9007199254740990}
+        active: {type: boolean}
     EmployeePermission:
       type: object
       additionalProperties: false
@@ -2598,7 +2687,14 @@ components:
         expected_version: { type: integer, minimum: 1, maximum: 9007199254740991 }
         display_name: { type: string, minLength: 1, maxLength: 120 }
         status: { enum: [ACTIVE, INACTIVE] }
-        role: { enum: [STAFF, KITCHEN], description: Optional role transition while already inactive. }
+        role: { enum: [STAFF, KITCHEN], description: Optional role transition while already inactive and single-store. }
+        affected_store_ids:
+          description: Explicit complete active store assignment set required for global multi-store name/status changes.
+          type: array
+          minItems: 1
+          maxItems: 100
+          uniqueItems: true
+          items: {type: string, format: uuid}
     EmployeeView:
       type: object
       required: [id, display_name, role, status, version]
