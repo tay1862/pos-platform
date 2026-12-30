@@ -75,6 +75,7 @@ pub enum EmployeeError {
     VersionConflict,
     MultiStore,
     Ineligible,
+    AssignmentBlocked,
 }
 impl From<AuthError> for EmployeeError {
     fn from(error: AuthError) -> Self {
@@ -141,6 +142,27 @@ pub fn normalize_permissions(
     }
     Ok(overrides)
 }
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+pub struct EmployeeStoreAssignment {
+    pub store_id: Uuid,
+    pub store_name: String,
+    pub active: bool,
+    pub version: i64,
+}
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct EmployeeStoreAssignmentEdit {
+    pub command_id: Uuid,
+    pub expected_version: i64,
+    pub active: bool,
+}
+
+#[derive(Debug, Serialize)]
+pub struct EmployeeStoreAssignmentPage {
+    pub items: Vec<EmployeeStoreAssignment>,
+    pub next_after: Option<Uuid>,
+}
+
 #[cfg(test)]
 mod permission_tests {
     use super::*;
