@@ -1,0 +1,551 @@
+OPS-01 independent review and correction validation
+Original handoff 5291c16d4ca6c0eb1e219969fdca2aa2238b7c49
+Correction source a9d0202c9b59c2bea2a1dce59fc70cc759aa2a7e
+
+Concurrent detail-read regression on the original source
+Source commit 5291c16d4ca6c0eb1e219969fdca2aa2238b7c49
+pg_ctl (PostgreSQL) 17.12 (Debian 17.12-1.pgdg13+1)
+sqlx-cli 0.9.1
+PASS migration 024 blocks unsafe retained order_lines.unit_price without recording version
+PASS migration 024 cleanly upgrades from 022 and defaults ticket_name_presets.version = 1
+   Compiling pos-application v0.1.0 (/workspace/pos-platform-ops-fix/server/crates/application)
+   Compiling pos-infrastructure v0.1.0 (/workspace/pos-platform-ops-fix/server/crates/infrastructure)
+   Compiling pos-api v0.1.0 (/workspace/pos-platform-ops-fix/server/crates/api)
+    Finished `test` profile [unoptimized] target(s) in 20.42s
+     Running tests/ops01_tickets.rs (/workspace/scratch/pos-continuation/cargo-target/debug/build/pos-api/7101433423b98c48/out/ops01_tickets-7101433423b98c48)
+
+running 1 test
+test named_tickets_atomic_rounds_concurrency_rename_replay_and_scope ... FAILED
+
+failures:
+
+---- named_tickets_atomic_rounds_concurrency_rename_replay_and_scope stdout ----
+
+thread 'named_tickets_atomic_rounds_concurrency_rename_replay_and_scope' (14031) panicked at crates/api/tests/ops01_tickets.rs:1411:5:
+mixed ticket snapshot (version, rounds, units, gross) (1, 2, 2, 20000)
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    named_tickets_atomic_rounds_concurrency_rename_replay_and_scope
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 7.61s
+
+error: test failed, to rerun pass `-p pos-api --test ops01_tickets`
+Traceback (most recent call last):
+  File "/workspace/pos-platform-ops-fix/tests/integration/ops01_tickets_postgres.py", line 176, in <module>
+    main()
+  File "/workspace/pos-platform-ops-fix/tests/integration/ops01_tickets_postgres.py", line 168, in main
+    subprocess.run([
+  File "/opt/codex/runtimes/codex-primary-runtime/dependencies/python/lib/python3.12/subprocess.py", line 571, in run
+    raise CalledProcessError(retcode, process.args,
+subprocess.CalledProcessError: Command '['cargo', 'test', '--manifest-path', '/workspace/pos-platform-ops-fix/server/Cargo.toml', '--locked', '-p', 'pos-api', '--test', 'ops01_tickets', '--', '--ignored']' returned non-zero exit status 101.
+
+Locked Rust validation of the correction
+Correction commit a9d0202c9b59c2bea2a1dce59fc70cc759aa2a7e
+Tree 5d29f8eb92ff6825becb0b49012eeda4903a36a7
+cargo 1.101.0 (6b5fa4792 2026-12-16)
+
+Command cargo fmt --manifest-path server/Cargo.toml --all -- --check
+PASS command
+
+Command cargo clippy --manifest-path server/Cargo.toml --workspace --all-targets --locked -- -D warnings
+    Checking pos-application v0.1.0 (/workspace/pos-platform-ops-fix/server/crates/application)
+    Checking pos-worker v0.1.0 (/workspace/pos-platform-ops-fix/server/crates/worker)
+    Checking pos-infrastructure v0.1.0 (/workspace/pos-platform-ops-fix/server/crates/infrastructure)
+    Checking pos-domain v0.1.0 (/workspace/pos-platform-ops-fix/server/crates/domain)
+    Checking pos-api v0.1.0 (/workspace/pos-platform-ops-fix/server/crates/api)
+    Finished `dev` profile [unoptimized] target(s) in 9.30s
+PASS command
+
+Command cargo test --manifest-path server/Cargo.toml --workspace --locked
+   Compiling pos-infrastructure v0.1.0 (/workspace/pos-platform-ops-fix/server/crates/infrastructure)
+   Compiling pos-worker v0.1.0 (/workspace/pos-platform-ops-fix/server/crates/worker)
+   Compiling pos-domain v0.1.0 (/workspace/pos-platform-ops-fix/server/crates/domain)
+   Compiling pos-api v0.1.0 (/workspace/pos-platform-ops-fix/server/crates/api)
+   Compiling pos-application v0.1.0 (/workspace/pos-platform-ops-fix/server/crates/application)
+    Finished `test` profile [unoptimized] target(s) in 27.94s
+     Running unittests src/lib.rs (/workspace/scratch/pos-continuation/cargo-target/debug/build/pos-api/5c9030a94f53a71d/out/pos_api-5c9030a94f53a71d)
+
+running 4 tests
+test auth_peer::tests::a_trusted_proxy_cannot_fall_back_to_a_shared_or_ambiguous_address ... ok
+test auth_peer::tests::a_trusted_proxy_supplies_a_single_canonical_client_address ... ok
+test auth_peer::tests::forwarding_headers_do_not_change_an_untrusted_peer_address ... ok
+test tests::liveness_does_not_require_a_database_connection ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running unittests src/main.rs (/workspace/scratch/pos-continuation/cargo-target/debug/build/pos-api/33a549324a6795d0/out/pos_api-33a549324a6795d0)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/core03_authorization.rs (/workspace/scratch/pos-continuation/cargo-target/debug/build/pos-api/1741d494f16bded1/out/core03_authorization-1741d494f16bded1)
+
+running 3 tests
+test approval_rechecks_locked_amount_details_and_authority_after_waits ... ignored, requires disposable PostgreSQL roles from core03_authorization_postgres.py
+test current_staff_grants_kitchen_scope_and_permission_epoch ... ignored, requires disposable PostgreSQL roles from core03_authorization_postgres.py
+test exact_started_cancellation_approval_checks_scope_mfa_versions_expiry_and_single_use ... ignored, requires disposable PostgreSQL roles from core03_authorization_postgres.py
+
+test result: ok. 0 passed; 0 failed; 3 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/core04_catalog.rs (/workspace/scratch/pos-continuation/cargo-target/debug/build/pos-api/98f8d7bda785a246/out/core04_catalog-98f8d7bda785a246)
+
+running 2 tests
+test authorized_sales_catalog_and_historical_price_snapshot ... ignored, requires disposable PostgreSQL from core04_catalog_postgres.py
+test owner_catalog_commands_conflict_replay_scope_and_availability_controls ... ignored, requires disposable PostgreSQL from core04_catalog_postgres.py
+
+test result: ok. 0 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/device_auth.rs (/workspace/scratch/pos-continuation/cargo-target/debug/build/pos-api/01bae300d55304da/out/device_auth-01bae300d55304da)
+
+running 2 tests
+test native_device_pin_activation_rotation_and_revocation ... ignored, requires a disposable PostgreSQL database from core02_enrollment_postgres.py
+test pin_verification_limits_are_independent_by_device_and_peer_and_shared_by_membership ... ignored, requires a disposable PostgreSQL database from core02_enrollment_postgres.py
+
+test result: ok. 0 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/ops01_tickets.rs (/workspace/scratch/pos-continuation/cargo-target/debug/build/pos-api/7101433423b98c48/out/ops01_tickets-7101433423b98c48)
+
+running 1 test
+test named_tickets_atomic_rounds_concurrency_rename_replay_and_scope ... ignored, requires disposable PostgreSQL from ops01_tickets_postgres.py
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/owner_auth.rs (/workspace/scratch/pos-continuation/cargo-target/debug/build/pos-api/fbdfd78cbe15f92f/out/owner_auth-fbdfd78cbe15f92f)
+
+running 2 tests
+test auth_startup_rejects_mixed_roles_and_direct_sensitive_column_grants ... ignored, requires disposable real PostgreSQL roles from core02_enrollment_postgres.py
+test owner_passkey_sessions_devices_and_two_proof_recovery ... ignored, requires disposable real PostgreSQL roles from core02_enrollment_postgres.py
+
+test result: ok. 0 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/owner_browser.rs (/workspace/scratch/pos-continuation/cargo-target/debug/build/pos-api/70ee0254b2ebc6fe/out/owner_browser-70ee0254b2ebc6fe)
+
+running 1 test
+test owner_passkeys_and_session_cookies_work_in_chromium ... ignored, requires Chromium, Node and disposable PostgreSQL; use core02_enrollment_postgres.py --browser
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/owner_enrollment.rs (/workspace/scratch/pos-continuation/cargo-target/debug/build/pos-api/fada6b5570c3389e/out/owner_enrollment-fada6b5570c3389e)
+
+running 1 test
+test owner_email_proof_is_expiring_one_time_and_never_grants_a_session ... ignored, requires two disposable PostgreSQL logins provisioned by core02_enrollment_postgres.py
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (/workspace/scratch/pos-continuation/cargo-target/debug/build/pos-application/e0c66d506fc53e89/out/pos_application-e0c66d506fc53e89)
+
+running 12 tests
+test authentication::tests::opaque_token_roundtrip_keeps_only_a_stable_digest ... ok
+test approval::tests::approval_hash_binds_target_version_reason_and_job_versions ... ok
+test authorization::tests::amounts_and_station_dispatch_remain_bound_to_the_requested_operation ... ok
+test device_auth::tests::rejects_common_pin_sequences_and_non_ascii_digits ... ok
+test authorization::tests::blueprint_roles_and_default_permissions ... ok
+test owner_enrollment::tests::proof_accepts_only_canonical_256_bit_url_safe_tokens ... ok
+test owner_enrollment::tests::canonicalizes_a_single_address_and_rejects_header_injection ... ok
+test tickets::tests::checked_lak_math_guards_safe_integer_bounds ... ok
+test tickets::tests::item_note_trims_blank_and_enforces_bounds ... ok
+test tickets::tests::round_validation_enforces_item_unit_and_modifier_bounds ... ok
+test tickets::tests::short_id_uses_last_two_uuid_bytes_uppercase ... ok
+test tickets::tests::ticket_name_accepts_lao_text_and_rejects_invalid_labels ... ok
+
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (/workspace/scratch/pos-continuation/cargo-target/debug/build/pos-domain/49402c499b126c19/out/pos_domain-49402c499b126c19)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (/workspace/scratch/pos-continuation/cargo-target/debug/build/pos-infrastructure/ee3ca4bfc6108ffb/out/pos_infrastructure-ee3ca4bfc6108ffb)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (/workspace/scratch/pos-continuation/cargo-target/debug/build/pos-worker/9299b52344cfbe14/out/pos_worker-9299b52344cfbe14)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests pos_api
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests pos_application
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests pos_domain
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests pos_infrastructure
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests pos_worker
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+PASS command
+
+Command cargo build --manifest-path server/Cargo.toml --workspace --locked
+   Compiling pos-application v0.1.0 (/workspace/pos-platform-ops-fix/server/crates/application)
+   Compiling pos-infrastructure v0.1.0 (/workspace/pos-platform-ops-fix/server/crates/infrastructure)
+   Compiling pos-api v0.1.0 (/workspace/pos-platform-ops-fix/server/crates/api)
+    Finished `dev` profile [unoptimized] target(s) in 17.72s
+PASS command
+
+OpenAPI, event fixtures and Git checks
+Correction commit a9d0202c9b59c2bea2a1dce59fc70cc759aa2a7e
+PASS OpenAPI 3.1 and 3 response examples
+PASS event envelope schema, 5 valid fixtures and 12 invalid fixtures
+PASS actionlint, Git, unchanged Blueprint, lockfile, migrations and event schema
+
+OPS-01 ticket operations and regression on disposable PostgreSQL 17.12
+Running ops01_tickets_postgres.py
+Source commit a9d0202c9b59c2bea2a1dce59fc70cc759aa2a7e
+pg_ctl (PostgreSQL) 17.12 (Debian 17.12-1.pgdg13+1)
+sqlx-cli 0.9.1
+PASS migration 024 blocks unsafe retained order_lines.unit_price without recording version
+PASS migration 024 cleanly upgrades from 022 and defaults ticket_name_presets.version = 1
+    Finished `test` profile [unoptimized] target(s) in 0.39s
+     Running tests/ops01_tickets.rs (/workspace/scratch/pos-continuation/cargo-target/debug/build/pos-api/7101433423b98c48/out/ops01_tickets-7101433423b98c48)
+
+running 1 test
+PASS ticket detail stays consistent across a concurrent append (1, 1, 1, 10000)
+PASS list exposes the last committed ticket change and duplicate names disambiguate
+PASS OPS-01 atomic tickets, concurrent appends, rename, replay, presets, immutability and scope
+test named_tickets_atomic_rounds_concurrency_rename_replay_and_scope ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 6.81s
+
+PASS OPS-01 scoped PostgreSQL ticket operations suite
+PASS suite exit 0
+
+CORE-01 migrations and isolation
+Running core01_postgres.py
+Source commit a9d0202c9b59c2bea2a1dce59fc70cc759aa2a7e
+pg_ctl (PostgreSQL) 17.12 (Debian 17.12-1.pgdg13+1)
+sqlx-cli 0.9.1
+PASS exact 69-table clean and FND-01 upgrade; SQLx migrations and repeat no-op; health preserved
+PASS modified checksum rejection and failed migration rollback
+PASS direct-login roles, scope, pooled-connection reset, composite constraints and immutable history
+PASS synthetic dump/restore, scoped data and SQLx ledger
+PASS suite exit 0
+
+CORE-02 authentication and actual Chromium
+Running core02_enrollment_postgres.py --browser
+Source commit a9d0202c9b59c2bea2a1dce59fc70cc759aa2a7e
+pg_ctl (PostgreSQL) 17.12 (Debian 17.12-1.pgdg13+1)
+sqlx-cli 0.9.1
+PASS CORE-02 upgrade retains prior PIN verifier, unused activation and active device session
+running 1 test
+test owner_email_proof_is_expiring_one_time_and_never_grants_a_session ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.10s
+PASS CORE-02 enrollment on clean and retained FND-01 schema; real PostgreSQL auth-route tests
+running 2 tests
+test native_device_pin_activation_rotation_and_revocation ... ok
+test pin_verification_limits_are_independent_by_device_and_peer_and_shared_by_membership ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 18.95s
+PASS CORE-02 native activation, PIN limits, scope, rotation and revocation
+running 2 tests
+test auth_startup_rejects_mixed_roles_and_direct_sensitive_column_grants ... ok
+test owner_passkey_sessions_devices_and_two_proof_recovery ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 13.68s
+PASS CORE-02 auth login privilege checks, Owner passkey, web scope and rotation, CSRF and step-up, device issue and revoke, employee PIN enrollment and reset, and two-proof recovery
+running 1 test
+PASS actual Chromium WebAuthn registration and assertion over loopback HTTPS
+PASS actual Chromium HttpOnly Secure Strict cookies, refresh rotation and identity lookup
+PASS in-browser same-site cross-origin denial and same-origin logout
+PASS real PostgreSQL records separate login rate buckets behind the trusted proxy
+test owner_passkeys_and_session_cookies_work_in_chromium ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.60s
+PASS CORE-02 real Chromium WebAuthn and browser session boundary
+PASS suite exit 0
+
+CORE-03 authorization
+Running core03_authorization_postgres.py
+Source commit a9d0202c9b59c2bea2a1dce59fc70cc759aa2a7e
+pg_ctl (PostgreSQL) 17.12 (Debian 17.12-1.pgdg13+1)
+sqlx-cli 0.9.1
+PASS last Owner protection on disable, demotion, deletion, multi-owner changes, shared user accounts and concurrent removal at two isolation levels
+running 3 tests
+test current_staff_grants_kitchen_scope_and_permission_epoch ... ok
+test approval_rechecks_locked_amount_details_and_authority_after_waits ... ok
+test exact_started_cancellation_approval_checks_scope_mfa_versions_expiry_and_single_use ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 7.67s
+PASS real PostgreSQL staff grants, Kitchen station and printer scope, permission epochs, and exact approvals
+PASS suite exit 0
+
+CORE-04 catalog
+Running core04_catalog_postgres.py
+Source commit a9d0202c9b59c2bea2a1dce59fc70cc759aa2a7e
+pg_ctl (PostgreSQL) 17.12 (Debian 17.12-1.pgdg13+1)
+sqlx-cli 0.9.1
+PASS retained unsafe catalog price blocks migration without altering data and all catalog money columns reject unsafe values
+PASS migration from 019 with retained branch pricing, explicit no-production routing and order line
+    Finished `test` profile [unoptimized] target(s) in 0.55s
+     Running tests/core04_catalog.rs (/workspace/scratch/pos-continuation/cargo-target/debug/build/pos-api/98f8d7bda785a246/out/core04_catalog-98f8d7bda785a246)
+
+running 2 tests
+test authorized_sales_catalog_and_historical_price_snapshot ... ok
+test owner_catalog_commands_conflict_replay_scope_and_availability_controls ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 6.05s
+
+PASS CORE-04 scoped PostgreSQL catalog reads, versioned management writes and historical order snapshots
+PASS suite exit 0
+
+Correction security and dependency checks
+Correction commit a9d0202c9b59c2bea2a1dce59fc70cc759aa2a7e
+PASS Chrono absent from active graph
+3:10AM INF 140 commits scanned.
+3:10AM INF scanned ~2210199 bytes (2.21 MB) in 1.32s
+3:10AM INF no leaks found
+Starting filesystem walk for root: /
+Scanned /workspace/pos-platform-ops-fix/server/Cargo.lock file and found 342 packages
+End status: 0 dirs visited, 1 inodes visited, 1 Extract calls, 19.820637ms elapsed, 19.820798ms wall time
+RUSTSEC-2026-0543 has been filtered out because: Informational maintenance advisory for Chrono. serde_with lists Chrono as optional in Cargo.lock. CI separately requires Chrono to be absent from every resolved workspace build, test and target graph.
+Filtered 1 vulnerability from output
+
+No issues found
+Starting filesystem walk for root: /
+Scanned /workspace/pos-platform-ops-fix/apps/mobile/pubspec.lock file and found 68 packages
+Scanned /workspace/pos-platform-ops-fix/packages/design_system/pubspec.lock file and found 33 packages
+Scanned /workspace/pos-platform-ops-fix/packages/local_store/pubspec.lock file and found 79 packages
+Scanned /workspace/pos-platform-ops-fix/packages/printing/pubspec.lock file and found 34 packages
+Scanned /workspace/pos-platform-ops-fix/apps/backoffice/pubspec.lock file and found 34 packages
+Scanned /workspace/pos-platform-ops-fix/tests/integration/requirements.txt file and found 20 packages
+End status: 0 dirs visited, 6 inodes visited, 6 Extract calls, 15.829622ms elapsed, 15.829712ms wall time
+
+No issues found
+
+Local OPS-01 and FIN-01 integration snapshot
+Local QA snapshot ed114ec27987772727d7452fb3798b4d57962e88
+OPS-01 source a9d0202c9b59c2bea2a1dce59fc70cc759aa2a7e
+FIN-01 source 277f0a678f5a35d8baf8c620a1f0d30c5bae5cba
+
+Command python tests/integration/foundation.py contracts
+PASS OpenAPI 3.1 and 3 response examples
+PASS event envelope schema, 5 valid fixtures and 12 invalid fixtures
+PASS command
+
+Command cargo test --manifest-path server/Cargo.toml --workspace --locked
+   Compiling pos-domain v0.1.0 (/dev/shm/ops-fin-review.FBGaQq/repo/server/crates/domain)
+   Compiling pos-worker v0.1.0 (/dev/shm/ops-fin-review.FBGaQq/repo/server/crates/worker)
+   Compiling pos-application v0.1.0 (/dev/shm/ops-fin-review.FBGaQq/repo/server/crates/application)
+   Compiling pos-infrastructure v0.1.0 (/dev/shm/ops-fin-review.FBGaQq/repo/server/crates/infrastructure)
+   Compiling pos-api v0.1.0 (/dev/shm/ops-fin-review.FBGaQq/repo/server/crates/api)
+    Finished `test` profile [unoptimized] target(s) in 28.97s
+     Running unittests src/lib.rs (/workspace/scratch/pos-continuation/cargo-target/debug/build/pos-api/265294f316a12c5f/out/pos_api-265294f316a12c5f)
+
+running 4 tests
+test auth_peer::tests::a_trusted_proxy_supplies_a_single_canonical_client_address ... ok
+test auth_peer::tests::a_trusted_proxy_cannot_fall_back_to_a_shared_or_ambiguous_address ... ok
+test auth_peer::tests::forwarding_headers_do_not_change_an_untrusted_peer_address ... ok
+test tests::liveness_does_not_require_a_database_connection ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running unittests src/main.rs (/workspace/scratch/pos-continuation/cargo-target/debug/build/pos-api/66fd3b53fc4e8a34/out/pos_api-66fd3b53fc4e8a34)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/core03_authorization.rs (/workspace/scratch/pos-continuation/cargo-target/debug/build/pos-api/16c7b581238a4dbc/out/core03_authorization-16c7b581238a4dbc)
+
+running 3 tests
+test approval_rechecks_locked_amount_details_and_authority_after_waits ... ignored, requires disposable PostgreSQL roles from core03_authorization_postgres.py
+test current_staff_grants_kitchen_scope_and_permission_epoch ... ignored, requires disposable PostgreSQL roles from core03_authorization_postgres.py
+test exact_started_cancellation_approval_checks_scope_mfa_versions_expiry_and_single_use ... ignored, requires disposable PostgreSQL roles from core03_authorization_postgres.py
+
+test result: ok. 0 passed; 0 failed; 3 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/core04_catalog.rs (/workspace/scratch/pos-continuation/cargo-target/debug/build/pos-api/7e017f49f565d2ff/out/core04_catalog-7e017f49f565d2ff)
+
+running 2 tests
+test authorized_sales_catalog_and_historical_price_snapshot ... ignored, requires disposable PostgreSQL from core04_catalog_postgres.py
+test owner_catalog_commands_conflict_replay_scope_and_availability_controls ... ignored, requires disposable PostgreSQL from core04_catalog_postgres.py
+
+test result: ok. 0 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/device_auth.rs (/workspace/scratch/pos-continuation/cargo-target/debug/build/pos-api/1796a29043cdecdd/out/device_auth-1796a29043cdecdd)
+
+running 2 tests
+test native_device_pin_activation_rotation_and_revocation ... ignored, requires a disposable PostgreSQL database from core02_enrollment_postgres.py
+test pin_verification_limits_are_independent_by_device_and_peer_and_shared_by_membership ... ignored, requires a disposable PostgreSQL database from core02_enrollment_postgres.py
+
+test result: ok. 0 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/fin01_tax_snapshot.rs (/workspace/scratch/pos-continuation/cargo-target/debug/build/pos-api/4c735f66597c62aa/out/fin01_tax_snapshot-4c735f66597c62aa)
+
+running 3 tests
+test complete_snapshots_still_validate_their_policy_values ... ok
+test only_an_empty_object_decodes_as_no_tax ... ok
+test reads_the_catalog_snapshot_written_to_order_lines ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/ops01_tickets.rs (/workspace/scratch/pos-continuation/cargo-target/debug/build/pos-api/820a0bec60f0359c/out/ops01_tickets-820a0bec60f0359c)
+
+running 1 test
+test named_tickets_atomic_rounds_concurrency_rename_replay_and_scope ... ignored, requires disposable PostgreSQL from ops01_tickets_postgres.py
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/owner_auth.rs (/workspace/scratch/pos-continuation/cargo-target/debug/build/pos-api/2d8118631ccb6eb6/out/owner_auth-2d8118631ccb6eb6)
+
+running 2 tests
+test auth_startup_rejects_mixed_roles_and_direct_sensitive_column_grants ... ignored, requires disposable real PostgreSQL roles from core02_enrollment_postgres.py
+test owner_passkey_sessions_devices_and_two_proof_recovery ... ignored, requires disposable real PostgreSQL roles from core02_enrollment_postgres.py
+
+test result: ok. 0 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/owner_browser.rs (/workspace/scratch/pos-continuation/cargo-target/debug/build/pos-api/dddd425405cf2b45/out/owner_browser-dddd425405cf2b45)
+
+running 1 test
+test owner_passkeys_and_session_cookies_work_in_chromium ... ignored, requires Chromium, Node and disposable PostgreSQL; use core02_enrollment_postgres.py --browser
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/owner_enrollment.rs (/workspace/scratch/pos-continuation/cargo-target/debug/build/pos-api/06014b99e356eeaf/out/owner_enrollment-06014b99e356eeaf)
+
+running 1 test
+test owner_email_proof_is_expiring_one_time_and_never_grants_a_session ... ignored, requires two disposable PostgreSQL logins provisioned by core02_enrollment_postgres.py
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (/workspace/scratch/pos-continuation/cargo-target/debug/build/pos-application/630bffda9036f243/out/pos_application-630bffda9036f243)
+
+running 13 tests
+test approval::tests::approval_hash_binds_target_version_reason_and_job_versions ... ok
+test authentication::tests::opaque_token_roundtrip_keeps_only_a_stable_digest ... ok
+test authorization::tests::amounts_and_station_dispatch_remain_bound_to_the_requested_operation ... ok
+test authorization::tests::blueprint_roles_and_default_permissions ... ok
+test device_auth::tests::rejects_common_pin_sequences_and_non_ascii_digits ... ok
+test owner_enrollment::tests::canonicalizes_a_single_address_and_rejects_header_injection ... ok
+test owner_enrollment::tests::proof_accepts_only_canonical_256_bit_url_safe_tokens ... ok
+test tickets::tests::checked_lak_math_guards_safe_integer_bounds ... ok
+test tickets::tests::item_note_trims_blank_and_enforces_bounds ... ok
+test finance::tests::expands_catalog_line_with_modifiers_and_tax_snapshot_into_domain_quote ... ok
+test tickets::tests::short_id_uses_last_two_uuid_bytes_uppercase ... ok
+test tickets::tests::round_validation_enforces_item_unit_and_modifier_bounds ... ok
+test tickets::tests::ticket_name_accepts_lao_text_and_rejects_invalid_labels ... ok
+
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (/workspace/scratch/pos-continuation/cargo-target/debug/build/pos-domain/f4a17e87932b6f23/out/pos_domain-f4a17e87932b6f23)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/fin01_money_properties.rs (/workspace/scratch/pos-continuation/cargo-target/debug/build/pos-domain/89ae05becfb4a0f4/out/fin01_money_properties-89ae05becfb4a0f4)
+
+running 14 tests
+test adding_a_new_round_preserves_the_tax_kip_from_a_split ... ok
+test blueprint_section_9_1_examples_a_b_c_and_inclusive_tax_fixtures ... ok
+test blueprint_section_9_2_shift_cash_reconciliation_example ... ok
+test conserved_units_reject_impossible_tax_amounts ... ok
+test conserved_units_reject_invalid_tax_profile_identity ... ok
+test post_split_partial_discount_void_exclusion_and_historical_tax_versions ... ok
+test checked_bounds_json_deserialization_and_modifier_overflow_guards ... ok
+test property_conserves_tenders_refunds_and_shift_ledger_across_2000_trials ... ok
+test rounding_modes_and_uuid_tie_break_determinism ... ok
+test shift_ledger_cross_check_includes_opening_before_applying_the_safe_bound ... ok
+test shift_reconciliation_accepts_wide_intermediate_totals ... ok
+test signed_sum_checks_safe_bounds_on_the_final_total ... ok
+test split_merge_and_settlement_negative_guards ... ok
+test property_conserves_every_kip_across_5000_randomized_quotes_permutations_splits_and_merges ... ok
+
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.82s
+
+     Running unittests src/lib.rs (/workspace/scratch/pos-continuation/cargo-target/debug/build/pos-infrastructure/f605ba5f1b8c0e8a/out/pos_infrastructure-f605ba5f1b8c0e8a)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (/workspace/scratch/pos-continuation/cargo-target/debug/build/pos-worker/9299b52344cfbe14/out/pos_worker-9299b52344cfbe14)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests pos_api
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests pos_application
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests pos_domain
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests pos_infrastructure
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests pos_worker
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+PASS command
+
+Command cargo build --manifest-path server/Cargo.toml --workspace --locked
+   Compiling pos-application v0.1.0 (/dev/shm/ops-fin-review.FBGaQq/repo/server/crates/application)
+   Compiling pos-infrastructure v0.1.0 (/dev/shm/ops-fin-review.FBGaQq/repo/server/crates/infrastructure)
+   Compiling pos-api v0.1.0 (/dev/shm/ops-fin-review.FBGaQq/repo/server/crates/api)
+    Finished `dev` profile [unoptimized] target(s) in 18.35s
+PASS command
+Source commit ed114ec27987772727d7452fb3798b4d57962e88
+pg_ctl (PostgreSQL) 17.12 (Debian 17.12-1.pgdg13+1)
+sqlx-cli 0.9.1
+PASS migration 024 blocks unsafe retained order_lines.unit_price without recording version
+PASS migration 024 cleanly upgrades from 022 and defaults ticket_name_presets.version = 1
+    Finished `test` profile [unoptimized] target(s) in 0.20s
+     Running tests/ops01_tickets.rs (/workspace/scratch/pos-continuation/cargo-target/debug/build/pos-api/820a0bec60f0359c/out/ops01_tickets-820a0bec60f0359c)
+
+running 1 test
+PASS ticket detail stays consistent across a concurrent append (1, 1, 1, 10000)
+PASS list exposes the last committed ticket change and duplicate names disambiguate
+PASS OPS-01 atomic tickets, concurrent appends, rename, replay, presets, immutability and scope
+test named_tickets_atomic_rounds_concurrency_rename_replay_and_scope ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 6.28s
+
+PASS OPS-01 scoped PostgreSQL ticket operations suite
+PASS local combined integration

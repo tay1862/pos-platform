@@ -53,7 +53,7 @@ def check_contracts(openapi):
         "cursor": 1,
         "aggregate_id": "f0a566f8-b7e5-4c40-aa27-5c80c299a3fc",
         "aggregate_version": 1,
-        "type": "ticket.created",
+        "type": "synthetic.unconstrained",
         "schema_version": 1,
         "occurred_at": "2026-12-27T00:00:00Z",
         "audience": {},
@@ -73,6 +73,51 @@ def check_contracts(openapi):
         },
     }
     validator.validate(catalog)
+    ticket_audience = {"roles": ["OWNER", "STAFF"], "capability": "ticket.read_all"}
+    ticket_created = {
+        **example,
+        "type": "ticket.created",
+        "aggregate_version": 1,
+        "audience": ticket_audience,
+        "payload": {
+            "ticket_id": "f0a566f8-b7e5-4c40-aa27-5c80c299a3fc",
+            "short_id": "#A3FC",
+            "name": "ສາລາ 05",
+            "round_id": "19f2b60f-8aae-4d72-8406-47595b6b57a8",
+            "round_no": 1,
+            "added_unit_count": 2,
+            "ticket_total_lak": 90000,
+        },
+    }
+    ticket_updated = {
+        **example,
+        "type": "ticket.updated",
+        "aggregate_version": 2,
+        "audience": ticket_audience,
+        "payload": {
+            "change": "round_appended",
+            "ticket_id": "f0a566f8-b7e5-4c40-aa27-5c80c299a3fc",
+            "short_id": "#A3FC",
+            "round_id": "29f2b60f-8aae-4d72-8406-47595b6b57a8",
+            "round_no": 2,
+            "added_unit_count": 1,
+            "ticket_total_lak": 175000,
+            "bill_requested": False,
+        },
+    }
+    ticket_renamed = {
+        **example,
+        "type": "ticket.renamed",
+        "aggregate_version": 3,
+        "audience": ticket_audience,
+        "payload": {
+            "ticket_id": "f0a566f8-b7e5-4c40-aa27-5c80c299a3fc",
+            "short_id": "#A3FC",
+            "name": "VIP",
+        },
+    }
+    for valid in (ticket_created, ticket_updated, ticket_renamed):
+        validator.validate(valid)
     for invalid in (
         {key: value for key, value in example.items() if key != "cursor"},
         {**example, "event_id": "invalid"},
@@ -80,10 +125,16 @@ def check_contracts(openapi):
         {**example, "schema_version": 2},
         {**catalog, "audience": {"roles": ["KITCHEN"], "capability": "catalog.read"}},
         {**catalog, "payload": {**catalog["payload"], "price_lak": 1000}},
+        {**ticket_created, "audience": {"roles": ["OWNER", "STAFF", "KITCHEN"], "capability": "ticket.read_all"}},
+        {**ticket_created, "payload": {**ticket_created["payload"], "round_no": 2}},
+        {**ticket_updated, "audience": {"roles": ["KITCHEN"], "capability": "ticket.read_all"}},
+        {**ticket_updated, "payload": {**ticket_updated["payload"], "bill_requested": True}},
+        {**ticket_renamed, "audience": {"roles": ["OWNER", "KITCHEN"], "capability": "ticket.read_all"}},
+        {**ticket_renamed, "payload": {**ticket_renamed["payload"], "ticket_total_lak": 90000}},
     ):
         if validator.is_valid(invalid):
             raise AssertionError("The event schema accepted an invalid example")
-    print("PASS event envelope schema, 2 valid fixtures and 6 invalid fixtures", flush=True)
+    print("PASS event envelope schema, 5 valid fixtures and 12 invalid fixtures", flush=True)
 
 
 def check_http(openapi, address, path, expected_status, expected_value):

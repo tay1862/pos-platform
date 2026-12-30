@@ -25,7 +25,7 @@ Check each listed dependency and the relevant gate before implementation. Record
 | [CORE-03](qa/CORE-03.md) | Rust / CORE-02 | Three roles, individual grants, station scope, exact approval, last owner; table-driven permission tests. | VERIFIED |
 | [CORE-04](qa/CORE-04.md) | Rust / CORE-01, CORE-03 | Catalog/price/options/tax/station routes/version and availability; snapshot historical-price tests. | VERIFIED |
 | CORE-05 | Flutter / FND-02, CORE-02, CORE-03 | Login, secure storage, one-app workspace, bounded offline grant; role/device tests. | TODO |
-| OPS-01 | Rust / CORE-03, CORE-04 | Named ticket, atomic first round, immutable lines/units, append/rename; no floor dependency. | TODO |
+| [OPS-01](qa/OPS-01.md) | Rust / CORE-03, CORE-04 | Named ticket, atomic first round, immutable lines/units, append/rename; no floor dependency. | REVIEW |
 | FIN-01 | Rust / OPS-01 | Checked integer money and deterministic allocations, tax fixtures; property tests conserve every kip. | TODO |
 | OPS-02 | Rust / OPS-01, FIN-01, OPS-03 | Merge/split/cancel/bill/void and approval; stable jobs and amounts, concurrency tests. | TODO |
 | OPS-03 | Rust / OPS-01, CORE-04 | Station jobs, state transitions, transactional cursor/outbox; no duplicate jobs, correct audience. | TODO |

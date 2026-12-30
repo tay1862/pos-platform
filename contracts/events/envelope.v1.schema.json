@@ -52,6 +52,99 @@
           }
         }
       }
+    },
+    {
+      "if": { "properties": { "type": { "const": "ticket.created" } }, "required": ["type"] },
+      "then": {
+        "properties": {
+          "audience": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["roles", "capability"],
+            "properties": {
+              "roles": { "const": ["OWNER", "STAFF"] },
+              "capability": { "const": "ticket.read_all" }
+            }
+          },
+          "payload": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "ticket_id", "short_id", "name", "round_id", "round_no",
+              "added_unit_count", "ticket_total_lak"
+            ],
+            "properties": {
+              "ticket_id": { "type": "string", "format": "uuid" },
+              "short_id": { "type": "string", "pattern": "^#[0-9A-F]{4}$" },
+              "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+              "round_id": { "type": "string", "format": "uuid" },
+              "round_no": { "const": 1 },
+              "added_unit_count": { "type": "integer", "minimum": 1, "maximum": 200 },
+              "ticket_total_lak": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": { "properties": { "type": { "const": "ticket.updated" } }, "required": ["type"] },
+      "then": {
+        "properties": {
+          "audience": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["roles", "capability"],
+            "properties": {
+              "roles": { "const": ["OWNER", "STAFF"] },
+              "capability": { "const": "ticket.read_all" }
+            }
+          },
+          "payload": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "change", "ticket_id", "short_id", "round_id", "round_no",
+              "added_unit_count", "ticket_total_lak", "bill_requested"
+            ],
+            "properties": {
+              "change": { "const": "round_appended" },
+              "ticket_id": { "type": "string", "format": "uuid" },
+              "short_id": { "type": "string", "pattern": "^#[0-9A-F]{4}$" },
+              "round_id": { "type": "string", "format": "uuid" },
+              "round_no": { "type": "integer", "minimum": 2 },
+              "added_unit_count": { "type": "integer", "minimum": 1, "maximum": 200 },
+              "ticket_total_lak": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+              "bill_requested": { "const": false }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": { "properties": { "type": { "const": "ticket.renamed" } }, "required": ["type"] },
+      "then": {
+        "properties": {
+          "audience": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["roles", "capability"],
+            "properties": {
+              "roles": { "const": ["OWNER", "STAFF"] },
+              "capability": { "const": "ticket.read_all" }
+            }
+          },
+          "payload": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["ticket_id", "short_id", "name"],
+            "properties": {
+              "ticket_id": { "type": "string", "format": "uuid" },
+              "short_id": { "type": "string", "pattern": "^#[0-9A-F]{4}$" },
+              "name": { "type": "string", "minLength": 1, "maxLength": 120 }
+            }
+          }
+        }
+      }
     }
   ]
 }

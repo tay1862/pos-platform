@@ -28,7 +28,10 @@ impl StoreAuthorization<'_> {
             .resolve(expected_catalog_version, item)
     }
 
-    async fn read_sales_catalog(&mut self, product: Option<Uuid>) -> CatalogResult<SalesCatalog> {
+    pub(super) async fn read_sales_catalog(
+        &mut self,
+        product: Option<Uuid>,
+    ) -> CatalogResult<SalesCatalog> {
         if self
             .check(Capability::CatalogRead, Target::Store, None)
             .await?
