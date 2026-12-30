@@ -26,8 +26,8 @@ Check each listed dependency and the relevant gate before implementation. Record
 | [CORE-04](qa/CORE-04.md) | Rust / CORE-01, CORE-03 | Catalog/price/options/tax/station routes/version and availability; snapshot historical-price tests. | VERIFIED |
 | CORE-05 | Flutter / FND-02, CORE-02, CORE-03 | Login, secure storage, one-app workspace, bounded offline grant; role/device tests. | REVIEW in its own branch |
 | [OPS-01](qa/OPS-01.md) | Rust / CORE-03, CORE-04 | Named ticket, atomic first round, immutable lines/units, append/rename; no floor dependency. | VERIFIED on the reviewed source |
-| FIN-01 | Rust / OPS-01 | Checked integer money and deterministic allocations, tax fixtures; property tests conserve every kip. | VERIFIED in its own branch |
-| OPS-02 | Rust / OPS-01, FIN-01, OPS-03 | Merge/split/cancel/bill/void and approval; stable jobs and amounts, concurrency tests. | TODO |
+| [FIN-01](qa/FIN-01.md) | Rust / OPS-01 | Checked integer money and deterministic allocations, tax fixtures; property tests conserve every kip. | VERIFIED on the reviewed source |
+| OPS-02 | Rust / OPS-01, FIN-01, OPS-03 | Merge/split/cancel/bill/void and approval; stable jobs and amounts, concurrency tests. | IN_PROGRESS |
 | [OPS-03](qa/OPS-03.md) | Rust / OPS-01, CORE-04 | Station jobs, state transitions, transactional cursor/outbox; no duplicate jobs, correct audience. | VERIFIED on the reviewed backend source |
 | OPS-04 | Flutter+Rust / OPS-01, OPS-03, CORE-05 | Persistent command queue, snapshots, filtered replay, WSS, conflict handling; fault injection and cache purge. | TODO |
 | OPS-05 | Flutter / FND-02, FND-03, CORE-05, OPS-02, OPS-04 | Real Sales/Tickets UI against staging; complete staff flow on both OS. | TODO |
