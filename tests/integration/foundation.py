@@ -152,6 +152,18 @@ def check_contracts(openapi):
     assert not settings.is_valid({**setting_edit,"tax_profile":"unapproved"})
     print("PASS typed store settings and 4 invalid variants",flush=True)
 
+    modules = Draft202012Validator({"$ref":"#/components/schemas/OwnerModulePageEnvelope",
+        "components":openapi["components"]},format_checker=FormatChecker())
+    module_row = {"module_key":"qa-module","enabled":True,"limits":{}}
+    modules.validate(page(module_row))
+    modules.validate({"request_id":reg["command_id"],"data":{"items":[],"next_after":None}})
+    assert not modules.is_valid(page({**module_row,"tenant_id":reg["id"]}))
+    assert not modules.is_valid(page({**module_row,"enabled":"true"}))
+    assert not modules.is_valid(page({**module_row,"limits":[]}))
+    assert not modules.is_valid(page({**module_row,"module_key":""}))
+    print("PASS read-only module metadata response and 4 invalid variants",flush=True)
+
+
     media_saved=Draft202012Validator({"$ref":"#/components/schemas/ProductMediaSaved",
         "components":openapi["components"]},format_checker=FormatChecker())
     media_link=Draft202012Validator({"$ref":"#/components/schemas/ProductThumbnailLink",

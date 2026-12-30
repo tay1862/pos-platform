@@ -402,6 +402,10 @@ async fn owner_catalog_commands_conflict_replay_scope_and_availability_controls(
         Some(owner_auth.clone()),
         Some(media_backend),
     )
+    .merge(pos_api::owner_auth::module_routes(
+        auth.clone(),
+        Some(owner_auth.clone()),
+    ))
     .merge(pos_api::registers::routes(
         auth.clone(),
         Some(device.clone()),
@@ -424,6 +428,10 @@ async fn owner_catalog_commands_conflict_replay_scope_and_availability_controls(
             .unwrap()
             .scope
             .is_none()
+    );
+    expect_status(
+        catalog_request(&app, &owner, Method::GET, "/v1/modules", None).await,
+        StatusCode::FORBIDDEN,
     );
     let businesses = expect_status(
         catalog_request(&app, &owner, Method::GET, "/v1/tenants", None).await,
@@ -532,6 +540,80 @@ async fn owner_catalog_commands_conflict_replay_scope_and_availability_controls(
         StatusCode::OK,
     );
     assert_eq!(new_businesses["data"]["items"].as_array().unwrap().len(), 2);
+    owner_auth
+        .select_store(&owner_access, new_tenant, new_store, Uuid::new_v4())
+        .await
+        .unwrap();
+    // Module metadata is selected-tenant Owner-only, not inferred permission.
+    let modules_path = "/v1/modules";
+    let empty = expect_status(
+        catalog_request(&app, &owner, Method::GET, modules_path, None).await,
+        StatusCode::OK,
+    );
+    assert_eq!(empty["data"], json!({"items":[],"next_after":null}));
+    sqlx::query("INSERT INTO pos.tenant_modules(tenant_id,module_key,enabled,limits) VALUES ($1,'qa-a',true,'{}'),($1,'qa-b',false,'{}'),($2,'qa-other',true,'{}')")
+       .bind(new_tenant).bind(tenant).execute(&admin).await.unwrap();
+    let first = expect_status(
+        catalog_request(&app, &owner, Method::GET, "/v1/modules?limit=1", None).await,
+        StatusCode::OK,
+    );
+    assert_eq!(
+        first["data"],
+        json!({"items":[{"module_key":"qa-a","enabled":true,"limits":{}}],"next_after":"qa-a"})
+    );
+    let second = expect_status(
+        catalog_request(
+            &app,
+            &owner,
+            Method::GET,
+            "/v1/modules?limit=1&after=qa-a",
+            None,
+        )
+        .await,
+        StatusCode::OK,
+    );
+    assert_eq!(
+        second["data"],
+        json!({"items":[{"module_key":"qa-b","enabled":false,"limits":{}}],"next_after":null})
+    );
+    for path in [
+        "/v1/modules?tenant_id=ignored",
+        "/v1/modules?limit=0",
+        "/v1/modules?after=",
+    ] {
+        expect_status(
+            catalog_request(&app, &owner, Method::GET, path, None).await,
+            StatusCode::BAD_REQUEST,
+        );
+    }
+    expect_status(
+        catalog_request(&app, &staff_session, Method::GET, modules_path, None).await,
+        StatusCode::UNAUTHORIZED,
+    );
+    let unsupported = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri(modules_path)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(unsupported.status(), StatusCode::METHOD_NOT_ALLOWED);
+    owner_auth
+        .select_store(&owner_access, tenant, store, Uuid::new_v4())
+        .await
+        .unwrap();
+    let other = expect_status(
+        catalog_request(&app, &owner, Method::GET, modules_path, None).await,
+        StatusCode::OK,
+    );
+    assert_eq!(
+        other["data"],
+        json!({"items":[{"module_key":"qa-other","enabled":true,"limits":{}}],"next_after":null})
+    );
     owner_auth
         .select_store(&owner_access, new_tenant, new_store, Uuid::new_v4())
         .await
