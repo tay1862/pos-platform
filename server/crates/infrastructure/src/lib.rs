@@ -36,3 +36,4 @@ pub mod device_auth;
 pub mod owner_auth;
 pub mod owner_enrollment;
 pub mod product_media;
+pub mod product_media_storage;
