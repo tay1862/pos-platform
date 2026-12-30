@@ -1,4 +1,10 @@
-use std::{env, time::Duration};
+use base64::{Engine, engine::general_purpose::STANDARD};
+use std::{
+    collections::HashMap,
+    env,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
 
 use argon2::{Argon2, password_hash::PasswordHasher};
 use axum::{
@@ -15,6 +21,10 @@ use pos_infrastructure::{
     authorization::{PgAuthorization, StoreActor},
     device_auth::{Activation, DeviceGrant, PgDeviceAuth},
     owner_auth::{LoginStep, PgOwnerAuth},
+    product_media::PreparedProductImage,
+    product_media_storage::{
+        MediaStorageError, ProductMediaBackend, ProductMediaS3Config, ProductMediaStorage,
+    },
 };
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -223,6 +233,100 @@ async fn catalog_request(
     (status, serde_json::from_slice(&body).unwrap())
 }
 
+// Local route tests use a deliberately labelled in-memory storage double.
+// Hosted S3 rehearsal can supply the actual adapter through isolated QA env.
+type QaAssetPair = ([u8; 32], Vec<u8>);
+#[derive(Default)]
+struct QaMedia {
+    objects: Mutex<HashMap<String, QaAssetPair>>,
+}
+impl ProductMediaBackend for QaMedia {
+    fn store<'a>(
+        &'a self,
+        key: pos_application::catalog::media::ProductMediaKey,
+        _original: &'a [u8],
+        prepared: &'a PreparedProductImage,
+    ) -> std::pin::Pin<
+        Box<dyn std::future::Future<Output = Result<(), MediaStorageError>> + Send + 'a>,
+    > {
+        Box::pin(async move {
+            let mut objects = self.objects.lock().unwrap();
+            if let Some((digest, existing)) = objects.get(&key.thumbnail()) {
+                if digest != &prepared.original_sha256 || existing != &prepared.thumbnail_jpeg {
+                    return Err(MediaStorageError::Conflict);
+                }
+            } else {
+                objects.insert(
+                    key.thumbnail(),
+                    (prepared.original_sha256, prepared.thumbnail_jpeg.clone()),
+                );
+            }
+            Ok(())
+        })
+    }
+    fn thumbnail<'a>(
+        &'a self,
+        key: pos_application::catalog::media::ProductMediaKey,
+    ) -> std::pin::Pin<
+        Box<dyn std::future::Future<Output = Result<String, MediaStorageError>> + Send + 'a>,
+    > {
+        Box::pin(async move {
+            if !self.objects.lock().unwrap().contains_key(&key.thumbnail()) {
+                return Err(MediaStorageError::Unavailable);
+            }
+            Ok(format!("https://media.example.test/{}", key.thumbnail()))
+        })
+    }
+}
+fn qa_media_backend() -> (Arc<dyn ProductMediaBackend>, bool) {
+    if let Ok(endpoint) = env::var("POS_QA_MEDIA_ENDPOINT") {
+        let parsed = Url::parse(&endpoint).unwrap();
+        assert_eq!(parsed.host_str(), Some("127.0.0.1"));
+        assert_eq!(parsed.scheme(), "http");
+        let storage = ProductMediaStorage::connect(ProductMediaS3Config {
+            endpoint,
+            bucket: env::var("POS_QA_MEDIA_BUCKET").unwrap(),
+            region: "us-east-1".into(),
+            access_key: env::var("POS_QA_MEDIA_ACCESS_KEY").unwrap(),
+            secret_key: env::var("POS_QA_MEDIA_SECRET_KEY").unwrap(),
+            allow_loopback_http: true,
+        })
+        .expect("disposable QA storage");
+        (Arc::new(storage), true)
+    } else {
+        (Arc::new(QaMedia::default()), false)
+    }
+}
+
+async fn image_upload(
+    app: &Router,
+    session: &Session<'_>,
+    path: &str,
+    bytes: Vec<u8>,
+) -> (StatusCode, Value) {
+    let mut request = Request::post(path).header(header::CONTENT_TYPE, "image/png");
+    match session {
+        Session::Owner { access, origin } => {
+            request = request.header(header::COOKIE, format!("__Host-pos-owner={access}"));
+            if *origin {
+                request = request.header(header::ORIGIN, OWNER_ORIGIN);
+            }
+        }
+        Session::Native(access) => {
+            request = request.header(header::AUTHORIZATION, format!("Bearer {access}"));
+        }
+    }
+    let response = app
+        .clone()
+        .oneshot(request.body(Body::from(bytes)).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
+    let status = response.status();
+    let body = to_bytes(response.into_body(), 262_144).await.unwrap();
+    (status, serde_json::from_slice(&body).unwrap())
+}
+
 fn create(id: Uuid, data: Value) -> Value {
     json!({"command_id": Uuid::new_v4(), "id": id, "data": data})
 }
@@ -291,22 +395,27 @@ async fn owner_catalog_commands_conflict_replay_scope_and_availability_controls(
     };
     let staff_access = staff.access.expose_for_delivery();
     let staff_session = Session::Native(&staff_access);
-    let app =
-        pos_api::catalog::routes(auth.clone(), Some(device.clone()), Some(owner_auth.clone()))
-            .merge(pos_api::registers::routes(
-                auth.clone(),
-                Some(device.clone()),
-                Some(owner_auth.clone()),
-            ))
-            .merge(pos_api::tickets::routes(
-                auth.clone(),
-                Some(device.clone()),
-                Some(owner_auth.clone()),
-            ))
-            .merge(pos_api::owner_auth::sessions(
-                Some(device.clone()),
-                Some(owner_auth.clone()),
-            ));
+    let (media_backend, real_s3) = qa_media_backend();
+    let app = pos_api::catalog::routes_with_media(
+        auth.clone(),
+        Some(device.clone()),
+        Some(owner_auth.clone()),
+        Some(media_backend),
+    )
+    .merge(pos_api::registers::routes(
+        auth.clone(),
+        Some(device.clone()),
+        Some(owner_auth.clone()),
+    ))
+    .merge(pos_api::tickets::routes(
+        auth.clone(),
+        Some(device.clone()),
+        Some(owner_auth.clone()),
+    ))
+    .merge(pos_api::owner_auth::sessions(
+        Some(device.clone()),
+        Some(owner_auth.clone()),
+    ));
 
     assert!(
         owner_auth
@@ -805,6 +914,127 @@ async fn owner_catalog_commands_conflict_replay_scope_and_availability_controls(
     assert_eq!(audit_count, 2);
     println!(
         "PASS typed store settings defaults, canonical weekday order, retained keys, scope and versioned replay"
+    );
+
+    let media_category = Uuid::new_v4();
+    let media_product = Uuid::new_v4();
+    expect_status(
+        catalog_request(
+            &app,
+            &owner,
+            Method::POST,
+            "/v1/categories",
+            Some(&create(
+                media_category,
+                json!({"name":"QA media category","sort_order":1,"archived":false}),
+            )),
+        )
+        .await,
+        StatusCode::CREATED,
+    );
+    let media_data = json!({"name":"QA media product","sku":"QA-MEDIA","category_id":media_category,
+      "barcode":null,"image_key":null,"base_price_lak":1000,"tax_profile_id":null,"modifier_group_ids":[],"archived":false});
+    expect_status(
+        catalog_request(
+            &app,
+            &owner,
+            Method::POST,
+            "/v1/products",
+            Some(&create(media_product, media_data)),
+        )
+        .await,
+        StatusCode::CREATED,
+    );
+    let media_command = Uuid::new_v4();
+    let download_path = format!("/v1/products/{media_product}/image");
+    let upload_path = format!("{download_path}?command_id={media_command}&expected_version=1");
+    let png=STANDARD.decode("iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAIAAAAmkwkpAAAAEElEQVR4nGO4FKABRwzEcQAjMhSh+j4dDgAAAABJRU5ErkJggg==").unwrap();
+    let different_png=STANDARD.decode("iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAIAAAAmkwkpAAAAEElEQVR4nGMQ6bkERwzEcQBNshchpsA1IgAAAABJRU5ErkJggg==").unwrap();
+    expect_status(
+        image_upload(&app, &staff_session, &upload_path, png.clone()).await,
+        StatusCode::UNAUTHORIZED,
+    );
+    let image_saved = expect_status(
+        image_upload(&app, &owner, &upload_path, png.clone()).await,
+        StatusCode::OK,
+    )["data"]
+        .clone();
+    assert_eq!(image_saved["version"], 2);
+    assert_eq!(
+        expect_status(
+            image_upload(&app, &owner, &upload_path, png).await,
+            StatusCode::OK
+        )["data"],
+        image_saved
+    );
+    expect_status(
+        image_upload(&app, &owner, &upload_path, different_png).await,
+        StatusCode::CONFLICT,
+    );
+    let stored: Option<String> =
+        sqlx::query_scalar("SELECT image_key FROM pos.products WHERE (tenant_id,id)=($1,$2)")
+            .bind(new_tenant)
+            .bind(media_product)
+            .fetch_one(&admin)
+            .await
+            .unwrap();
+    assert_eq!(stored.as_deref(), image_saved["image_key"].as_str());
+    let media_audit:i64=sqlx::query_scalar("SELECT count(*) FROM pos.audit_events WHERE tenant_id=$1 AND target_id=$2 AND action='catalog.product_image_saved'")
+        .bind(new_tenant).bind(media_product).fetch_one(&admin).await.unwrap();
+    assert_eq!(media_audit, 1);
+    let product_events:i64=sqlx::query_scalar("SELECT count(*) FROM pos.store_event_stream WHERE tenant_id=$1 AND event_type='catalog.updated' AND payload->>'resource_id'=$2 AND payload->>'change'='catalog.product_saved'")
+        .bind(new_tenant).bind(media_product.to_string()).fetch_one(&admin).await.unwrap();
+    assert_eq!(product_events, 4);
+    let bad_path = format!(
+        "{download_path}?command_id={}&expected_version=2",
+        Uuid::new_v4()
+    );
+    expect_status(
+        image_upload(&app, &owner, &bad_path, b"not an image".to_vec()).await,
+        StatusCode::UNPROCESSABLE_ENTITY,
+    );
+
+    let resolved = expect_status(
+        catalog_request(&app, &owner, Method::GET, &download_path, None).await,
+        StatusCode::OK,
+    )["data"]
+        .clone();
+    assert_eq!(resolved["image_key"], image_saved["image_key"]);
+    assert_eq!(resolved["expires_in"], 60);
+    if real_s3 {
+        let response = reqwest::get(resolved["url"].as_str().unwrap()).await;
+        assert!(response.is_ok(), "QA signed route download transport");
+        let response = response.unwrap();
+        assert!(response.status().is_success());
+        let bytes = response.bytes().await.unwrap();
+        assert!(bytes.starts_with(&[0xff, 0xd8]));
+    } else {
+        assert!(
+            resolved["url"]
+                .as_str()
+                .unwrap()
+                .starts_with("https://media.example.test/")
+        );
+    }
+    owner_auth
+        .select_store(&owner_access, tenant, store, Uuid::new_v4())
+        .await
+        .unwrap();
+    expect_status(
+        catalog_request(&app, &owner, Method::GET, &download_path, None).await,
+        StatusCode::NOT_FOUND,
+    );
+    expect_status(
+        image_upload(&app, &owner, &bad_path, vec![1, 2, 3]).await,
+        StatusCode::NOT_FOUND,
+    );
+
+    owner_auth
+        .select_store(&owner_access, new_tenant, branch_id, Uuid::new_v4())
+        .await
+        .unwrap();
+    println!(
+        "PASS product upload/attachment/replay and scoped thumbnail route; real S3 backend={real_s3}"
     );
 
     let branch_records:(i64,i64,i64)=sqlx::query_as("SELECT
@@ -1565,13 +1795,18 @@ async fn owner_catalog_commands_conflict_replay_scope_and_availability_controls(
          GROUP BY e.store_id ORDER BY e.store_id",
     ).bind(tenant).fetch_all(&admin).await.unwrap();
     assert_eq!(fanout, [(store, 12, 1, 12), (other_store, 7, 1, 7)]);
-    let foreign_event_count: i64 =
-        sqlx::query_scalar("SELECT count(*) FROM pos.store_event_stream WHERE tenant_id <> $1")
-            .bind(tenant)
-            .fetch_one(&admin)
-            .await
-            .unwrap();
+    let foreign_event_count: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM pos.store_event_stream WHERE tenant_id <> $1 AND tenant_id <> $2",
+    )
+    .bind(tenant)
+    .bind(new_tenant)
+    .fetch_one(&admin)
+    .await
+    .unwrap();
     assert_eq!(foreign_event_count, 0);
+    let newly_seeded_media_events:i64=sqlx::query_scalar("SELECT count(*) FROM pos.store_event_stream WHERE tenant_id=$1 AND event_type='catalog.updated'")
+        .bind(new_tenant).fetch_one(&admin).await.unwrap();
+    assert_eq!(newly_seeded_media_events, 6);
 
     let register_id = Uuid::new_v4();
     let command = json!({"id":register_id,"command_id":Uuid::new_v4(),"name":"ຈຸດຊຳລະ QA"});

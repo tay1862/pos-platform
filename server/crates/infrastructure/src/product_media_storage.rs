@@ -1,19 +1,18 @@
-//! S3-compatible private transport. This adapter never infers authority from a
-//! path, provisions a bucket, or exposes storage credentials to callers.
+//! Private S3-compatible transport using a maintained SigV4 library. No
+//! storage authority comes from caller paths; no signed request is logged.
 use crate::product_media::{MAX_PRODUCT_IMAGE_BYTES, PreparedProductImage};
-use object_store::{
-    Attribute, Attributes, ClientOptions, ObjectStore, ObjectStoreExt, PutMode, PutOptions,
-    PutPayload, RetryConfig,
-    aws::{AmazonS3, AmazonS3Builder},
-    path::Path,
-    signer::{Method, Signer, Url},
-};
 use pos_application::catalog::media::ProductMediaKey;
+use reqwest::{
+    Client, Url,
+    header::{CACHE_CONTROL, CONTENT_TYPE, HeaderMap, HeaderValue, IF_NONE_MATCH},
+};
+use s3::{Bucket, Region, creds::Credentials};
 use sha2::{Digest, Sha256};
-use std::time::Duration;
+use std::{future::Future, pin::Pin, sync::Arc, time::Duration};
 
-const SIGNED_THUMBNAIL_SECONDS: u64 = 60;
+const SIGNED_THUMBNAIL_SECONDS: u32 = 60;
 const MAX_THUMBNAIL_BYTES: usize = 1024 * 1024;
+const NETWORK_TIMEOUT: Duration = Duration::from_secs(12);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MediaStorageError {
@@ -21,6 +20,8 @@ pub enum MediaStorageError {
     InvalidMedia,
     Conflict,
     Unavailable,
+    // Safe diagnostic category; never include signed URL, reply body or secrets.
+    ProviderStatus(u16),
 }
 
 pub struct ProductMediaS3Config {
@@ -29,13 +30,13 @@ pub struct ProductMediaS3Config {
     pub region: String,
     pub access_key: String,
     pub secret_key: String,
-    /// Only enable for an explicitly isolated loopback test server.
     pub allow_loopback_http: bool,
 }
 
 #[derive(Clone)]
 pub struct ProductMediaStorage {
-    backend: AmazonS3,
+    bucket: Arc<Bucket>,
+    http: Client,
 }
 
 impl ProductMediaStorage {
@@ -46,8 +47,8 @@ impl ProductMediaStorage {
             url.host_str(),
             Some("localhost" | "127.0.0.1" | "[::1]" | "::1")
         );
-        let allow_http = config.allow_loopback_http && is_loopback;
-        if (url.scheme() != "https" && !(url.scheme() == "http" && allow_http))
+        if (url.scheme() != "https"
+            && !(url.scheme() == "http" && config.allow_loopback_http && is_loopback))
             || url.host_str().is_none()
             || !url.username().is_empty()
             || url.password().is_some()
@@ -66,27 +67,33 @@ impl ProductMediaStorage {
         {
             return Err(MediaStorageError::InvalidConfiguration);
         }
-        let backend = AmazonS3Builder::new()
-            .with_endpoint(url.as_str().trim_end_matches('/'))
-            .with_bucket_name(config.bucket)
-            .with_region(config.region)
-            .with_access_key_id(config.access_key)
-            .with_secret_access_key(config.secret_key)
-            .with_virtual_hosted_style_request(false)
-            .with_allow_http(allow_http)
-            .with_client_options(
-                ClientOptions::new()
-                    .with_connect_timeout(Duration::from_secs(3))
-                    .with_timeout(Duration::from_secs(12)),
-            )
-            .with_retry(RetryConfig {
-                max_retries: 1,
-                retry_timeout: Duration::from_secs(15),
-                ..Default::default()
-            })
+        let credentials = Credentials::new(
+            Some(&config.access_key),
+            Some(&config.secret_key),
+            None,
+            None,
+            None,
+        )
+        .map_err(|_| MediaStorageError::InvalidConfiguration)?;
+        let region = Region::Custom {
+            region: config.region,
+            endpoint: url.as_str().trim_end_matches('/').to_owned(),
+        };
+        let bucket = Bucket::new(&config.bucket, region, credentials)
+            .map_err(|_| MediaStorageError::InvalidConfiguration)?
+            .with_path_style()
+            .with_request_timeout(NETWORK_TIMEOUT)
+            .map_err(|_| MediaStorageError::InvalidConfiguration)?;
+        let http = Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .connect_timeout(Duration::from_secs(3))
+            .timeout(NETWORK_TIMEOUT)
             .build()
             .map_err(|_| MediaStorageError::InvalidConfiguration)?;
-        Ok(Self { backend })
+        Ok(Self {
+            bucket: Arc::from(bucket),
+            http,
+        })
     }
 
     pub async fn store_product_image(
@@ -95,24 +102,35 @@ impl ProductMediaStorage {
         original: &[u8],
         prepared: &PreparedProductImage,
     ) -> Result<(), MediaStorageError> {
-        store_assets(&self.backend, key, original, prepared).await
+        store_assets(self, key, original, prepared).await
     }
-
-    /// Call only after the current product and exact key have been authorized.
+    /// Call only after resolving the currently authorized exact product row.
     pub async fn signed_thumbnail(
         &self,
         key: ProductMediaKey,
     ) -> Result<String, MediaStorageError> {
-        let path = Path::from(key.thumbnail());
-        let meta = self
-            .backend
-            .head(&path)
+        let (head, status) = self
+            .bucket
+            .head_object(key.thumbnail())
             .await
             .map_err(|_| MediaStorageError::Unavailable)?;
-        if meta.size == 0 || meta.size > MAX_THUMBNAIL_BYTES as u64 {
+        if status != 200 {
+            return Err(MediaStorageError::ProviderStatus(status));
+        }
+        if !head
+            .content_length
+            .is_some_and(|n| n > 0 && n <= MAX_THUMBNAIL_BYTES as i64)
+            || head.content_type.as_deref() != Some("image/jpeg")
+        {
             return Err(MediaStorageError::InvalidMedia);
         }
-        sign_thumbnail(&self.backend, key).await
+        self.sign_get(&key.thumbnail()).await
+    }
+    async fn sign_get(&self, path: &str) -> Result<String, MediaStorageError> {
+        self.bucket
+            .presign_get(path, SIGNED_THUMBNAIL_SECONDS, None)
+            .await
+            .map_err(|_| MediaStorageError::Unavailable)
     }
 }
 
@@ -131,23 +149,125 @@ fn valid_bucket(name: &str) -> bool {
             .is_some_and(u8::is_ascii_alphanumeric)
 }
 
-async fn sign_thumbnail(
-    backend: &AmazonS3,
-    key: ProductMediaKey,
-) -> Result<String, MediaStorageError> {
-    let url = backend
-        .signed_url(
-            Method::GET,
-            &Path::from(key.thumbnail()),
-            Duration::from_secs(SIGNED_THUMBNAIL_SECONDS),
-        )
-        .await
-        .map_err(|_| MediaStorageError::Unavailable)?;
-    Ok(url.to_string())
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CreateOutcome {
+    Created,
+    AlreadyExists,
 }
 
-async fn store_assets(
-    store: &dyn ObjectStore,
+trait ImmutableObjectTransport {
+    async fn create(
+        &self,
+        path: &str,
+        bytes: &[u8],
+        mime: &'static str,
+    ) -> Result<CreateOutcome, MediaStorageError>;
+    async fn exact_existing(
+        &self,
+        path: &str,
+        bytes: &[u8],
+        mime: &'static str,
+    ) -> Result<bool, MediaStorageError>;
+}
+
+fn create_headers(mime: &'static str) -> HeaderMap {
+    let mut headers = HeaderMap::new();
+    headers.insert(IF_NONE_MATCH, HeaderValue::from_static("*"));
+    headers.insert(CONTENT_TYPE, HeaderValue::from_static(mime));
+    headers.insert(
+        CACHE_CONTROL,
+        HeaderValue::from_static("private, max-age=60"),
+    );
+    headers
+}
+impl ImmutableObjectTransport for ProductMediaStorage {
+    async fn create(
+        &self,
+        path: &str,
+        bytes: &[u8],
+        mime: &'static str,
+    ) -> Result<CreateOutcome, MediaStorageError> {
+        let headers = create_headers(mime);
+        // The vetted signer binds the conditional-create and MIME headers to
+        // this one internal PUT. Never return this write URL to a caller.
+        let signed = self
+            .bucket
+            .presign_put(path, SIGNED_THUMBNAIL_SECONDS, Some(headers.clone()), None)
+            .await
+            .map_err(|_| MediaStorageError::Unavailable)?;
+        let response = self
+            .http
+            .put(signed)
+            .headers(headers)
+            .body(bytes.to_vec())
+            .send()
+            .await
+            .map_err(|_| MediaStorageError::Unavailable)?;
+        match response.status().as_u16() {
+            200..=299 => Ok(CreateOutcome::Created),
+            409 | 412 => Ok(CreateOutcome::AlreadyExists),
+            code => Err(MediaStorageError::ProviderStatus(code)),
+        }
+    }
+    async fn exact_existing(
+        &self,
+        path: &str,
+        bytes: &[u8],
+        mime: &'static str,
+    ) -> Result<bool, MediaStorageError> {
+        let (head, status) = self
+            .bucket
+            .head_object(path)
+            .await
+            .map_err(|_| MediaStorageError::Unavailable)?;
+        if status != 200 {
+            return Err(MediaStorageError::ProviderStatus(status));
+        }
+        if head.content_length != Some(bytes.len() as i64)
+            || head.content_type.as_deref() != Some(mime)
+        {
+            return Ok(false);
+        }
+        let signed = self.sign_get(path).await?;
+        let mut response = self
+            .http
+            .get(signed)
+            .send()
+            .await
+            .map_err(|_| MediaStorageError::Unavailable)?;
+        if response.status().as_u16() != 200 {
+            return Err(MediaStorageError::ProviderStatus(
+                response.status().as_u16(),
+            ));
+        }
+        if response
+            .headers()
+            .get(CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            != Some(mime)
+        {
+            return Ok(false);
+        }
+        let mut offset = 0usize;
+        while let Some(chunk) = response
+            .chunk()
+            .await
+            .map_err(|_| MediaStorageError::Unavailable)?
+        {
+            let end = offset
+                .checked_add(chunk.len())
+                .ok_or(MediaStorageError::InvalidMedia)?;
+            if bytes.get(offset..end) != Some(chunk.as_ref()) {
+                return Ok(false);
+            }
+            offset = end;
+        }
+        Ok(offset == bytes.len())
+    }
+}
+
+async fn store_assets<T: ImmutableObjectTransport>(
+    store: &T,
     key: ProductMediaKey,
     original: &[u8],
     prepared: &PreparedProductImage,
@@ -162,73 +282,57 @@ async fn store_assets(
     {
         return Err(MediaStorageError::InvalidMedia);
     }
-    // An identical retry can recover a completed original and continue to its
-    // thumbnail. Different bytes at either existing identity never overwrite.
+    immutable_put(store, &key.original(), original, prepared.original_mime).await?;
     immutable_put(
         store,
-        &Path::from(key.original()),
-        original,
-        prepared.original_mime,
-    )
-    .await?;
-    immutable_put(
-        store,
-        &Path::from(key.thumbnail()),
+        &key.thumbnail(),
         &prepared.thumbnail_jpeg,
         "image/jpeg",
     )
     .await?;
     Ok(())
 }
-
-async fn immutable_put(
-    store: &dyn ObjectStore,
-    path: &Path,
+async fn immutable_put<T: ImmutableObjectTransport>(
+    store: &T,
+    path: &str,
     bytes: &[u8],
     mime: &'static str,
 ) -> Result<(), MediaStorageError> {
-    let mut attributes = Attributes::new();
-    attributes.insert(Attribute::ContentType, mime.into());
-    attributes.insert(Attribute::CacheControl, "private, max-age=60".into());
-    let result = store
-        .put_opts(
-            path,
-            PutPayload::from(bytes.to_vec()),
-            PutOptions {
-                mode: PutMode::Create,
-                attributes,
-                ..Default::default()
-            },
-        )
-        .await;
-    match result {
-        Ok(_) => Ok(()),
-        Err(
-            object_store::Error::AlreadyExists { .. } | object_store::Error::Precondition { .. },
-        ) => {
-            let existing = store
-                .get(path)
-                .await
-                .map_err(|_| MediaStorageError::Unavailable)?;
-            if existing.meta.size != bytes.len() as u64
-                || existing
-                    .attributes
-                    .get(&Attribute::ContentType)
-                    .map(AsRef::as_ref)
-                    != Some(mime)
-            {
-                return Err(MediaStorageError::Conflict);
+    match store.create(path, bytes, mime).await? {
+        CreateOutcome::Created => Ok(()),
+        CreateOutcome::AlreadyExists => {
+            if store.exact_existing(path, bytes, mime).await? {
+                Ok(())
+            } else {
+                Err(MediaStorageError::Conflict)
             }
-            let prior = existing
-                .bytes()
-                .await
-                .map_err(|_| MediaStorageError::Unavailable)?;
-            if prior.as_ref() != bytes {
-                return Err(MediaStorageError::Conflict);
-            }
-            Ok(())
         }
-        Err(_) => Err(MediaStorageError::Unavailable),
+    }
+}
+
+/// HTTP boundary accepts only server-authorized typed keys.
+pub type MediaFuture<'a, T> =
+    Pin<Box<dyn Future<Output = Result<T, MediaStorageError>> + Send + 'a>>;
+pub trait ProductMediaBackend: Send + Sync {
+    fn store<'a>(
+        &'a self,
+        key: ProductMediaKey,
+        original: &'a [u8],
+        prepared: &'a PreparedProductImage,
+    ) -> MediaFuture<'a, ()>;
+    fn thumbnail(&self, key: ProductMediaKey) -> MediaFuture<'_, String>;
+}
+impl ProductMediaBackend for ProductMediaStorage {
+    fn store<'a>(
+        &'a self,
+        key: ProductMediaKey,
+        original: &'a [u8],
+        prepared: &'a PreparedProductImage,
+    ) -> MediaFuture<'a, ()> {
+        Box::pin(self.store_product_image(key, original, prepared))
+    }
+    fn thumbnail(&self, key: ProductMediaKey) -> MediaFuture<'_, String> {
+        Box::pin(self.signed_thumbnail(key))
     }
 }
 
@@ -236,8 +340,41 @@ async fn immutable_put(
 mod tests {
     use super::*;
     use crate::product_media::prepare_product_image;
-    use std::io::Cursor;
+    use std::{collections::HashMap, io::Cursor, sync::Mutex};
     use uuid::Uuid;
+    type MemoryObject = (&'static str, Vec<u8>);
+    #[derive(Default)]
+    struct MemoryTransport {
+        objects: Mutex<HashMap<String, MemoryObject>>,
+    }
+    impl ImmutableObjectTransport for MemoryTransport {
+        async fn create(
+            &self,
+            path: &str,
+            bytes: &[u8],
+            mime: &'static str,
+        ) -> Result<CreateOutcome, MediaStorageError> {
+            let mut objects = self.objects.lock().unwrap();
+            if objects.contains_key(path) {
+                return Ok(CreateOutcome::AlreadyExists);
+            }
+            objects.insert(path.to_owned(), (mime, bytes.to_vec()));
+            Ok(CreateOutcome::Created)
+        }
+        async fn exact_existing(
+            &self,
+            path: &str,
+            bytes: &[u8],
+            mime: &'static str,
+        ) -> Result<bool, MediaStorageError> {
+            Ok(self
+                .objects
+                .lock()
+                .unwrap()
+                .get(path)
+                .is_some_and(|(m, b)| *m == mime && b == bytes))
+        }
+    }
     fn key() -> ProductMediaKey {
         ProductMediaKey::new(Uuid::from_u128(1), Uuid::from_u128(2), Uuid::from_u128(3)).unwrap()
     }
@@ -250,7 +387,7 @@ mod tests {
     }
     #[tokio::test]
     async fn immutable_object_pair_replays_exact_bytes_and_rejects_different_content() {
-        let store = object_store::memory::InMemory::new();
+        let store = MemoryTransport::default();
         let original = png(20);
         let image = prepare_product_image(&original).unwrap();
         store_assets(&store, key(), &original, &image)
@@ -265,28 +402,9 @@ mod tests {
             store_assets(&store, key(), &changed, &changed_image).await,
             Err(MediaStorageError::Conflict)
         );
-        assert_eq!(
-            store
-                .get(&Path::from(key().original()))
-                .await
-                .unwrap()
-                .bytes()
-                .await
-                .unwrap()
-                .as_ref(),
-            original
-        );
-        assert_eq!(
-            store
-                .get(&Path::from(key().thumbnail()))
-                .await
-                .unwrap()
-                .bytes()
-                .await
-                .unwrap()
-                .as_ref(),
-            image.thumbnail_jpeg
-        );
+        let objects = store.objects.lock().unwrap();
+        assert_eq!(objects[&key().original()].1, original);
+        assert_eq!(objects[&key().thumbnail()].1, image.thumbnail_jpeg);
     }
     fn synthetic_config(endpoint: &str, allow_loopback_http: bool) -> ProductMediaS3Config {
         ProductMediaS3Config {
@@ -299,17 +417,32 @@ mod tests {
         }
     }
     #[tokio::test]
-    async fn signing_uses_canonical_thumbnail_path_and_bounded_ttl() {
+    async fn signing_uses_canonical_thumbnail_path_bounded_ttl_and_conditional_put() {
         let s =
             ProductMediaStorage::connect(synthetic_config("https://objects.example.test", false))
                 .unwrap();
-        let signed = sign_thumbnail(&s.backend, key()).await.unwrap();
-        let url = Url::parse(&signed).unwrap();
+        let url = Url::parse(&s.sign_get(&key().thumbnail()).await.unwrap()).unwrap();
         assert_eq!(url.scheme(), "https");
         assert!(url.path().ends_with(&key().thumbnail()));
         assert!(
             url.query_pairs()
                 .any(|(k, v)| k == "X-Amz-Expires" && v == "60")
+        );
+        let put = s
+            .bucket
+            .presign_put(
+                key().original(),
+                60,
+                Some(create_headers("image/png")),
+                None,
+            )
+            .await
+            .unwrap();
+        let put = Url::parse(&put).unwrap();
+        assert!(
+            put.query_pairs()
+                .any(|(k, v)| k == "X-Amz-SignedHeaders"
+                    && v.split(';').any(|h| h == "if-none-match"))
         );
         assert!(
             ProductMediaStorage::connect(synthetic_config("http://objects.example.test", true))
@@ -335,15 +468,15 @@ async fn s3_private_transport_integration() {
     let parsed = Url::parse(&endpoint).expect("valid disposable endpoint");
     assert_eq!(parsed.host_str(), Some("127.0.0.1"));
     assert_eq!(parsed.scheme(), "http");
-    let config = ProductMediaS3Config {
+    let storage = ProductMediaStorage::connect(ProductMediaS3Config {
         endpoint,
         bucket: env::var("POS_QA_MEDIA_BUCKET").unwrap(),
         region: "us-east-1".into(),
         access_key: env::var("POS_QA_MEDIA_ACCESS_KEY").unwrap(),
         secret_key: env::var("POS_QA_MEDIA_SECRET_KEY").unwrap(),
         allow_loopback_http: true,
-    };
-    let storage = ProductMediaStorage::connect(config).expect("disposable S3 configuration");
+    })
+    .expect("disposable S3 configuration");
     let key = ProductMediaKey::new(Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4()).unwrap();
     let mut png = Cursor::new(Vec::new());
     image::DynamicImage::ImageRgb8(image::RgbImage::from_pixel(12, 8, image::Rgb([90, 36, 17])))
@@ -359,6 +492,12 @@ async fn s3_private_transport_integration() {
         .store_product_image(key, &original, &prepared)
         .await
         .expect("exact storage retry");
+    // A conflicting immutable write to the same key must not replace original.
+    let other = vec![1, 2, 3];
+    assert_eq!(
+        immutable_put(&storage, &key.original(), &other, "image/png").await,
+        Err(MediaStorageError::Conflict)
+    );
     let url = storage
         .signed_thumbnail(key)
         .await
@@ -366,21 +505,22 @@ async fn s3_private_transport_integration() {
     let mut unsigned = Url::parse(&url).expect("valid signed response");
     assert_eq!(unsigned.host_str(), Some("127.0.0.1"));
     unsigned.set_query(None);
-    let client = reqwest::Client::builder()
-        .redirect(reqwest::redirect::Policy::none())
-        .timeout(Duration::from_secs(10))
-        .build()
-        .expect("HTTP client");
-    let denied = client.get(unsigned).send().await;
+    let denied = storage.http.get(unsigned).send().await;
     assert!(denied.is_ok(), "unsigned request transport");
     assert!(
         matches!(denied.unwrap().status().as_u16(), 401 | 403 | 404),
         "private unsigned object must be denied"
     );
-    let signed = client.get(url).send().await;
+    let signed = storage.http.get(url).send().await;
     assert!(signed.is_ok(), "signed request transport");
     let signed = signed.unwrap();
     assert!(signed.status().is_success());
-    let bytes = signed.bytes().await.expect("read bounded thumbnail");
-    assert_eq!(bytes.as_ref(), prepared.thumbnail_jpeg);
+    assert_eq!(
+        signed
+            .bytes()
+            .await
+            .expect("read bounded thumbnail")
+            .as_ref(),
+        prepared.thumbnail_jpeg
+    );
 }

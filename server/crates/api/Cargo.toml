@@ -12,10 +12,11 @@ zeroize.workspace = true
 pos-infrastructure = { path = "../infrastructure" }
 pos-application = { path = "../application" }
 serde.workspace = true
-tokio = { workspace = true, features = ["macros", "net", "rt-multi-thread"] }
+tokio = { workspace = true, features = ["macros", "net", "rt-multi-thread", "sync"] }
 uuid = { workspace = true, features = ["serde"] }
 
 [dev-dependencies]
+reqwest.workspace = true
 pos-worker = { path = "../worker" }
 webauthn-authenticator-rs = { version = "=0.6.3", features = ["softpasskey"] }
 serde_json.workspace = true

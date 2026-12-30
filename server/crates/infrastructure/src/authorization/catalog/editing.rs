@@ -638,3 +638,127 @@ impl StoreAuthorization<'_> {
         Ok(BulkProductOutcome::Applied(result))
     }
 }
+
+#[derive(Serialize)]
+pub struct SavedProductMedia {
+    pub id: Uuid,
+    pub version: i64,
+    pub image_key: String,
+}
+const MEDIA_ACTION: &str = "catalog.product_image_saved";
+
+impl StoreAuthorization<'_> {
+    async fn authorize_media_write(&mut self) -> CatalogResult<()> {
+        if self.actor.role != pos_application::authorization::Role::Owner {
+            return Err(AuthError::Forbidden.into());
+        }
+        self.authorize_catalog_change(Capability::CatalogWrite)
+            .await?;
+        self.require_recent_owner_for_ticket().await?;
+        Ok(())
+    }
+
+    /// Preflight before expensive storage. The command's stable asset ID makes
+    /// exact retry possible; no database lock is held during network I/O.
+    pub async fn media_upload_key(
+        &mut self,
+        product: Uuid,
+        command: Uuid,
+        expected: i64,
+    ) -> CatalogResult<pos_application::catalog::media::ProductMediaKey> {
+        self.authorize_media_write().await?;
+        if !(1..MAX_LAK).contains(&expected) {
+            return Err(AuthError::InvalidRequest.into());
+        }
+        let key = pos_application::catalog::media::ProductMediaKey::new(
+            self.actor.tenant_id,
+            product,
+            command,
+        )
+        .ok_or(AuthError::InvalidRequest)?;
+        let current: Option<(i64, bool)> = sqlx::query_as(
+            "SELECT version,archived_at IS NOT NULL FROM pos.products WHERE (tenant_id,id)=($1,$2)",
+        )
+        .bind(self.actor.tenant_id)
+        .bind(product)
+        .fetch_optional(self.tx.as_mut())
+        .await
+        .map_err(unavailable)?;
+        let (version, archived) = current.ok_or(CatalogError::NotFound)?;
+        let replay:bool=sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM pos.processed_commands WHERE (tenant_id,store_id,actor_id,command_id,action)=($1,$2,$3,$4,$5))",
+        ).bind(self.actor.tenant_id).bind(self.actor.store_id).bind(self.actor.membership_id)
+            .bind(command).bind(MEDIA_ACTION).fetch_one(self.tx.as_mut()).await.map_err(unavailable)?;
+        if !replay && archived {
+            return Err(CatalogError::ProductUnavailable);
+        }
+        if !replay && version != expected {
+            return Err(CatalogError::VersionConflict);
+        }
+        Ok(key)
+    }
+
+    /// Called only after both immutable objects exist. Recheck exact current
+    /// scope, product and command before making the public catalog reference.
+    pub async fn attach_product_media(
+        &mut self,
+        product: Uuid,
+        command: Uuid,
+        expected: i64,
+        key: pos_application::catalog::media::ProductMediaKey,
+        source_digest: [u8; 32],
+        request: Uuid,
+    ) -> CatalogResult<SavedProductMedia> {
+        let scoped = self.media_upload_key(product, command, expected).await?;
+        if scoped != key {
+            return Err(AuthError::Forbidden.into());
+        }
+        let saved = SavedProductMedia {
+            id: product,
+            version: expected + 1,
+            image_key: key.thumbnail(),
+        };
+        let canonical = serde_json::to_vec(&(product, expected, &saved.image_key, source_digest))
+            .map_err(|_| AuthError::Unavailable)?;
+        let digest = Sha256::digest(canonical);
+        if !self
+            .reserve_catalog_command(command, MEDIA_ACTION, &digest, &saved)
+            .await?
+        {
+            self.authorize_media_write().await?;
+            return Ok(saved);
+        }
+        sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1::uuid::text, 2026122804))")
+            .bind(self.actor.tenant_id)
+            .execute(self.tx.as_mut())
+            .await
+            .map_err(unavailable)?;
+        self.authorize_media_write().await?;
+        let version:Option<i64>=sqlx::query_scalar(
+            "UPDATE pos.products SET image_key=$4,version=version+1 WHERE (tenant_id,id,version)=($1,$2,$3)
+             AND archived_at IS NULL RETURNING version",
+        ).bind(self.actor.tenant_id).bind(product).bind(expected).bind(&saved.image_key)
+            .fetch_optional(self.tx.as_mut()).await.map_err(write_error)?;
+        if version != Some(saved.version) {
+            return Err(CatalogError::VersionConflict);
+        }
+        self.audit_catalog_change(
+            &SavedCatalogResource {
+                id: product,
+                version: saved.version,
+            },
+            expected,
+            MEDIA_ACTION,
+            request,
+        )
+        .await?;
+        // Reuse the existing tenant-wide product-change event contract.
+        sqlx::query("SELECT pos_private.append_catalog_update($1,'catalog.product_saved')")
+            .bind(product)
+            .execute(self.tx.as_mut())
+            .await
+            .map_err(unavailable)?;
+        self.authorize_media_write().await?;
+        Ok(saved)
+    }
+}
