@@ -1,6 +1,14 @@
 # OPS-03 production stations, job transitions and outbox
 
-**REVIEW** · Source `ddb8efdaa07fa9f8584c6c985eb5652d2b9a71ef` on `ops/ops-03`. The checkout was clean at validation start. The branch is stacked on `ops/ops-01` at `9e4c0c57908348881a3388db43a1d577b14af26e`. The baseline also includes verified CORE-04. [OPS-01 independent approval](https://github.com/tay1862/pos-platform/pull/15#issuecomment-8212025594) · [Production ADR](../adr/ops-03-production.md)
+**VERIFIED on the reviewed backend source** · An independent reviewer approved correction `3c988f189cf5543289b7f8d337c5ca4cbcfcd5a3` on `ops/ops-03` after rerunning both PostgreSQL suites. Initial implementation `ddb8efdaa07fa9f8584c6c985eb5652d2b9a71ef` and the correction had clean checkouts at validation start. The branch is stacked on verified `ops/ops-01` at `9e4c0c57908348881a3388db43a1d577b14af26e` and its CORE-04 baseline. [OPS-01 independent approval](https://github.com/tay1862/pos-platform/pull/15#issuecomment-8212025594) · [Production ADR](../adr/ops-03-production.md)
+
+## Review corrections
+
+- CORE-03 approval and KDS commands now lock shared production rows in job UUID order. Approval details keep their existing canonical unit order. The PostgreSQL lock-order test confirmed that an approval waiting for the first job leaves later job rows available. All four CORE-03 database tests passed.
+- Authorized Staff can read the current production job ID and version in ticket detail and use those values to serve a Ready job. The PostgreSQL operations test confirmed this workflow and null job fields for a counter-only unit. The station scope, 44 worker hints and ticket regressions passed again.
+- Locked Rust format, Clippy, build and all 16 workspace tests passed on the correction, along with OpenAPI, event contracts, Actionlint, Gitleaks, OSV, and `git diff --check`. The independent reviewer reran the CORE-03 and OPS-01/03 suites on separate disposable PostgreSQL 17.12 clusters. [Correction and independent transcripts](OPS-03-review-validation.txt)
+- The corrected local FIN-01 compatibility fixture `0b666bca5e613c5eee96ad239e0ff48a00a486a2` passed all 34 workspace tests and both real PostgreSQL suites. [Correction transcript](OPS-03-review-validation.txt)
+- GitHub ran the full server, Flutter Linux and security jobs successfully on initial QA head `57f1d188368987f1b4143b091940cc08b771dfe6`. The first iOS simulator job was cancelled with no runner or steps. [Initial CI](https://github.com/tay1862/pos-platform/actions/runs/52704478071)
 
 ## Acceptance evidence
 
@@ -32,4 +40,4 @@
 - `server/crates/api/tests/ops01_tickets.rs`, `server/crates/api/tests/ops03/production.rs`, `tests/integration/ops01_tickets_postgres.py`, `tests/integration/foundation.py` and `.github/workflows/foundation.yml` exercise the contracts and database operations.
 - `docs/adr/ops-03-production.md`, `docs/adr/README.md`, `docs/runbooks/local-development.md`, `docs/backlog.md`, `docs/progress.md` and this QA record capture decisions, tests and progress.
 
-The Blueprint, `AGENTS.md`, migrations and Flutter source match the base commit. The worker is configured per store with an active scoped identity. Existing pre-OPS-03 orders are retained. Any historical job recovery needs a separate operational decision. The independent review, device reconnect, production-scale latency, physical hardware and staging remain open. No deployment occurred.
+The Blueprint, `AGENTS.md`, migrations and Flutter source match the base commit. The worker is configured per store with an active scoped identity. Existing pre-OPS-03 orders are retained. Any historical job recovery needs a separate operational decision. Device reconnect, production-scale latency, physical hardware and staging remain open. OPS-02 may start with the reviewed OPS-01, FIN-01 and OPS-03 sources. No deployment occurred.
