@@ -51,6 +51,8 @@ pub struct EmployeeEdit {
     pub status: EmployeeStatus,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub role: Option<EmployeeRole>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub affected_store_ids: Option<Vec<Uuid>>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]

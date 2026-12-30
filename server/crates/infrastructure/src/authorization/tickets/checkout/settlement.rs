@@ -61,7 +61,11 @@ impl StoreAuthorization<'_> {
                 .bind(tenant).bind(store).bind(tender.tender_id).bind(payment).bind(method)
                 .bind(tender.amount_applied_lak.get()).bind(tender.received_lak.get())
                 .bind(tender.change_lak.get()).bind(verification).bind(verified_by).bind(reference)
-                .execute(self.tx.as_mut()).await.map_err(ticket_write_error)?;
+                .execute(self.tx.as_mut()).await.map_err(|error| {
+                    if error.as_database_error().and_then(|e|e.constraint()) == Some("payment_tenders_unique_transfer_ref") {
+                        TicketError::PaymentReviewRequired
+                    } else {ticket_write_error(error)}
+                })?;
         }
         if !plan.cash_applied_lak.is_zero() {
             let movement_count = sqlx::query(

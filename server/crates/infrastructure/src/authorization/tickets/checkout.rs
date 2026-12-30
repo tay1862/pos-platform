@@ -227,6 +227,7 @@ impl StoreAuthorization<'_> {
                 ticket_id,
                 checkout_version,
                 ticket_version,
+                collection_allowed: status == "ACTIVE" && !expired,
                 status,
                 expires_at,
                 register_id,
@@ -289,7 +290,11 @@ impl StoreAuthorization<'_> {
                 self.require_discount(discount).await?;
             }
             self.require_register_binding(view.register_id).await?;
-            return Ok(view);
+            // A replay never creates a new quote. Return its current state, not
+            // a historical ACTIVE command result which could prompt collection.
+            let current = self.checkout_record(view.checkout_id, false).await?;
+            self.authorize_checkout(&current).await?;
+            return Ok(current.view);
         }
         let (status, version, _) = self.checkout_ticket(ticket).await?;
         if status != "OPEN" {
@@ -301,6 +306,22 @@ impl StoreAuthorization<'_> {
         self.ensure_no_financial_lock(ticket).await?;
         self.lock_checkout_shift(input.register_id, input.shift_id)
             .await?;
+        let timezone_valid:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM pos.stores s
+            JOIN pg_catalog.pg_timezone_names tz ON tz.name=s.timezone WHERE (s.tenant_id,s.id)=($1,$2))")
+            .bind(self.actor.tenant_id).bind(self.actor.store_id)
+            .fetch_one(self.tx.as_mut()).await.map_err(unavailable)?;
+        if !timezone_valid {
+            return Err(TicketError::BusinessRuleViolation);
+        }
+        // The only currently supported synthetic discount rounding is the
+        // reviewed half-up algorithm. Deployment still requires owner/tax approval.
+        if input.discount.as_ref().is_some_and(|d| {
+            matches!(d.policy,
+            pos_application::tickets::checkout::CheckoutDiscountPolicy::Percent{rounding,..}
+            if rounding != pos_application::finance::RoundingMode::HalfUp)
+        }) {
+            return Err(TicketError::BusinessRuleViolation);
+        }
         let proposed_policy = input
             .discount
             .as_ref()

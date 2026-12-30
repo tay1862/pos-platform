@@ -115,6 +115,7 @@ impl PgOwnerAuth {
                 request,
                 before: None,
                 saved: &saved,
+                affected_stores: None,
             },
         )
         .await?;
@@ -127,7 +128,7 @@ impl PgOwnerAuth {
         &self,
         access: &str,
         id: Uuid,
-        input: EmployeeEdit,
+        mut input: EmployeeEdit,
         request: Uuid,
     ) -> EmployeeResult<EmployeeView> {
         if id.is_nil()
@@ -137,9 +138,27 @@ impl PgOwnerAuth {
             return Err(AuthError::InvalidRequest.into());
         }
         let name = normalize_name(&input.display_name)?;
+        if let Some(ids) = input.affected_store_ids.as_mut() {
+            if !(1..=100).contains(&ids.len()) || ids.iter().any(Uuid::is_nil) {
+                return Err(AuthError::InvalidRequest.into());
+            }
+            ids.sort_unstable();
+            if ids.windows(2).any(|p| p[0] == p[1]) {
+                return Err(AuthError::InvalidRequest.into());
+            }
+        }
         let (mut tx, scope) = self.device_transaction(access, true).await?;
         let action = "EMPLOYEE_EDITED";
-        let canonical = if let Some(role) = input.role {
+        let canonical = if let Some(ids) = &input.affected_store_ids {
+            serde_json::to_vec(&(
+                id,
+                input.expected_version,
+                &name,
+                input.status,
+                input.role,
+                ids,
+            ))
+        } else if let Some(role) = input.role {
             serde_json::to_vec(&(id, input.expected_version, &name, input.status, role))
         } else {
             serde_json::to_vec(&(id, input.expected_version, &name, input.status))
@@ -174,14 +193,21 @@ impl PgOwnerAuth {
             .fetch_one(tx.as_mut())
             .await
             .map_err(unavailable)?;
-        if !single {
+        let role_change = input.role.filter(|role| role.key() != before.role);
+        if !single && (input.affected_store_ids.is_none() || role_change.is_some()) {
             return Err(EmployeeError::MultiStore);
         }
-        let role_change = input.role.filter(|role| role.key() != before.role);
+        let effective_stores = input
+            .affected_store_ids
+            .clone()
+            .unwrap_or_else(|| vec![scope.store_id]);
         if before.status == "REVOKED" {
             return Err(EmployeeError::Ineligible);
         }
         let saved = if let Some(role) = role_change {
+            if !single || effective_stores.as_slice() != [scope.store_id] {
+                return Err(EmployeeError::MultiStore);
+            }
             if before.status != "INACTIVE"
                 || input.status.key() != "INACTIVE"
                 || before.display_name != name
@@ -207,23 +233,30 @@ impl PgOwnerAuth {
             if before.display_name == name && before.status == input.status.key() {
                 return Err(EmployeeError::Ineligible);
             }
-            // The database increments management_version; status transitions also
-            // advance the pre-existing auth epoch and session floor trigger.
-            let row: EmployeeRow = sqlx::query_as(
-                "UPDATE pos.memberships SET display_name=$4,status=$5
-                WHERE (tenant_id,id,management_version)=($1,$2,$3) AND role IN ('STAFF','KITCHEN')
-                RETURNING id,display_name,role,status,management_version",
+            let version: Option<i64> = sqlx::query_scalar(
+                "SELECT pos_private.change_scoped_employee_details($1,$2,$3,$4,$5)",
             )
-            .bind(scope.tenant_id)
             .bind(id)
             .bind(input.expected_version)
-            .bind(name)
+            .bind(&name)
             .bind(input.status.key())
-            .fetch_optional(tx.as_mut())
+            .bind(&effective_stores)
+            .fetch_one(tx.as_mut())
             .await
-            .map_err(write_error)?
-            .ok_or(EmployeeError::VersionConflict)?;
-            view(row)
+            .map_err(|error| {
+                if error.as_database_error().and_then(|e| e.code()).as_deref() == Some("42501") {
+                    EmployeeError::MultiStore
+                } else {
+                    write_error(error)
+                }
+            })?;
+            EmployeeView {
+                id,
+                display_name: name,
+                role: before.role.clone(),
+                status: input.status.key().to_owned(),
+                version: version.ok_or(EmployeeError::VersionConflict)?,
+            }
         };
         if saved.version != before.version + 1 {
             return Err(AuthError::Unavailable.into());
@@ -239,6 +272,7 @@ impl PgOwnerAuth {
                 request,
                 before: Some(&before),
                 saved: &saved,
+                affected_stores: Some(&effective_stores),
             },
         )
         .await?;
@@ -304,6 +338,7 @@ struct Change<'a, T> {
     request: Uuid,
     before: Option<&'a T>,
     saved: &'a T,
+    affected_stores: Option<&'a [Uuid]>,
 }
 
 async fn record<T: serde::Serialize>(
@@ -311,10 +346,19 @@ async fn record<T: serde::Serialize>(
     scope: &Scope,
     c: Change<'_, T>,
 ) -> EmployeeResult<()> {
+    let audit_value = |value: &T| {
+        let mut data = json!(value);
+        if let Some(stores) = c.affected_stores
+            && let Some(object) = data.as_object_mut()
+        {
+            object.insert("affected_store_ids".to_owned(), json!(stores));
+        }
+        data
+    };
     sqlx::query("INSERT INTO pos.audit_events (tenant_id,id,store_id,actor_id,action,target_type,target_id,request_id,before_redacted,after_redacted)
         VALUES ($1,gen_random_uuid(),$2,$3,$4,'EMPLOYEE',$5,$6,$7,$8)")
         .bind(scope.tenant_id).bind(scope.store_id).bind(scope.membership_id).bind(c.action).bind(c.target).bind(c.request)
-        .bind(c.before.map(|v|json!(v))).bind(json!(c.saved)).execute(tx.as_mut()).await.map_err(unavailable)?;
+        .bind(c.before.map(audit_value)).bind(audit_value(c.saved)).execute(tx.as_mut()).await.map_err(unavailable)?;
     let count=sqlx::query("INSERT INTO pos.processed_commands (tenant_id,store_id,actor_id,command_id,action,request_hash,result)
         VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT (tenant_id,command_id) DO NOTHING")
         .bind(scope.tenant_id).bind(scope.store_id).bind(scope.membership_id).bind(c.command).bind(c.action).bind(c.hash).bind(json!(c.saved))
@@ -421,6 +465,7 @@ impl PgOwnerAuth {
                 request,
                 before: Some(&before),
                 saved: &saved,
+                affected_stores: None,
             },
         )
         .await?;
@@ -580,6 +625,7 @@ impl PgOwnerAuth {
                 request,
                 before: Some(&before),
                 saved: &saved,
+                affected_stores: None,
             },
         )
         .await?;
