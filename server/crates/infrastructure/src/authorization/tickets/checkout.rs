@@ -13,6 +13,8 @@ use super::*;
 
 mod settlement;
 
+use settlement::SettlementOutcome;
+
 type TicketLock = (String, i64, String);
 type CheckoutRow = (
     Uuid,
@@ -30,6 +32,15 @@ type CheckoutRow = (
     bool,
     i64,
 );
+
+// Preserve the existing persisted command-view shape for pre-correction replays.
+#[derive(Deserialize, Serialize)]
+pub struct CheckoutCommandResult {
+    #[serde(flatten)]
+    pub view: CheckoutView,
+    #[serde(default)]
+    pub transfer_reference_conflict: bool,
+}
 
 struct CheckoutRecord {
     view: CheckoutView,
@@ -421,7 +432,7 @@ impl StoreAuthorization<'_> {
         id: Uuid,
         change: CheckoutChange,
         request: Uuid,
-    ) -> TicketResult<CheckoutView> {
+    ) -> TicketResult<CheckoutCommandResult> {
         self.require_collect(0).await?;
         let (command, expected, action) = change.identity();
         if id.is_nil() || command.is_nil() || expected < 1 {
@@ -434,14 +445,14 @@ impl StoreAuthorization<'_> {
         };
         let first = self.checkout_record(id, false).await?;
         self.authorize_checkout(&first).await?;
-        if let Some(view) = self
-            .lock_and_replay::<CheckoutView>(command, action, &hash)
+        if let Some(result) = self
+            .lock_and_replay::<CheckoutCommandResult>(command, action, &hash)
             .await?
         {
             if self.actor.role == Role::Owner {
                 self.require_recent_owner_for_ticket().await?;
             }
-            return Ok(view);
+            return Ok(result);
         }
         let (ticket_status, ticket_version, name) =
             self.checkout_ticket(first.view.ticket_id).await?;
@@ -510,10 +521,24 @@ impl StoreAuthorization<'_> {
                 let series = self
                     .lock_checkout_shift(row.view.register_id, row.view.shift_id)
                     .await?;
-                let needs_route = self
+                match self
                     .settle_checkout(&row.view, &name, series, &input, &plan)
-                    .await?;
-                ("COMMITTED", "CLOSED", resolution, "COMMITTED", needs_route)
+                    .await?
+                {
+                    SettlementOutcome::Applied { needs_route } => {
+                        ("COMMITTED", "CLOSED", resolution, "COMMITTED", needs_route)
+                    }
+                    SettlementOutcome::TransferReferenceConflict => (
+                        "REVIEW",
+                        "CHECKOUT",
+                        Some(
+                            "Confirmed transfer reference already recorded; reconcile funds"
+                                .to_owned(),
+                        ),
+                        "TRANSFER_REFERENCE_CONFLICT",
+                        false,
+                    ),
+                }
             }
         };
         sqlx::query(
@@ -547,8 +572,6 @@ impl StoreAuthorization<'_> {
         .execute(self.tx.as_mut())
         .await
         .map_err(ticket_write_error)?;
-        self.record_command(command, action, &hash, &stored.view)
-            .await?;
         if self.actor.role == Role::Owner {
             self.require_recent_owner_for_ticket().await?;
         }
@@ -558,7 +581,12 @@ impl StoreAuthorization<'_> {
         {
             self.require_discount(discount).await?;
         }
-        Ok(stored.view)
+        let result = CheckoutCommandResult {
+            view: stored.view,
+            transfer_reference_conflict: outcome == "TRANSFER_REFERENCE_CONFLICT",
+        };
+        self.record_command(command, action, &hash, &result).await?;
+        Ok(result)
     }
 
     async fn set_checkout_ticket_state(
