@@ -121,6 +121,256 @@ pub(super) async fn verify(f: Fixture<'_>) {
         StatusCode::UNAUTHORIZED,
     )
     .await;
+    // Employee-centric set is atomic for this one Kitchen member; the
+    // station-centric command remains available and versions are explicit.
+    let retained_member = Uuid::new_v4();
+    f.command(
+        f.owner,
+        Method::POST,
+        "/v1/employees",
+        &json!({"command_id":Uuid::new_v4(),"id":retained_member,
+        "display_name":"Synthetic other kitchen member","role":"KITCHEN"}),
+        StatusCode::CREATED,
+    )
+    .await;
+    let cafe_members = format!("/v1/stations/{cafe}/members");
+    let retained = f
+        .command(
+            f.owner,
+            Method::PUT,
+            &cafe_members,
+            &json!({"command_id":Uuid::new_v4(),"expected_version":1,
+        "membership_ids":[retained_member]}),
+            StatusCode::OK,
+        )
+        .await;
+    assert_eq!(retained["data"]["version"], 2);
+    let member_path = format!("/v1/employees/{member}/stations");
+    let member_before = f.get(f.owner, &member_path, StatusCode::OK).await;
+    assert_eq!(
+        member_before["data"]["stations"].as_array().unwrap().len(),
+        1
+    );
+    assert_eq!(
+        member_before["data"]["stations"][0]["station_id"],
+        json!(kitchen_station)
+    );
+    f.get(f.staff, &member_path, StatusCode::FORBIDDEN).await;
+    let employee_batch = json!({"command_id":Uuid::new_v4(),"expected_permission_epoch":member_before["data"]["permission_epoch"],
+        "station_ids":[kitchen_station,cafe],"station_versions":[{"station_id":kitchen_station,"expected_version":2},{"station_id":cafe,"expected_version":2}]});
+    // Model another management path holding the target lifecycle lock.
+    // The Owner command must fail promptly, roll back and release its family
+    // guard; the exact same command remains retryable after the lock is gone.
+    let mut held = f.admin.begin().await.unwrap();
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1::uuid::text||':'||$2::uuid::text,202612310035))")
+        .bind(fixture(901)).bind(member).execute(held.as_mut()).await.unwrap();
+    let blocked = tokio::time::timeout(
+        std::time::Duration::from_secs(2),
+        f.command(
+            f.owner,
+            Method::PUT,
+            &member_path,
+            &employee_batch,
+            StatusCode::SERVICE_UNAVAILABLE,
+        ),
+    )
+    .await;
+    assert!(
+        blocked.is_ok(),
+        "employee station command must not wait on lifecycle lock while holding Owner family"
+    );
+    held.commit().await.unwrap();
+    assert_eq!(
+        f.get(f.owner, &member_path, StatusCode::OK).await["data"],
+        member_before["data"]
+    );
+    let mut stale = employee_batch.clone();
+    stale["station_versions"][1]["expected_version"] = json!(9);
+    f.command(
+        f.owner,
+        Method::PUT,
+        &member_path,
+        &stale,
+        StatusCode::CONFLICT,
+    )
+    .await;
+    assert_eq!(
+        f.get(f.owner, &member_path, StatusCode::OK).await["data"],
+        member_before["data"]
+    );
+    f.command(
+        f.staff,
+        Method::PUT,
+        &member_path,
+        &employee_batch,
+        StatusCode::FORBIDDEN,
+    )
+    .await;
+    let added = f
+        .command(
+            f.owner,
+            Method::PUT,
+            &member_path,
+            &employee_batch,
+            StatusCode::OK,
+        )
+        .await;
+    assert_eq!(added["data"]["stations"].as_array().unwrap().len(), 2);
+    assert!(
+        added["data"]["permission_epoch"].as_i64().unwrap()
+            > member_before["data"]["permission_epoch"].as_i64().unwrap()
+    );
+    assert_eq!(
+        f.command(
+            f.owner,
+            Method::PUT,
+            &member_path,
+            &employee_batch,
+            StatusCode::OK
+        )
+        .await["data"],
+        added["data"]
+    );
+    let mut wrong = employee_batch.clone();
+    wrong["station_ids"] = json!([kitchen_station]);
+    f.command(
+        f.owner,
+        Method::PUT,
+        &member_path,
+        &wrong,
+        StatusCode::CONFLICT,
+    )
+    .await;
+    let restored=f.command(f.owner,Method::PUT,&member_path,&json!({
+        "command_id":Uuid::new_v4(),"expected_permission_epoch":added["data"]["permission_epoch"],
+        "station_ids":[kitchen_station],"station_versions":[{"station_id":kitchen_station,"expected_version":2},{"station_id":cafe,"expected_version":3}]
+    }),StatusCode::OK).await;
+    assert_eq!(
+        restored["data"]["stations"],
+        member_before["data"]["stations"]
+    );
+    let cafe_after = f.get(f.owner, "/v1/stations", StatusCode::OK).await;
+    let cafe_after = cafe_after["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|v| v["id"] == json!(cafe))
+        .unwrap();
+    assert_eq!(cafe_after["membership_ids"], json!([retained_member]));
+    assert_eq!(cafe_after["version"], 4);
+    // Two distinct commands based on the same member epoch may not both win.
+    let race_a = json!({"command_id":Uuid::new_v4(),"expected_permission_epoch":restored["data"]["permission_epoch"],
+        "station_ids":[kitchen_station,cafe],"station_versions":[{"station_id":kitchen_station,"expected_version":2},{"station_id":cafe,"expected_version":4}]});
+    let mut race_b = race_a.clone();
+    race_b["command_id"] = json!(Uuid::new_v4());
+    let (one, two) = tokio::join!(
+        send(
+            f.app,
+            f.owner,
+            Method::PUT,
+            &member_path,
+            Some(&race_a),
+            None
+        ),
+        send(
+            f.app,
+            f.owner,
+            Method::PUT,
+            &member_path,
+            Some(&race_b),
+            None
+        )
+    );
+    let (winner, loser) = if one.0 == StatusCode::OK {
+        (one, two)
+    } else {
+        (two, one)
+    };
+    assert_eq!(loser.0, StatusCode::CONFLICT);
+    let winner = expect_status(winner, StatusCode::OK);
+    let final_state=f.command(f.owner,Method::PUT,&member_path,&json!({
+       "command_id":Uuid::new_v4(),"expected_permission_epoch":winner["data"]["permission_epoch"],
+       "station_ids":[kitchen_station],"station_versions":[{"station_id":kitchen_station,"expected_version":2},{"station_id":cafe,"expected_version":5}]
+    }),StatusCode::OK).await;
+    assert_eq!(
+        final_state["data"]["stations"],
+        member_before["data"]["stations"]
+    );
+    let station_state = f.get(f.owner, "/v1/stations", StatusCode::OK).await;
+    let cafe_after = station_state["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|v| v["id"] == json!(cafe))
+        .unwrap();
+    assert_eq!(cafe_after["membership_ids"], json!([retained_member]));
+    assert_eq!(cafe_after["version"], 6);
+    // Same verified Owner family; race a global employee-detail command
+    // (family then member lifecycle lock) against the station set. It must
+    // serialize or return safe stale/contended status, never hang.
+    let employee_path = format!("/v1/employees/{member}");
+    let employees = f
+        .get(f.owner, "/v1/employees?limit=100", StatusCode::OK)
+        .await;
+    let employee = employees["data"]["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["id"] == json!(member))
+        .unwrap();
+    let detail_edit = json!({"command_id":Uuid::new_v4(),"expected_version":employee["version"],
+      "display_name":"QA kitchen renamed","status":"ACTIVE","affected_store_ids":[fixture(903)]});
+    let no_op_set = json!({"command_id":Uuid::new_v4(),"expected_permission_epoch":final_state["data"]["permission_epoch"],
+      "station_ids":[kitchen_station],"station_versions":[{"station_id":kitchen_station,"expected_version":2}]});
+    let (detail_result, set_result) =
+        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            tokio::join!(
+                send(
+                    f.app,
+                    f.owner,
+                    Method::PATCH,
+                    &employee_path,
+                    Some(&detail_edit),
+                    None
+                ),
+                send(
+                    f.app,
+                    f.owner,
+                    Method::PUT,
+                    &member_path,
+                    Some(&no_op_set),
+                    None
+                )
+            )
+        })
+        .await
+        .expect("employee lifecycle and station set must not deadlock");
+    expect_status(detail_result, StatusCode::OK);
+    assert!(
+        matches!(
+            set_result.0,
+            StatusCode::OK | StatusCode::CONFLICT | StatusCode::SERVICE_UNAVAILABLE
+        ),
+        "{}",
+        set_result.1
+    );
+    let employees = f
+        .get(f.owner, "/v1/employees?limit=100", StatusCode::OK)
+        .await;
+    let employee = employees["data"]["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["id"] == json!(member))
+        .unwrap();
+    assert_eq!(employee["display_name"], "QA kitchen renamed");
+    assert_eq!(
+        f.get(f.owner, &member_path, StatusCode::OK).await["data"]["stations"],
+        member_before["data"]["stations"]
+    );
+    println!(
+        "PASS MGT03 employee-centric station set current epoch, all versions, stale rollback, replay, concurrent one winner, lifecycle contention and other member preserved"
+    );
     let kitchen = f.kitchen_session().await;
     let assigned_stations = f.get(&kitchen, "/v1/stations", StatusCode::OK).await;
     let visible = assigned_stations["data"].as_array().unwrap();
