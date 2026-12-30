@@ -31,6 +31,8 @@ use crate::{
     owner_auth::{SESSION_COOKIE, check_command_id, check_origin, cookie},
 };
 
+mod production;
+
 #[derive(Clone)]
 struct Routes {
     auth: PgAuthorization,
@@ -67,6 +69,7 @@ pub fn routes(
             get(list_presets).post(create_preset),
         )
         .route("/v1/ticket-name-presets/{id}", patch(update_preset))
+        .merge(production::routes())
         .layer(DefaultBodyLimit::max(65_536))
         .with_state(Routes {
             auth,
@@ -362,6 +365,11 @@ impl IntoResponse for Failure {
                 "tickets.version_conflict",
             ),
             TicketLocked => (StatusCode::CONFLICT, "TICKET_LOCKED", "tickets.locked"),
+            StationDenied => (
+                StatusCode::FORBIDDEN,
+                "STATION_DENIED",
+                "production.station_denied",
+            ),
             DuplicateTicketName(conflict) => {
                 if let Some(conflict) = conflict {
                     details.push(conflict);

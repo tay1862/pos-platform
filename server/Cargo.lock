@@ -1914,6 +1914,7 @@ dependencies = [
  "base64 0.22.1",
  "pos-application",
  "pos-infrastructure",
+ "pos-worker",
  "serde",
  "serde_json",
  "sqlx",
@@ -1964,6 +1965,13 @@ dependencies = [
 [[package]]
 name = "pos-worker"
 version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "sqlx",
+ "tokio",
+ "uuid",
+]
 
 [[package]]
 name = "potential_utf"
