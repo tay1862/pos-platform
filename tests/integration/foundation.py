@@ -98,6 +98,22 @@ def check_contracts(openapi):
         raise AssertionError("Binding accepted missing target or invalid version")
     print("PASS assigned/unassigned register binding contract and 2 invalid variants", flush=True)
 
+    business = Draft202012Validator({"$ref":"#/components/schemas/OwnerBusinessPage",
+        "components":openapi["components"]},format_checker=FormatChecker())
+    stores = Draft202012Validator({"$ref":"#/components/schemas/OwnerBusinessStorePage",
+        "components":openapi["components"]},format_checker=FormatChecker())
+    business_row = {"id":reg["id"],"name":"QA Business","default_locale":"lo"}
+    store_row = {"id":reg["id"],"name":"QA Store","currency":"LAK","timezone":"Asia/Vientiane","day_cutoff":"04:00:00"}
+    def page(row):
+        return {"request_id":reg["command_id"],"data":{"items":[row],"next_after":None}}
+    business.validate(page(business_row))
+    stores.validate(page(store_row))
+    assert not business.is_valid(page({**business_row,"default_locale":"fr"}))
+    assert not business.is_valid(page({**business_row,"user_email":"fixture@example.test"}))
+    assert not stores.is_valid(page({**store_row,"currency":"USD"}))
+    assert not stores.is_valid(page({**store_row,"owner_id":reg["id"]}))
+    print("PASS Owner business/branch selector responses and 4 invalid variants",flush=True)
+
     employee = Draft202012Validator({"$ref":"#/components/schemas/EmployeeCreate","components":openapi["components"]},
                                     format_checker=FormatChecker())
     example_employee = {"id":"a72e4985-b34c-4a94-932d-e87228ec3191",
