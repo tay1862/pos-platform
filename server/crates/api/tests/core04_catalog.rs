@@ -506,6 +506,162 @@ async fn owner_catalog_commands_conflict_replay_scope_and_availability_controls(
         branch_register["data"]["items"][0]["id"],
         created_branch["register_id"]
     );
+    let profile_path = format!("/v1/stores/{branch_id}");
+    let profile = expect_status(
+        catalog_request(&app, &owner, Method::GET, &profile_path, None).await,
+        StatusCode::OK,
+    )["data"]
+        .clone();
+    assert_eq!(profile["version"], 1);
+    assert_eq!(profile["business_time_version"], 1);
+    let foreign_profile = format!("/v1/stores/{store}");
+    expect_status(
+        catalog_request(&app, &owner, Method::GET, &foreign_profile, None).await,
+        StatusCode::FORBIDDEN,
+    );
+    let branch_register_id =
+        Uuid::parse_str(created_branch["register_id"].as_str().unwrap()).unwrap();
+    let owner_member_id =
+        Uuid::parse_str(created_business["membership_id"].as_str().unwrap()).unwrap();
+    let shift_id = Uuid::new_v4();
+    let mut shift_tx = admin.begin().await.unwrap();
+    sqlx::query("INSERT INTO pos.shifts(tenant_id,store_id,id,register_id,opened_by,opening_cash) VALUES($1,$2,$3,$4,$5,0)")
+        .bind(new_tenant).bind(branch_id).bind(shift_id).bind(branch_register_id).bind(owner_member_id)
+        .execute(shift_tx.as_mut()).await.unwrap();
+    let time_change = json!({"command_id":Uuid::new_v4(),"expected_version":1,"name":"QA renamed branch",
+        "timezone":"Asia/Vientiane","day_cutoff":"05:00"});
+    let (blocked, ()) = tokio::join!(
+        catalog_request(
+            &app,
+            &owner,
+            Method::PATCH,
+            &profile_path,
+            Some(&time_change)
+        ),
+        async {
+            wait_for_catalog_lock(&admin, "SELECT pos_private.edit_owner_store_profile").await;
+            shift_tx.commit().await.unwrap();
+        }
+    );
+    expect_status(blocked, StatusCode::UNPROCESSABLE_ENTITY);
+    let rename = json!({"command_id":Uuid::new_v4(),"expected_version":1,"name":"QA renamed branch",
+        "timezone":"Asia/Vientiane","day_cutoff":"04:00"});
+    let renamed = expect_status(
+        catalog_request(&app, &owner, Method::PATCH, &profile_path, Some(&rename)).await,
+        StatusCode::OK,
+    )["data"]
+        .clone();
+    assert_eq!(renamed["version"], 2);
+    assert_eq!(renamed["business_time_version"], 1);
+    let mut exact = rename.clone();
+    exact["day_cutoff"] = json!("04:00:00");
+    assert_eq!(
+        expect_status(
+            catalog_request(&app, &owner, Method::PATCH, &profile_path, Some(&exact)).await,
+            StatusCode::OK
+        )["data"],
+        renamed
+    );
+    let mut stale_change = time_change.clone();
+    stale_change["command_id"] = json!(Uuid::new_v4());
+    expect_status(
+        catalog_request(
+            &app,
+            &owner,
+            Method::PATCH,
+            &profile_path,
+            Some(&stale_change),
+        )
+        .await,
+        StatusCode::CONFLICT,
+    );
+    let mut current_time = time_change.clone();
+    current_time["expected_version"] = json!(2);
+    expect_status(
+        catalog_request(
+            &app,
+            &owner,
+            Method::PATCH,
+            &profile_path,
+            Some(&current_time),
+        )
+        .await,
+        StatusCode::UNPROCESSABLE_ENTITY,
+    );
+    sqlx::query("UPDATE pos.shifts SET closed_at=clock_timestamp(),expected_at_close=0,actual_cash=0 WHERE (tenant_id,store_id,id)=($1,$2,$3)")
+        .bind(new_tenant).bind(branch_id).bind(shift_id).execute(&admin).await.unwrap();
+    let review_ticket = Uuid::new_v4();
+    let review_checkout = Uuid::new_v4();
+    sqlx::query(
+        "INSERT INTO pos.tickets(tenant_id,store_id,id,name,normalized_name,status,opened_by)
+        VALUES($1,$2,$3,'QA profile checkout','qa profile checkout','CHECKOUT',$4)",
+    )
+    .bind(new_tenant)
+    .bind(branch_id)
+    .bind(review_ticket)
+    .bind(owner_member_id)
+    .execute(&admin)
+    .await
+    .unwrap();
+    sqlx::query("INSERT INTO pos.checkout_sessions(tenant_id,store_id,id,ticket_id,ticket_version,total_due,status,actor_id,expires_at,quote_snapshot,funds_review)
+        VALUES($1,$2,$3,$4,1,1000,'REVIEW',$5,clock_timestamp()+interval '10 minutes','{}',true)")
+        .bind(new_tenant).bind(branch_id).bind(review_checkout).bind(review_ticket).bind(owner_member_id).execute(&admin).await.unwrap();
+    expect_status(
+        catalog_request(
+            &app,
+            &owner,
+            Method::PATCH,
+            &profile_path,
+            Some(&current_time),
+        )
+        .await,
+        StatusCode::UNPROCESSABLE_ENTITY,
+    );
+    sqlx::query(
+        "UPDATE pos.checkout_sessions SET status='CANCELLED',funds_review=false WHERE id=$1",
+    )
+    .bind(review_checkout)
+    .execute(&admin)
+    .await
+    .unwrap();
+    let updated = expect_status(
+        catalog_request(
+            &app,
+            &owner,
+            Method::PATCH,
+            &profile_path,
+            Some(&current_time),
+        )
+        .await,
+        StatusCode::OK,
+    )["data"]
+        .clone();
+    assert_eq!(updated["version"], 3);
+    assert_eq!(updated["business_time_version"], 2);
+    assert_eq!(updated["day_cutoff"], "05:00:00");
+    let mut different = current_time.clone();
+    different["name"] = json!("Conflicting store name");
+    expect_status(
+        catalog_request(&app, &owner, Method::PATCH, &profile_path, Some(&different)).await,
+        StatusCode::CONFLICT,
+    );
+    assert!(
+        sqlx::query(
+            "UPDATE pos.stores SET profile_version=profile_version+1 WHERE (tenant_id,id)=($1,$2)"
+        )
+        .bind(new_tenant)
+        .bind(branch_id)
+        .execute(&admin)
+        .await
+        .is_err()
+    );
+    let profile_audits:i64=sqlx::query_scalar("SELECT count(*) FROM pos.audit_events WHERE (tenant_id,store_id)=($1,$2) AND action='STORE_PROFILE_UPDATED' AND before_redacted IS NOT NULL AND after_redacted IS NOT NULL")
+        .bind(new_tenant).bind(branch_id).fetch_one(&admin).await.unwrap();
+    assert_eq!(profile_audits, 2);
+    println!(
+        "PASS selected Owner store profile revisions, concurrent open shift guard, business-time version and exact replay"
+    );
+
     let branch_records:(i64,i64,i64)=sqlx::query_as("SELECT
         (SELECT count(*) FROM pos.store_memberships WHERE (tenant_id,store_id)=($1,$2)),
         (SELECT count(*) FROM pos.registers WHERE (tenant_id,store_id)=($1,$2)),

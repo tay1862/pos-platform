@@ -1145,6 +1145,51 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/OwnerBusinessCreated' }
         default: { $ref: '#/components/responses/OwnerAuthError' }
+  /v1/stores/{id}:
+    get:
+      operationId: getOwnerStoreProfile
+      summary: Read current selected Owner store profile and edit versions
+      security:
+        - ownerWeb: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Selected active store profile
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/StoreProfileEnvelope' }
+        default: { $ref: '#/components/responses/OwnerAuthError' }
+    patch:
+      operationId: editOwnerStoreProfile
+      summary: Versioned recent-MFA selected store profile edit
+      description: Name and business time only. Time changes require closed shifts and resolved checkout; no store archival. Exact command replay preserves original result.
+      security:
+        - ownerWeb: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - $ref: '#/components/parameters/OwnerOrigin'
+        - $ref: '#/components/parameters/ApprovalIdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/StoreProfileEdit' }
+      responses:
+        '200':
+          description: Updated profile or exact replay
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/StoreProfileEnvelope' }
+        '409': { $ref: '#/components/responses/OwnerAuthError' }
+        '422': { $ref: '#/components/responses/OwnerAuthError' }
+        default: { $ref: '#/components/responses/OwnerAuthError' }
   /v1/owner-invitations:
     post:
       operationId: issueOwnerInvitation
@@ -3314,6 +3359,33 @@ components:
               maxItems: 100
               items: { $ref: '#/components/schemas/RegisterView' }
             next_after: { type: [string, 'null'], format: uuid }
+    StoreProfileEdit:
+      type: object
+      additionalProperties: false
+      required: [command_id, expected_version, name, timezone, day_cutoff]
+      properties:
+        command_id: { type: string, format: uuid }
+        expected_version: { type: integer, minimum: 1, maximum: 9007199254740990 }
+        name: { type: string, minLength: 1, maxLength: 120 }
+        timezone: { type: string, minLength: 1, maxLength: 128 }
+        day_cutoff: { type: string, pattern: '^([01][0-9]|2[0-3]):[0-5][0-9](:[0-5][0-9])?$' }
+    StoreProfileEnvelope:
+      type: object
+      required: [request_id, data]
+      properties:
+        request_id: { type: string, format: uuid }
+        data:
+          type: object
+          additionalProperties: false
+          required: [id, name, currency, timezone, day_cutoff, version, business_time_version]
+          properties:
+            id: { type: string, format: uuid }
+            name: { type: string }
+            currency: { const: LAK }
+            timezone: { type: string }
+            day_cutoff: { type: string }
+            version: { type: integer, minimum: 1, maximum: 9007199254740991 }
+            business_time_version: { type: integer, minimum: 1, maximum: 9007199254740991 }
     OwnerBranchCreate:
       type: object
       additionalProperties: false

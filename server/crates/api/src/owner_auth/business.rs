@@ -2,15 +2,17 @@
 use axum::{
     Json, Router,
     extract::{
-        Query, State,
-        rejection::{JsonRejection, QueryRejection},
+        Path, Query, State,
+        rejection::{JsonRejection, PathRejection, QueryRejection},
     },
-    http::{HeaderMap, StatusCode},
-    response::Response,
+    http::{HeaderMap, StatusCode, header},
+    response::{IntoResponse, Response},
     routing::get,
 };
 use pos_application::authentication::AuthError;
-use pos_infrastructure::owner_auth::business::{BranchCreate, BusinessCreate};
+use pos_infrastructure::owner_auth::business::{
+    BranchCreate, BusinessCreate, StoreProfileEdit, StoreProfileError,
+};
 use serde::Deserialize;
 use uuid::Uuid;
 
@@ -20,6 +22,7 @@ pub(super) fn routes() -> Router<Sessions> {
     Router::new()
         .route("/v1/tenants", get(tenants).post(create))
         .route("/v1/stores", get(stores).post(create_branch))
+        .route("/v1/stores/{id}", get(profile).patch(edit_profile))
 }
 
 #[derive(Deserialize)]
@@ -103,4 +106,79 @@ async fn create_branch(
     let mut response = success(request, result);
     *response.status_mut() = StatusCode::CREATED;
     Ok(response)
+}
+
+async fn profile(
+    State(state): State<Sessions>,
+    headers: HeaderMap,
+    path: Result<Path<Uuid>, PathRejection>,
+) -> Result<Response, Failure> {
+    let owner = state.owner.ok_or(AuthError::Rejected)?;
+    check_origin(&headers, &owner, false)?;
+    let access = cookie(&headers, SESSION_COOKIE)?.ok_or(AuthError::Rejected)?;
+    let Path(id) = path.map_err(|_| AuthError::InvalidRequest)?;
+    Ok(success(
+        Uuid::new_v4(),
+        owner.store_profile(access, id).await?,
+    ))
+}
+
+struct ProfileFailure(StoreProfileError);
+impl From<AuthError> for ProfileFailure {
+    fn from(e: AuthError) -> Self {
+        Self(e.into())
+    }
+}
+impl From<StoreProfileError> for ProfileFailure {
+    fn from(e: StoreProfileError) -> Self {
+        Self(e)
+    }
+}
+impl IntoResponse for ProfileFailure {
+    fn into_response(self) -> Response {
+        let (status, code, message_key) = match self.0 {
+            StoreProfileError::Auth(auth) => return Failure::from(auth).into_response(),
+            StoreProfileError::VersionConflict => (
+                StatusCode::CONFLICT,
+                "VERSION_CONFLICT",
+                "store.profile_version_conflict",
+            ),
+            StoreProfileError::OutstandingWork => (
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "BUSINESS_RULE_VIOLATION",
+                "store.business_time_change_requires_closed_shifts",
+            ),
+        };
+        (
+            status,
+            [(header::CACHE_CONTROL, "no-store")],
+            Json(crate::ErrorResponse {
+                error: crate::ErrorData {
+                    code,
+                    message_key,
+                    details: [],
+                },
+                request_id: Uuid::new_v4().to_string(),
+            }),
+        )
+            .into_response()
+    }
+}
+async fn edit_profile(
+    State(state): State<Sessions>,
+    headers: HeaderMap,
+    path: Result<Path<Uuid>, PathRejection>,
+    input: Result<Json<StoreProfileEdit>, JsonRejection>,
+) -> Result<Response, ProfileFailure> {
+    let owner = state.owner.ok_or(AuthError::Rejected)?;
+    check_origin(&headers, &owner, true)?;
+    let access = cookie(&headers, SESSION_COOKIE)?.ok_or(AuthError::Rejected)?;
+    let Path(id) = path.map_err(|_| AuthError::InvalidRequest)?;
+    let Json(input) = input.map_err(|_| AuthError::InvalidRequest)?;
+    check_command_id(&headers, input.command_id)?;
+    let request = Uuid::new_v4();
+    Ok(success(
+        request,
+        owner.edit_store_profile(access, id, input, request).await?,
+    ))
 }

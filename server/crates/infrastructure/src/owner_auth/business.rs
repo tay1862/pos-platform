@@ -281,3 +281,97 @@ fn provision_error(error: sqlx::Error) -> AuthError {
         _ => unavailable(error),
     }
 }
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StoreProfileEdit {
+    pub command_id: Uuid,
+    pub expected_version: i64,
+    pub name: String,
+    pub timezone: String,
+    pub day_cutoff: String,
+}
+
+#[derive(serde::Deserialize, Serialize)]
+pub struct StoreProfile {
+    pub id: Uuid,
+    pub name: String,
+    pub currency: String,
+    pub timezone: String,
+    pub day_cutoff: String,
+    pub version: i64,
+    pub business_time_version: i64,
+}
+
+#[derive(Debug)]
+pub enum StoreProfileError {
+    Auth(AuthError),
+    VersionConflict,
+    OutstandingWork,
+}
+impl From<AuthError> for StoreProfileError {
+    fn from(error: AuthError) -> Self {
+        Self::Auth(error)
+    }
+}
+
+impl PgOwnerAuth {
+    pub async fn store_profile(&self, access: &str, target: Uuid) -> Result<StoreProfile> {
+        if target.is_nil() {
+            return Err(AuthError::InvalidRequest);
+        }
+        let mut tx = self.business_transaction(access).await?;
+        let row: Option<serde_json::Value> =
+            sqlx::query_scalar("SELECT pos_private.read_owner_store_profile($1)")
+                .bind(target)
+                .fetch_one(tx.as_mut())
+                .await
+                .map_err(unavailable)?;
+        let profile =
+            serde_json::from_value(row.ok_or(AuthError::Forbidden)?).map_err(unavailable)?;
+        tx.commit().await.map_err(unavailable)?;
+        Ok(profile)
+    }
+
+    pub async fn edit_store_profile(
+        &self,
+        access: &str,
+        target: Uuid,
+        input: StoreProfileEdit,
+        request: Uuid,
+    ) -> std::result::Result<StoreProfile, StoreProfileError> {
+        if target.is_nil()
+            || input.command_id.is_nil()
+            || !(1..9_007_199_254_740_991).contains(&input.expected_version)
+            || input.timezone.is_empty()
+            || input.timezone.len() > 128
+            || input.timezone.chars().any(char::is_control)
+            || !matches!(input.day_cutoff.len(), 5 | 8)
+        {
+            return Err(AuthError::InvalidRequest.into());
+        }
+        let name = pos_application::employees::normalize_name(&input.name)?;
+        let mut tx = self.business_transaction(access).await?;
+        let row: serde_json::Value =
+            sqlx::query_scalar("SELECT pos_private.edit_owner_store_profile($1,$2,$3,$4,$5,$6,$7)")
+                .bind(target)
+                .bind(input.command_id)
+                .bind(input.expected_version)
+                .bind(name)
+                .bind(input.timezone)
+                .bind(input.day_cutoff)
+                .bind(request)
+                .fetch_one(tx.as_mut())
+                .await
+                .map_err(
+                    |e| match e.as_database_error().and_then(|e| e.code()).as_deref() {
+                        Some("40001") => StoreProfileError::VersionConflict,
+                        Some("P0422") => StoreProfileError::OutstandingWork,
+                        _ => provision_error(e).into(),
+                    },
+                )?;
+        let profile = serde_json::from_value(row).map_err(unavailable)?;
+        tx.commit().await.map_err(unavailable)?;
+        Ok(profile)
+    }
+}
