@@ -1,4 +1,4 @@
-//! HTTP boundary. The foundation exposes operational probes only.
+//! HTTP boundary and redacted operational probes.
 
 use axum::{Json, Router, extract::State, http::StatusCode, response::IntoResponse, routing::get};
 use pos_infrastructure::Postgres;
@@ -15,11 +15,49 @@ pub mod tickets;
 
 pub use auth_peer::with_trusted_auth_proxy;
 
+#[derive(Clone)]
+pub struct Readiness {
+    probes: Vec<Postgres>,
+}
+
+impl Readiness {
+    pub fn new(postgres: Postgres) -> Self {
+        Self {
+            probes: vec![postgres],
+        }
+    }
+
+    /// Only service startup supplies its configured role pools.
+    pub fn require(&mut self, probe: Postgres) {
+        self.probes.push(probe);
+    }
+
+    async fn is_ready(&self) -> bool {
+        // Each pool probe already has a two-second timeout. Run in parallel
+        // so a multi-role outage cannot add up five sequential timeouts.
+        let mut tasks = tokio::task::JoinSet::new();
+        for probe in &self.probes {
+            let probe = probe.clone();
+            tasks.spawn(async move { probe.is_ready().await });
+        }
+        while let Some(result) = tasks.join_next().await {
+            if !matches!(result, Ok(true)) {
+                return false;
+            }
+        }
+        true
+    }
+}
+
 pub fn router(postgres: Postgres) -> Router {
+    router_with_readiness(Readiness::new(postgres))
+}
+
+pub fn router_with_readiness(readiness: Readiness) -> Router {
     Router::new()
         .route("/v1/health/live", get(live))
         .route("/v1/health/ready", get(ready))
-        .with_state(postgres)
+        .with_state(readiness)
 }
 
 #[derive(Serialize)]
@@ -59,8 +97,8 @@ async fn live() -> Json<HealthResponse> {
     Json(HealthResponse::new("live"))
 }
 
-async fn ready(State(postgres): State<Postgres>) -> impl IntoResponse {
-    if postgres.is_ready().await {
+async fn ready(State(readiness): State<Readiness>) -> impl IntoResponse {
+    if readiness.is_ready().await {
         return Json(HealthResponse::new("ready")).into_response();
     }
 

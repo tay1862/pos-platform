@@ -11,6 +11,10 @@ pub struct Postgres {
 }
 
 impl Postgres {
+    pub(crate) fn from_pool(pool: PgPool) -> Self {
+        Self { pool }
+    }
+
     pub fn connect_lazy(database_url: &str) -> Result<Self, Error> {
         let pool = PgPoolOptions::new()
             .max_connections(5)

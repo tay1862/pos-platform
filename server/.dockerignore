@@ -1,0 +1,17 @@
+# Allow only the Rust workspace sources and locked dependency manifests.
+**
+!Cargo.toml
+!Cargo.lock
+!crates/
+!crates/**/Cargo.toml
+!crates/**/src/
+!crates/**/src/**
+# Never pass local environment files or signing/credential material.
+**/.env
+**/.env.*
+**/*.pem
+**/*.key
+**/*.p12
+**/*.pfx
+**/*.jks
+**/*.keystore

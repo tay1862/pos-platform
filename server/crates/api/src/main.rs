@@ -16,6 +16,7 @@ use tokio::net::TcpListener;
 
 #[tokio::main]
 async fn main() -> io::Result<()> {
+    validate_service_configuration()?;
     let database_url = env::var("DATABASE_URL")
         .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "DATABASE_URL is required"))?;
     let postgres = Postgres::connect_lazy(&database_url).map_err(|_| {
@@ -34,7 +35,8 @@ async fn main() -> io::Result<()> {
     let mail = (enrollment_url.is_some() || owner_url.is_some())
         .then(owner_mail)
         .transpose()?;
-    let mut app = pos_api::router(postgres);
+    let mut readiness = pos_api::Readiness::new(postgres);
+    let mut app = axum::Router::new();
     if let Some(database_url) = enrollment_url {
         let database_url = database_url.into_string().map_err(|_| {
             io::Error::new(
@@ -46,6 +48,7 @@ async fn main() -> io::Result<()> {
         let store = PgEnrollment::connect(&database_url).await.map_err(|_| {
             io::Error::other("Owner enrollment database is unavailable or misconfigured")
         })?;
+        readiness.require(store.readiness_probe());
         app = app.merge(pos_api::owner_enrollment::routes(OwnerEnrollment::new(
             store, mail,
         )));
@@ -66,6 +69,7 @@ async fn main() -> io::Result<()> {
         let auth = PgOwnerAuth::connect(&database_url, factors)
             .await
             .map_err(|_| io::Error::other("Owner auth database is unavailable or misconfigured"))?;
+        readiness.require(auth.readiness_probe());
         app = app.merge(pos_api::owner_auth::routes(
             auth.clone(),
             mail.expect("configured Owner auth mail"),
@@ -98,6 +102,7 @@ async fn main() -> io::Result<()> {
             .map_err(|_| {
                 io::Error::other("Device auth database is unavailable or misconfigured")
             })?;
+        readiness.require(auth.readiness_probe());
         app = app.merge(pos_api::device_auth::native_routes(auth.clone()));
         device = Some(auth);
     }
@@ -111,6 +116,7 @@ async fn main() -> io::Result<()> {
         let authorization = PgAuthorization::connect(&url)
             .await
             .map_err(|_| io::Error::other("Runtime database is unavailable or misconfigured"))?;
+        readiness.require(authorization.readiness_probe());
         app = app
             .merge(pos_api::approvals::routes(
                 authorization.clone(),
@@ -131,6 +137,8 @@ async fn main() -> io::Result<()> {
     if device.is_some() || owner.is_some() {
         app = app.merge(pos_api::owner_auth::sessions(device, owner));
     }
+
+    app = app.merge(pos_api::router_with_readiness(readiness));
 
     if let Some(value) = env::var_os("POS_AUTH_TRUSTED_PROXY_IP") {
         let proxy = value
@@ -156,6 +164,52 @@ async fn main() -> io::Result<()> {
     .await
 }
 
+const ROLE_DATABASES: [&str; 4] = [
+    "POS_OWNER_ENROLLMENT_DATABASE_URL",
+    "POS_OWNER_AUTH_DATABASE_URL",
+    "POS_DEVICE_AUTH_DATABASE_URL",
+    "POS_RUNTIME_DATABASE_URL",
+];
+
+fn validate_deployment_mode(mode: &str, configured: [bool; 4]) -> io::Result<()> {
+    match mode {
+        "development" => Ok(()),
+        "staging" | "production" => {
+            if let Some((name, _)) = ROLE_DATABASES
+                .iter()
+                .zip(configured)
+                .find(|(_, present)| !present)
+            {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    format!("{name} is required for {mode}"),
+                ));
+            }
+            Ok(())
+        }
+        _ => Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "POS_DEPLOYMENT_MODE must be development, staging, or production",
+        )),
+    }
+}
+
+fn validate_service_configuration() -> io::Result<()> {
+    let mode = match env::var("POS_DEPLOYMENT_MODE") {
+        Ok(value) => value,
+        Err(env::VarError::NotPresent) => "development".to_owned(),
+        Err(_) => {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "POS_DEPLOYMENT_MODE is invalid",
+            ));
+        }
+    };
+    let configured =
+        ROLE_DATABASES.map(|name| env::var_os(name).is_some_and(|value| !value.is_empty()));
+    validate_deployment_mode(&mode, configured)
+}
+
 fn required_env(name: &'static str) -> io::Result<String> {
     env::var(name).map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, name))
 }
@@ -173,4 +227,25 @@ fn owner_mail() -> io::Result<SmtpVerificationMail> {
             "Owner SMTP configuration is invalid",
         )
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn deployment_requires_every_route_pool_but_development_keeps_health_only_mode() {
+        assert!(validate_deployment_mode("development", [false; 4]).is_ok());
+        assert!(validate_deployment_mode("production", [true; 4]).is_ok());
+        assert!(validate_deployment_mode("staging", [true; 4]).is_ok());
+        for i in 0..4 {
+            let mut configured = [true; 4];
+            configured[i] = false;
+            for mode in ["staging", "production"] {
+                let error = validate_deployment_mode(mode, configured).unwrap_err();
+                assert!(error.to_string().contains(ROLE_DATABASES[i]));
+            }
+        }
+        assert!(validate_deployment_mode("unknown", [true; 4]).is_err());
+    }
 }
