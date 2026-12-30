@@ -1,0 +1,11 @@
+# Configured backend process readiness — synthetic QA
+
+This checkpoint implements no feature or deployment-policy change. It expands the existing CORE-04 PostgreSQL integration driver to build and start the actual Rust API executable in explicit staging mode, with the isolated health, Owner enrollment, Owner authentication, device authentication and application runtime connection pools. It uses generated synthetic logins in the driver's existing disposable PostgreSQL 17.12 database.
+
+The process binds an operating-system-allocated loopback port; the smoke checks `/v1/health/live`, `/v1/health/ready`, and normal session requirements on three registered routes. External SMTP and S3 are not contacted; generated synthetic mail placeholder settings are only constructor inputs, and no registration, email, real account, money, or user data is used. The process is always terminated and captured diagnostics are not printed with credentials. This is actual executable startup, not just hosting a test Axum router.
+
+The worker executable is also started using its normal configured-store mechanism and the isolated worker login. Existing committed synthetic notifications are observed draining from the pending outbox; no public notification service or web client is used. The process is always terminated. This is not dynamic discovery of newly onboarded stores.
+
+It augments the existing hosted CORE-04 step. This does not certify production Docker Compose, reverse proxy/TLS, worker scope onboarding, provider reachability, backup/restore, hardware, performance, or any release gate. Deployment requires the Blueprint-approved environment, actual pre-production tests and Owner authorization.
+
+Actual final test: fresh native PostgreSQL 17.12 CORE04 3/3 passed, locked API and worker binary builds passed, actual configured staging API five role pools and health/normal session route smoke PASS, actual worker drained pre-existing synthetic store notifications PASS. Both processes terminated; no remaining API/worker processes observed. Python compilation and git diff --check pass. The first API-only smoke also passed; the final rerun additionally included the worker. Hosted CI pending; no external infrastructure provisioned.

@@ -38,6 +38,8 @@ Inspect the sanitized worker log and, via scoped operational access, the age of 
 
 Set POS_DEPLOYMENT_MODE=development for isolated health-only/local development. This is also the default for the existing foundation smoke test. Explicit staging or production mode requires all four owner enrollment, owner auth, device auth and runtime database configurations; the process refuses to start if one is missing or empty. The existing DATABASE_URL readiness pool and required owner mail/origin and device pepper inputs remain required where applicable. Set this mode explicitly when packaging a deployment; it is not an approval to release.
 
+The CORE-04 integration driver now also starts the actual configured API executable and worker on a disposable loopback database, checks their normal operation, and terminates them. See [configured process QA](../qa/staging-process-readiness.md).
+
 All configured role pools are probed concurrently (bounded two seconds per probe) without creating duplicate pools. Public readiness remains a generic 200 or redacted 503; liveness does not query databases. This is database connectivity readiness only, not proof of email delivery, worker/outbox progress, tax policy readiness, production load, migration success, or hardware. The worker and external services require separate readiness/monitoring and staging acceptance under Blueprint §13 and QA-04.
 
 ### Product media (MGT-01 draft backend)
