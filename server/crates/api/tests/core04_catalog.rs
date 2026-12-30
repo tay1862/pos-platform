@@ -402,7 +402,7 @@ async fn owner_catalog_commands_conflict_replay_scope_and_availability_controls(
         Some(owner_auth.clone()),
         Some(media_backend),
     )
-    .merge(pos_api::owner_auth::module_routes(
+    .merge(pos_api::owner_auth::management_read_routes(
         auth.clone(),
         Some(owner_auth.clone()),
     ))
@@ -618,6 +618,56 @@ async fn owner_catalog_commands_conflict_replay_scope_and_availability_controls(
         .select_store(&owner_access, new_tenant, new_store, Uuid::new_v4())
         .await
         .unwrap();
+    // Selected-store audit metadata only, recent-first stable cursor.
+    let audit_path = "/v1/audit-events";
+    let earlier = Uuid::new_v4();
+    let latest = Uuid::new_v4();
+    let foreign = Uuid::new_v4();
+    let tenant_only = Uuid::new_v4();
+    sqlx::query("INSERT INTO pos.audit_events(tenant_id,id,store_id,action,target_type,request_id,after_redacted,reason,created_at)
+      VALUES ($1,$2,$3,'qa.audit.earlier','QA',gen_random_uuid(),'{}','qa-private-detail',clock_timestamp()+interval '1 hour'),
+             ($1,$4,$3,'qa.audit.latest','QA',gen_random_uuid(),'{\"fixture\":\"qa-private-detail\"}','qa-private-detail',clock_timestamp()+interval '2 hours'),
+             ($5,$6,$7,'qa.audit.foreign','QA',gen_random_uuid(),'{}',NULL,clock_timestamp()+interval '3 hours'),
+             ($1,$8,NULL,'qa.audit.tenant_only','QA',gen_random_uuid(),'{}',NULL,clock_timestamp()+interval '4 hours')")
+        .bind(new_tenant).bind(earlier).bind(new_store).bind(latest).bind(tenant).bind(foreign).bind(store).bind(tenant_only)
+        .execute(&admin).await.unwrap();
+    let first_audit = expect_status(
+        catalog_request(&app, &owner, Method::GET, "/v1/audit-events?limit=1", None).await,
+        StatusCode::OK,
+    );
+    let item = &first_audit["data"]["items"][0];
+    assert_eq!(item["id"], json!(latest));
+    assert_eq!(item["action"], "qa.audit.latest");
+    assert_eq!(first_audit["data"]["next_after"], json!(latest));
+    assert!(item.get("after_redacted").is_none() && item.get("reason").is_none());
+    assert!(!first_audit.to_string().contains("qa-private-detail"));
+    let second_audit = expect_status(
+        catalog_request(
+            &app,
+            &owner,
+            Method::GET,
+            &format!("/v1/audit-events?limit=1&after={latest}"),
+            None,
+        )
+        .await,
+        StatusCode::OK,
+    );
+    assert_eq!(second_audit["data"]["items"][0]["id"], json!(earlier));
+    for invalid in [
+        format!("/v1/audit-events?after={foreign}"),
+        format!("/v1/audit-events?after={tenant_only}"),
+        "/v1/audit-events?limit=0".to_owned(),
+        "/v1/audit-events?tenant_id=ignored".to_owned(),
+    ] {
+        expect_status(
+            catalog_request(&app, &owner, Method::GET, &invalid, None).await,
+            StatusCode::BAD_REQUEST,
+        );
+    }
+    expect_status(
+        catalog_request(&app, &staff_session, Method::GET, audit_path, None).await,
+        StatusCode::UNAUTHORIZED,
+    );
     let register_list = expect_status(
         catalog_request(&app, &owner, Method::GET, "/v1/registers", None).await,
         StatusCode::OK,

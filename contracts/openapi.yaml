@@ -1245,6 +1245,27 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/OwnerModulePageEnvelope'}
         default: {$ref: '#/components/responses/OwnerAuthError'}
+  /v1/audit-events:
+    get:
+      operationId: listOwnerAuditMetadata
+      summary: Recent selected-store Owner audit metadata
+      description: Current selected store only; excludes tenant-only events and raw stored redacted detail/reason fields. Metadata is immutable and no mutation endpoint is exposed.
+      security:
+        - ownerWeb: []
+      parameters:
+        - name: after
+          in: query
+          schema: {type: string, format: uuid}
+        - name: limit
+          in: query
+          schema: {type: integer, minimum: 1, maximum: 100, default: 50}
+      responses:
+        '200':
+          description: Audit metadata in descending recorded time and ID order; no-store
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/OwnerAuditPageEnvelope'}
+        default: {$ref: '#/components/responses/OwnerAuthError'}
   /v1/owner-invitations:
     post:
       operationId: issueOwnerInvitation
@@ -3475,6 +3496,34 @@ components:
               maxItems: 100
               items: { $ref: '#/components/schemas/RegisterView' }
             next_after: { type: [string, 'null'], format: uuid }
+    OwnerAuditPageEnvelope:
+      type: object
+      additionalProperties: false
+      required: [request_id, data]
+      properties:
+        request_id: {type: string, format: uuid}
+        data:
+          type: object
+          additionalProperties: false
+          required: [items, next_after]
+          properties:
+            items:
+              type: array
+              maxItems: 100
+              items:
+                type: object
+                additionalProperties: false
+                required: [id, actor_id, device_id, action, target_type, target_id, request_id, created_at]
+                properties:
+                  id: {type: string, format: uuid}
+                  actor_id: {type: [string, 'null'], format: uuid}
+                  device_id: {type: [string, 'null'], format: uuid}
+                  action: {type: string, minLength: 1, maxLength: 128}
+                  target_type: {type: string, minLength: 1, maxLength: 128}
+                  target_id: {type: [string, 'null'], format: uuid}
+                  request_id: {type: string, format: uuid}
+                  created_at: {type: string, format: date-time}
+            next_after: {type: [string, 'null'], format: uuid}
     OwnerModulePageEnvelope:
       type: object
       additionalProperties: false
