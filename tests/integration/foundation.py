@@ -133,6 +133,15 @@ def check_contracts(openapi):
     assert not branch.is_valid({**branch_setup,"membership_id":reg["id"]})
     assert not branch.is_valid({**branch_setup,"day_cutoff":"24:00"})
     print("PASS Owner branch provisioning request and 3 invalid variants",flush=True)
+    profile = Draft202012Validator({"$ref":"#/components/schemas/StoreProfileEdit",
+        "components":openapi["components"]},format_checker=FormatChecker())
+    profile_edit={"command_id":reg["command_id"],"expected_version":1,"name":"QA Branch",
+        "timezone":"Asia/Vientiane","day_cutoff":"04:00:00"}
+    profile.validate(profile_edit)
+    assert not profile.is_valid({**profile_edit,"status":"INACTIVE"})
+    assert not profile.is_valid({**profile_edit,"expected_version":0})
+    assert not profile.is_valid({**profile_edit,"day_cutoff":"25:00"})
+    print("PASS selected store profile contract and 3 invalid variants",flush=True)
 
     employee = Draft202012Validator({"$ref":"#/components/schemas/EmployeeCreate","components":openapi["components"]},
                                     format_checker=FormatChecker())
