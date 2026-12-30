@@ -97,6 +97,34 @@ def check_contracts(openapi):
         raise AssertionError("Binding accepted missing target or invalid version")
     print("PASS assigned/unassigned register binding contract and 2 invalid variants", flush=True)
 
+    employee = Draft202012Validator({"$ref":"#/components/schemas/EmployeeCreate","components":openapi["components"]},
+                                    format_checker=FormatChecker())
+    example_employee = {"id":"a72e4985-b34c-4a94-932d-e87228ec3191",
+        "command_id":"158e72f4-54ce-4176-9436-f80a63830d81","display_name":"QA employee","role":"STAFF"}
+    employee.validate(example_employee)
+    employee.validate({**example_employee,"role":"KITCHEN"})
+    for invalid in ({**example_employee,"role":"OWNER"},{**example_employee,"user_id":example_employee["id"]},
+                    {**example_employee,"display_name":""}):
+        if employee.is_valid(invalid): raise AssertionError("Employee create accepted invalid role/identity/name")
+    print("PASS employee Staff/Kitchen contracts and 3 invalid variants",flush=True)
+
+    permissions=Draft202012Validator(
+        {"$ref":"#/components/schemas/EmployeePermissionsEdit","components":openapi["components"]},
+        format_checker=FormatChecker())
+    permission_body={"command_id":example_employee["command_id"],"expected_permission_epoch":1,
+        "overrides":[{"permission_key":"payment.collect","allowed":True,"amount_limit_lak":1000},
+                     {"permission_key":"ticket.append","allowed":False}]}
+    permissions.validate(permission_body)
+    permissions.validate({**permission_body,"overrides":[]})
+    for override in (
+        {"permission_key":"payment.refund","allowed":True},
+        {"permission_key":"ticket.append","allowed":True,"amount_limit_lak":1000},
+        {"permission_key":"payment.collect","allowed":False,"amount_limit_lak":1000},
+        {"permission_key":"payment.collect","allowed":True,"amount_limit_lak":-1},
+    ):
+        assert not permissions.is_valid({**permission_body,"overrides":[override]})
+    print("PASS Staff override contracts and 4 invalid variants",flush=True)
+
     schema = json.loads(EVENT_FILE.read_text())
     Draft202012Validator.check_schema(schema)
     validator = Draft202012Validator(schema, format_checker=FormatChecker())

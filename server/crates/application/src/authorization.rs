@@ -131,6 +131,24 @@ impl Capability {
         self.rule().0
     }
 
+    /// Only Staff defaults, optional grants and approval-gated capabilities
+    /// can be configured. An override never changes the underlying role.
+    pub fn is_staff_configurable(self) -> bool {
+        !matches!(self.rule().1, StaffRule::Denied)
+    }
+
+    /// Only monetary actions that evaluate an amount may carry a limit.
+    pub fn supports_staff_amount_limit(self) -> bool {
+        matches!(
+            self,
+            Self::TicketCancelWaiting
+                | Self::TicketCancelStarted
+                | Self::DiscountApply
+                | Self::PaymentCollect
+                | Self::ShiftCashMove
+        )
+    }
+
     fn rule(self) -> (&'static str, StaffRule, KitchenRule) {
         use KitchenRule as Kitchen;
         use StaffRule as Staff;

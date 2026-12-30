@@ -62,8 +62,17 @@ pub(super) async fn exercise(f: Fixture<'_>) {
     let register = Uuid::new_v4();
     let shift = Uuid::new_v4();
     let printer = Uuid::new_v4();
-    let member = fixture(907);
+    let member = Uuid::new_v4();
     let other_member = fixture(928);
+    post(
+        app,
+        owner,
+        "/v1/employees",
+        &json!({"id":member,"command_id":Uuid::new_v4(),
+        "display_name":"QA checkout staff","role":"STAFF"}),
+        StatusCode::CREATED,
+    )
+    .await;
     let created = post(
         app,
         owner,
@@ -107,7 +116,7 @@ pub(super) async fn exercise(f: Fixture<'_>) {
     .execute(admin)
     .await
     .unwrap();
-    for (branch, id) in [(store, member), (fixture(904), other_member)] {
+    for (branch, id) in [(store, fixture(907)), (fixture(904), other_member)] {
         for capability in ["payment.collect", "receipt.read"] {
             sqlx::query("INSERT INTO pos.employee_permissions
                 (tenant_id,id,membership_id,store_id,permission_key,allowed)
@@ -116,7 +125,27 @@ pub(super) async fn exercise(f: Fixture<'_>) {
                 .bind(tenant).bind(id).bind(branch).bind(capability).execute(admin).await.unwrap();
         }
     }
-    let staff_grant = activate(admin, device, tenant, store, member).await;
+    let code = post(
+        app,
+        owner,
+        "/v1/activation-codes",
+        &json!({"membership_id":member}),
+        StatusCode::CREATED,
+    )
+    .await;
+    let staff_grant = device
+        .activate(
+            Activation {
+                code: code["data"]["code"].as_str().unwrap().to_owned(),
+                pin: "516209".to_owned(),
+                name: "QA checkout Staff".to_owned(),
+                platform: "android".to_owned(),
+            },
+            "192.0.2.95".parse().unwrap(),
+            Uuid::new_v4(),
+        )
+        .await
+        .unwrap();
     let staff_id = staff_grant.identity.device_id;
     let staff = Session::Native(staff_grant.access.expose_for_delivery().to_string());
     let other = Session::Native(
@@ -136,8 +165,40 @@ pub(super) async fn exercise(f: Fixture<'_>) {
         get(app, &staff, "/v1/me", StatusCode::OK).await["data"]["register_id"],
         json!(register)
     );
+    post(app, &staff, &start_path, &start, StatusCode::FORBIDDEN).await;
+    let permission_path = format!("/v1/employees/{member}/permissions");
+    let initial = get(app, owner, &permission_path, StatusCode::OK).await;
+    let grant = json!({"command_id":Uuid::new_v4(),"expected_permission_epoch":initial["data"]["permission_epoch"],
+        "overrides":[{"permission_key":"payment.collect","allowed":true},{"permission_key":"receipt.read","allowed":true}]});
+    expect_status(
+        send(
+            app,
+            owner,
+            Method::PUT,
+            &permission_path,
+            Some(&grant),
+            None,
+        )
+        .await,
+        StatusCode::OK,
+    );
+    assert!(
+        device
+            .identify(&staff_grant.access.expose_for_delivery())
+            .await
+            .is_err()
+    );
+    let refreshed = device
+        .refresh(
+            &staff_grant.refresh.expose_for_delivery(),
+            "192.0.2.95".parse().unwrap(),
+            Uuid::new_v4(),
+        )
+        .await
+        .unwrap();
+    let staff = Session::Native(refreshed.access.expose_for_delivery().to_string());
     println!(
-        "PASS integrated Owner self-service register and Staff-device binding before actual synthetic checkout"
+        "PASS integrated Owner employee creation, activation, permission grant, refresh, register and Staff-device binding; actual synthetic checkout follows"
     );
     post(app, kitchen, &start_path, &start, StatusCode::FORBIDDEN).await;
     post(app, &other, &start_path, &start, StatusCode::NOT_FOUND).await;
