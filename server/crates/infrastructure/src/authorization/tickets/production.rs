@@ -322,6 +322,7 @@ impl StoreAuthorization<'_> {
     pub(super) async fn cancel_ticket_jobs(
         &mut self,
         ticket_id: Uuid,
+        selected_units: Option<&[Uuid]>,
         reason: &str,
     ) -> TicketResult<Vec<StreamEvent>> {
         let locked: Vec<(Uuid, String, i64)> = sqlx::query_as(
@@ -329,9 +330,10 @@ impl StoreAuthorization<'_> {
              FROM pos.production_jobs j
              JOIN pos.order_units u ON (u.tenant_id,u.store_id,u.id) = (j.tenant_id,j.store_id,j.order_unit_id)
              WHERE (u.tenant_id,u.store_id,u.current_ticket_id) = ($1,$2,$3)
+               AND ($4::uuid[] IS NULL OR u.id = ANY($4::uuid[]))
              ORDER BY j.id FOR UPDATE OF j",
         )
-        .bind(self.actor.tenant_id).bind(self.actor.store_id).bind(ticket_id)
+        .bind(self.actor.tenant_id).bind(self.actor.store_id).bind(ticket_id).bind(selected_units)
         .fetch_all(self.tx.as_mut()).await.map_err(unavailable)?;
         let mut ids = Vec::new();
         for (id, status, version) in locked {

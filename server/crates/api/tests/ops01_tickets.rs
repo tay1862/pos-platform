@@ -206,6 +206,11 @@ async fn named_tickets_atomic_rounds_concurrency_rename_replay_and_scope() {
             Some(device.clone()),
             Some(owner_auth.clone()),
         ))
+        .merge(pos_api::approvals::routes(
+            auth.clone(),
+            Some(device.clone()),
+            Some(owner_auth.clone()),
+        ))
         .merge(pos_api::tickets::routes(
             auth,
             Some(device.clone()),
@@ -1782,6 +1787,277 @@ async fn named_tickets_atomic_rounds_concurrency_rename_replay_and_scope() {
     assert_eq!(detail["data"]["gross_total_lak"], 0);
     println!(
         "PASS TKT-08 confirmed Owner void, retained served history, two cancelled jobs, stable units, no money"
+    );
+    // TKT-07: cancel waiting and counter-only units, then exact mixed
+    // started/counter approval consumed atomically with the unit writes.
+    let cancel_id = Uuid::new_v4();
+    let create = json!({
+        "command_id": Uuid::new_v4(), "ticket_id": cancel_id,
+        "name": "Synthetic cancellation flow", "catalog_version": catalog["data"]["catalog_version"],
+        "items": [
+            {"product_id": wings, "quantity": 2, "expected_unit_price_lak": 42000,
+             "expected_route_version": catalog["data"]["routing_version"], "modifier_option_ids": [mod_extra]},
+            {"product_id": counter, "quantity": 2, "expected_unit_price_lak": 10000,
+             "expected_route_version": catalog["data"]["routing_version"], "modifier_option_ids": []}
+        ]
+    });
+    expect_status(
+        send(
+            &app,
+            &staff_a,
+            Method::POST,
+            "/v1/tickets",
+            Some(&create),
+            None,
+        )
+        .await,
+        StatusCode::CREATED,
+    );
+    let selected: Vec<(Uuid,Option<Uuid>,Option<i64>)> = sqlx::query_as(
+        "SELECT u.id,j.id,j.version FROM pos.order_units u LEFT JOIN pos.production_jobs j
+         ON (u.tenant_id,u.store_id,u.id)=(j.tenant_id,j.store_id,j.order_unit_id)
+         WHERE (u.tenant_id,u.store_id,u.current_ticket_id)=($1,$2,$3) ORDER BY j.id NULLS LAST,u.id"
+    ).bind(tenant).bind(store_a).bind(cancel_id).fetch_all(&admin).await.unwrap();
+    assert_eq!(selected.len(), 4);
+    let unit = |row: (Uuid, Option<Uuid>, Option<i64>)| json!({"unit_id": row.0, "job_id": row.1, "job_version": row.2});
+    let path = format!("/v1/tickets/{cancel_id}/cancel-units");
+    let waiting_payload = json!({"command_id": Uuid::new_v4(), "expected_version": 1,
+        "reason": "Waiting cancellation", "units": [unit(selected[0]),unit(selected[2])]});
+    expect_status(
+        send(
+            &app,
+            &current_kitchen,
+            Method::POST,
+            &path,
+            Some(&waiting_payload),
+            None,
+        )
+        .await,
+        StatusCode::FORBIDDEN,
+    );
+    let waiting = expect_status(
+        send(
+            &app,
+            &staff_a,
+            Method::POST,
+            &path,
+            Some(&waiting_payload),
+            None,
+        )
+        .await,
+        StatusCode::OK,
+    );
+    assert_eq!(waiting["data"]["cancelled_job_count"], 1);
+    assert_eq!(waiting["data"]["waiting_gross_lak"], 52000);
+    assert!(waiting["data"]["started_gross_lak"].is_null());
+    assert_eq!(waiting["data"]["ticket_version"], 2);
+    let start_job = selected[1].1.unwrap();
+    expect_status(
+        send(
+            &app,
+            &owner,
+            Method::POST,
+            &format!("/v1/jobs/{start_job}/start"),
+            Some(&json!({"command_id": Uuid::new_v4(), "expected_version": 1})),
+            None,
+        )
+        .await,
+        StatusCode::OK,
+    );
+    let started = (selected[1].0, selected[1].1, Some(2));
+    let operation = json!({"target_id": cancel_id, "target_version":2, "reason":"Started mixed cancellation",
+        "units":[unit(started),unit(selected[3])]});
+    let mut request = json!({"command_id": Uuid::new_v4(),"expected_version":2,
+        "reason":operation["reason"],"units":operation["units"]});
+    let denied = expect_status(
+        send(&app, &staff_a, Method::POST, &path, Some(&request), None).await,
+        StatusCode::CONFLICT,
+    );
+    assert_eq!(denied["error"]["code"], "APPROVAL_EXPIRED");
+    let approved = expect_status(
+        send(
+            &app,
+            &staff_a,
+            Method::POST,
+            "/v1/approvals",
+            Some(&json!({"command_id":Uuid::new_v4(),"operation":operation})),
+            None,
+        )
+        .await,
+        StatusCode::CREATED,
+    );
+    let approval_id = approved["data"]["approval_id"].as_str().unwrap();
+    let approvals = expect_status(
+        send(&app, &owner, Method::GET, "/v1/approvals", None, None).await,
+        StatusCode::OK,
+    );
+    let approval = approvals["data"]["approvals"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|v| v["approval_id"] == approval_id)
+        .expect("Owner sees exact approval");
+    expect_status(send(&app,&owner,Method::POST,&format!("/v1/approvals/{approval_id}/decision"),
+        Some(&json!({"command_id":Uuid::new_v4(),"payload_hash":approval["payload_hash"],"decision":"approve"})),None).await,StatusCode::OK);
+    request["approval_id"] = json!(approval_id);
+    let mut wrong = request.clone();
+    wrong["command_id"] = json!(Uuid::new_v4());
+    wrong["reason"] = json!("Different reason");
+    expect_status(
+        send(&app, &staff_a, Method::POST, &path, Some(&wrong), None).await,
+        StatusCode::CONFLICT,
+    );
+    // Fault after approval consumption must roll back the approval, the unit
+    // changes, job transitions, audit and stream together.
+    sqlx::raw_sql(
+        "CREATE FUNCTION public.qa_reject_cancel_event() RETURNS trigger
+         LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'synthetic cancel stream failure'; END $$;
+         CREATE TRIGGER qa_reject_cancel_event BEFORE INSERT ON pos.store_event_stream FOR EACH ROW
+         WHEN (NEW.event_type = 'ticket.updated' AND NEW.payload->>'change' = 'units_cancelled')
+         EXECUTE FUNCTION public.qa_reject_cancel_event()",
+    )
+    .execute(&admin)
+    .await
+    .unwrap();
+    expect_status(
+        send(&app, &staff_a, Method::POST, &path, Some(&request), None).await,
+        StatusCode::SERVICE_UNAVAILABLE,
+    );
+    sqlx::raw_sql(
+        "DROP TRIGGER qa_reject_cancel_event ON pos.store_event_stream;
+        DROP FUNCTION public.qa_reject_cancel_event()",
+    )
+    .execute(&admin)
+    .await
+    .unwrap();
+    let still_approved: String =
+        sqlx::query_scalar("SELECT status FROM pos.approval_requests WHERE id=$1")
+            .bind(Uuid::parse_str(approval_id).unwrap())
+            .fetch_one(&admin)
+            .await
+            .unwrap();
+    assert_eq!(still_approved, "APPROVED");
+    let unchanged: (String, i64) =
+        sqlx::query_as("SELECT status,version FROM pos.production_jobs WHERE id=$1")
+            .bind(start_job)
+            .fetch_one(&admin)
+            .await
+            .unwrap();
+    assert_eq!(unchanged, ("PREPARING".to_owned(), 2));
+    println!("PASS TKT-07 failed stream write rolls back consumed approval and business state");
+    let cancelled = expect_status(
+        send(&app, &staff_a, Method::POST, &path, Some(&request), None).await,
+        StatusCode::OK,
+    );
+    assert_eq!(cancelled["data"]["ticket_version"], 3);
+    assert_eq!(cancelled["data"]["waiting_gross_lak"], 10000);
+    assert_eq!(cancelled["data"]["started_gross_lak"], 42000);
+    let replay = expect_status(
+        send(&app, &staff_a, Method::POST, &path, Some(&request), None).await,
+        StatusCode::OK,
+    );
+    assert_eq!(replay["data"], cancelled["data"]);
+    let status: String = sqlx::query_scalar("SELECT status FROM pos.approval_requests WHERE id=$1")
+        .bind(Uuid::parse_str(approval_id).unwrap())
+        .fetch_one(&admin)
+        .await
+        .unwrap();
+    assert_eq!(status, "CONSUMED");
+    let detail = expect_status(
+        send(
+            &app,
+            &staff_a,
+            Method::GET,
+            &format!("/v1/tickets/{cancel_id}"),
+            None,
+            None,
+        )
+        .await,
+        StatusCode::OK,
+    );
+    assert_eq!(detail["data"]["status"], "OPEN");
+    assert_eq!(detail["data"]["active_unit_count"], 0);
+    println!(
+        "PASS TKT-07 waiting and mixed started/counter approval, exact replay and retained OPEN ticket"
+    );
+    // A live Start and a waiting cancellation on the same job version cannot both commit.
+    let race_id = Uuid::new_v4();
+    let race_create = json!({"command_id":Uuid::new_v4(), "ticket_id":race_id, "name":"Synthetic start/cancel race",
+        "catalog_version":catalog["data"]["catalog_version"],"items":[{
+        "product_id":wings,"quantity":1,"expected_unit_price_lak":42000,
+        "expected_route_version":catalog["data"]["routing_version"],"modifier_option_ids":[mod_extra]}]});
+    let created = expect_status(
+        send(
+            &app,
+            &staff_a,
+            Method::POST,
+            "/v1/tickets",
+            Some(&race_create),
+            None,
+        )
+        .await,
+        StatusCode::CREATED,
+    );
+    let unit_id =
+        Uuid::parse_str(created["data"]["lines"][0]["unit_ids"][0].as_str().unwrap()).unwrap();
+    let job: Uuid = sqlx::query_scalar(
+        "SELECT id FROM pos.production_jobs WHERE (tenant_id,store_id,order_unit_id)=($1,$2,$3)",
+    )
+    .bind(tenant)
+    .bind(store_a)
+    .bind(unit_id)
+    .fetch_one(&admin)
+    .await
+    .unwrap();
+    let race_cancel = json!({"command_id":Uuid::new_v4(),"expected_version":1,"reason":"Waiting race",
+        "units":[{"unit_id":unit_id,"job_id":job,"job_version":1}]});
+    let race_start = json!({"command_id":Uuid::new_v4(),"expected_version":1});
+    let start_path = format!("/v1/jobs/{job}/start");
+    let cancel_path = format!("/v1/tickets/{race_id}/cancel-units");
+    let (a, b) = tokio::join!(
+        send(
+            &app,
+            &owner,
+            Method::POST,
+            &start_path,
+            Some(&race_start),
+            None
+        ),
+        send(
+            &app,
+            &staff_a,
+            Method::POST,
+            &cancel_path,
+            Some(&race_cancel),
+            None
+        ),
+    );
+    assert!(
+        matches!(
+            (a.0, b.0),
+            (StatusCode::OK, StatusCode::CONFLICT) | (StatusCode::CONFLICT, StatusCode::OK)
+        ),
+        "start/cancel race: {:?} {:?}",
+        a,
+        b
+    );
+    let state: (String, i64) =
+        sqlx::query_as("SELECT status,version FROM pos.production_jobs WHERE id=$1")
+            .bind(job)
+            .fetch_one(&admin)
+            .await
+            .unwrap();
+    assert_eq!(
+        state.0,
+        if a.0 == StatusCode::OK {
+            "PREPARING"
+        } else {
+            "CANCELLED"
+        }
+    );
+    assert_eq!(state.1, 2);
+    println!(
+        "PASS TKT-07 concurrent Start versus waiting cancellation commits exactly one transition"
     );
 }
 

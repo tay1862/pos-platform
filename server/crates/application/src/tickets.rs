@@ -26,6 +26,7 @@ pub enum TicketError {
     NotFound,
     VersionConflict,
     TicketLocked,
+    ApprovalUnavailable,
     StationDenied,
     DuplicateTicketName(Option<DuplicateTicketConflict>),
     BusinessRuleViolation,
@@ -244,6 +245,29 @@ pub struct BillRequestReceipt {
     pub ticket_id: Uuid,
     pub ticket_version: i64,
     pub bill_requested: bool,
+    pub event_cursor: i64,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CancelUnitsInput {
+    pub command_id: Uuid,
+    pub expected_version: i64,
+    pub reason: String,
+    pub units: Vec<crate::approval::CancellationUnit>,
+    #[serde(default)]
+    pub approval_id: Option<Uuid>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct CancelUnitsReceipt {
+    pub status: String,
+    pub ticket_id: Uuid,
+    pub ticket_version: i64,
+    pub cancelled_unit_ids: Vec<Uuid>,
+    pub cancelled_job_count: usize,
+    pub waiting_gross_lak: Option<i64>,
+    pub started_gross_lak: Option<i64>,
     pub event_cursor: i64,
 }
 

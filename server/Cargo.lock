@@ -1936,6 +1936,7 @@ dependencies = [
  "getrandom 0.4.4",
  "pos-domain",
  "serde",
+ "serde_json",
  "sha2",
  "tokio",
  "uuid",

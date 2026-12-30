@@ -114,6 +114,16 @@ def check_contracts(openapi):
             "bill_requested": True,
         },
     }
+    units_cancelled = {
+        **bill_requested,
+        "payload": {
+            "change": "units_cancelled",
+            "ticket_id": ticket_created["payload"]["ticket_id"],
+            "short_id": "#A3FC",
+            "unit_ids": [example["aggregate_id"]],
+            "bill_requested": False,
+        },
+    }
     ticket_renamed = {
         **example,
         "type": "ticket.renamed",
@@ -174,7 +184,7 @@ def check_contracts(openapi):
         "audience": station_audience,
         "payload": {"station_id": station_id, "change": "members_updated"},
     }
-    fixtures = (ticket_created, ticket_updated, ticket_renamed, bill_requested, production, label, station, ticket_voided, production_cancelled)
+    fixtures = (ticket_created, ticket_updated, ticket_renamed, bill_requested, production, label, station, ticket_voided, production_cancelled, units_cancelled)
     for valid in fixtures:
         validator.validate(valid)
     invalid_fixtures = (
@@ -190,6 +200,9 @@ def check_contracts(openapi):
         {**ticket_updated, "payload": {**ticket_updated["payload"], "bill_requested": True}},
         {**bill_requested, "payload": {**bill_requested["payload"], "bill_requested": False}},
         {**bill_requested, "payload": {**bill_requested["payload"], "round_no": 2}},
+        {**units_cancelled, "payload": {**units_cancelled["payload"], "unit_ids": []}},
+        {**units_cancelled, "payload": {**units_cancelled["payload"], "bill_requested": True}},
+        {**units_cancelled, "audience": {"roles": ["KITCHEN"], "capability": "ticket.read_all"}},
         {**bill_requested, "audience": {"roles": ["KITCHEN"], "capability": "ticket.read_all"}},
         {**ticket_renamed, "audience": {"roles": ["OWNER", "KITCHEN"], "capability": "ticket.read_all"}},
         {**ticket_renamed, "payload": {**ticket_renamed["payload"], "ticket_total_lak": 90000}},

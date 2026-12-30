@@ -154,6 +154,19 @@
                   "short_id": { "type": "string", "pattern": "^#[0-9A-F]{4}$" },
                   "bill_requested": { "const": true }
                 }
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["change", "ticket_id", "short_id", "unit_ids", "bill_requested"],
+                "properties": {
+                  "change": { "const": "units_cancelled" },
+                  "ticket_id": { "type": "string", "format": "uuid" },
+                  "short_id": { "type": "string", "pattern": "^#[0-9A-F]{4}$" },
+                  "unit_ids": { "type": "array", "minItems": 1, "maxItems": 50,
+                    "uniqueItems": true, "items": { "type": "string", "format": "uuid" } },
+                  "bill_requested": { "const": false }
+                }
               }
             ]
           }

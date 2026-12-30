@@ -1732,6 +1732,44 @@ paths:
           $ref: '#/components/responses/TicketError'
         '503':
           $ref: '#/components/responses/TicketError'
+  /v1/tickets/{id}/cancel-units:
+    post:
+      operationId: cancelTicketUnits
+      summary: Cancel selected active units with reason and exact Owner approval when required
+      security:
+        - nativeDevice: []
+        - ownerWeb: []
+      parameters:
+        - $ref: '#/components/parameters/CatalogResourceId'
+        - $ref: '#/components/parameters/CatalogMutationOrigin'
+        - $ref: '#/components/parameters/ApprovalIdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CancelUnitsRequest'
+      responses:
+        '200':
+          description: Committed cancellation receipt (or matching idempotent replay).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CancelUnitsReceiptEnvelope'
+        '400':
+          $ref: '#/components/responses/TicketError'
+        '401':
+          $ref: '#/components/responses/TicketError'
+        '403':
+          $ref: '#/components/responses/TicketError'
+        '404':
+          $ref: '#/components/responses/TicketError'
+        '409':
+          $ref: '#/components/responses/TicketError'
+        '422':
+          $ref: '#/components/responses/TicketError'
+        '503':
+          $ref: '#/components/responses/TicketError'
   /v1/tickets/{id}/bill-request:
     post:
       operationId: requestBill
@@ -2349,6 +2387,31 @@ components:
           maxItems: 50
           items:
             $ref: '#/components/schemas/OrderItemInput'
+    CancelUnitsRequest:
+      type: object
+      additionalProperties: false
+      required: [command_id, expected_version, reason, units]
+      properties:
+        command_id:
+          type: string
+          format: uuid
+        expected_version:
+          type: integer
+          minimum: 1
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 400
+        units:
+          type: array
+          minItems: 1
+          maxItems: 50
+          items:
+            $ref: '#/components/schemas/CancellationUnit'
+        approval_id:
+          type: [string, 'null']
+          format: uuid
+          description: Required for Staff cancellation of started jobs; bound to the complete normalized operation including any counter-only units.
     VoidTicketRequest:
       type: object
       additionalProperties: false
@@ -2548,6 +2611,42 @@ components:
           type: integer
           minimum: 0
           maximum: 200
+        event_cursor:
+          type: integer
+          minimum: 1
+    CancelUnitsReceipt:
+      type: object
+      additionalProperties: false
+      required: [status, ticket_id, ticket_version, cancelled_unit_ids, cancelled_job_count, waiting_gross_lak, started_gross_lak, event_cursor]
+      properties:
+        status:
+          const: committed
+        ticket_id:
+          type: string
+          format: uuid
+        ticket_version:
+          type: integer
+          minimum: 2
+        cancelled_unit_ids:
+          type: array
+          minItems: 1
+          maxItems: 50
+          uniqueItems: true
+          items:
+            type: string
+            format: uuid
+        cancelled_job_count:
+          type: integer
+          minimum: 0
+          maximum: 50
+        waiting_gross_lak:
+          type: [integer, 'null']
+          minimum: 0
+          maximum: 9007199254740991
+        started_gross_lak:
+          type: [integer, 'null']
+          minimum: 0
+          maximum: 9007199254740991
         event_cursor:
           type: integer
           minimum: 1
@@ -2846,6 +2945,15 @@ components:
           format: uuid
         data:
           $ref: '#/components/schemas/TicketRoundReceipt'
+    CancelUnitsReceiptEnvelope:
+      type: object
+      required: [data, request_id]
+      properties:
+        request_id:
+          type: string
+          format: uuid
+        data:
+          $ref: '#/components/schemas/CancelUnitsReceipt'
     VoidTicketReceiptEnvelope:
       type: object
       required: [data, request_id]
@@ -3517,19 +3625,32 @@ components:
           minItems: 1
           maxItems: 50
           items:
-            type: object
-            additionalProperties: false
-            required: [unit_id, job_id, job_version]
-            properties:
-              unit_id:
-                type: string
-                format: uuid
-              job_id:
-                type: string
-                format: uuid
-              job_version:
-                type: integer
-                minimum: 1
+            $ref: '#/components/schemas/CancellationUnit'
+    CancellationUnit:
+      type: object
+      additionalProperties: false
+      required: [unit_id, job_id, job_version]
+      properties:
+        unit_id:
+          type: string
+          format: uuid
+        job_id:
+          type: [string, 'null']
+          format: uuid
+        job_version:
+          type: [integer, 'null']
+          minimum: 1
+      oneOf:
+        - properties:
+            job_id:
+              type: string
+            job_version:
+              type: integer
+        - properties:
+            job_id:
+              type: 'null'
+            job_version:
+              type: 'null'
     ApprovalPage:
       type: object
       required: [data, request_id]
@@ -3908,7 +4029,7 @@ components:
                 required: [code, message_key, details]
                 properties:
                   code:
-                    enum: [INVALID_REQUEST, INVALID_CREDENTIAL, PERMISSION_DENIED, STATION_DENIED, REAUTHENTICATION_REQUIRED, IDEMPOTENCY_CONFLICT, RESOURCE_NOT_FOUND, VERSION_CONFLICT, TICKET_LOCKED, DUPLICATE_TICKET_NAME, PRICE_CHANGED, ROUTE_CHANGED, PRODUCT_UNAVAILABLE, BUSINESS_RULE_VIOLATION, TEMPORARY_UNAVAILABLE]
+                    enum: [INVALID_REQUEST, INVALID_CREDENTIAL, PERMISSION_DENIED, STATION_DENIED, REAUTHENTICATION_REQUIRED, IDEMPOTENCY_CONFLICT, RESOURCE_NOT_FOUND, VERSION_CONFLICT, TICKET_LOCKED, APPROVAL_EXPIRED, DUPLICATE_TICKET_NAME, PRICE_CHANGED, ROUTE_CHANGED, PRODUCT_UNAVAILABLE, BUSINESS_RULE_VIOLATION, TEMPORARY_UNAVAILABLE]
                   message_key:
                     type: string
                   details:

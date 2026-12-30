@@ -14,7 +14,7 @@ use pos_application::{
     authentication::AuthError,
     catalog::CatalogError,
     tickets::{
-        AppendRoundInput, BillRequestInput, CreatePresetInput, CreateTicketInput,
+        AppendRoundInput, BillRequestInput, CancelUnitsInput, CreatePresetInput, CreateTicketInput,
         DuplicateTicketConflict, RenameTicketInput, TicketError, TicketStatusFilter,
         UpdatePresetInput, VoidTicketInput,
     },
@@ -67,6 +67,7 @@ pub fn routes(
         .route("/v1/tickets/{id}/rename", post(rename_ticket))
         .route("/v1/tickets/{id}/bill-request", post(request_bill))
         .route("/v1/tickets/{id}/void", post(void_ticket))
+        .route("/v1/tickets/{id}/cancel-units", post(cancel_units))
         .route(
             "/v1/ticket-name-presets",
             get(list_presets).post(create_preset),
@@ -249,6 +250,29 @@ async fn request_bill(
     Ok(success(StatusCode::OK, request_id, receipt))
 }
 
+async fn cancel_units(
+    State(state): State<Routes>,
+    headers: HeaderMap,
+    path: Result<Path<Uuid>, PathRejection>,
+    input: Result<Json<CancelUnitsInput>, JsonRejection>,
+) -> Result<Response, Failure> {
+    let actor = if let Some(access) = cookie(&headers, SESSION_COOKIE)? {
+        let owner = state.owner.as_ref().ok_or(AuthError::Rejected)?;
+        check_origin(&headers, owner, true)?;
+        StoreActor::from_recent_owner(owner.recent_store_owner(access).await?)?
+    } else {
+        state.read_actor(&headers).await?
+    };
+    let Path(ticket_id) = path.map_err(|_| AuthError::InvalidRequest)?;
+    let Json(input) = input.map_err(|_| AuthError::InvalidRequest)?;
+    check_command_id(&headers, input.command_id)?;
+    let request_id = Uuid::new_v4();
+    let mut scope = state.auth.begin(actor).await?;
+    let receipt = scope.cancel_units(ticket_id, input, request_id).await?;
+    scope.commit().await?;
+    Ok(success(StatusCode::OK, request_id, receipt))
+}
+
 async fn void_ticket(
     State(state): State<Routes>,
     headers: HeaderMap,
@@ -414,6 +438,11 @@ impl IntoResponse for Failure {
                 "tickets.version_conflict",
             ),
             TicketLocked => (StatusCode::CONFLICT, "TICKET_LOCKED", "tickets.locked"),
+            ApprovalUnavailable => (
+                StatusCode::CONFLICT,
+                "APPROVAL_EXPIRED",
+                "approval.no_longer_available",
+            ),
             StationDenied => (
                 StatusCode::FORBIDDEN,
                 "STATION_DENIED",
