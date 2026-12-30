@@ -1079,6 +1079,27 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/OwnerBusinessPage' }
         default: { $ref: '#/components/responses/OwnerAuthError' }
+    post:
+      operationId: provisionOwnerBusiness
+      summary: Recent-MFA verified Owner creates a new business and its initial branch and logical register
+      description: Atomic synthetic-ready setup; no production fiscal approval is implied. Server creates all identity and series IDs. Replay of the same command returns the original result.
+      security:
+        - ownerWeb: []
+      parameters:
+        - $ref: '#/components/parameters/OwnerOrigin'
+        - $ref: '#/components/parameters/ApprovalIdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/OwnerBusinessCreate' }
+      responses:
+        '201':
+          description: Created business or exact committed replay
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OwnerBusinessCreated' }
+        default: { $ref: '#/components/responses/OwnerAuthError' }
   /v1/stores:
     get:
       operationId: listOwnerBusinessStores
@@ -3272,6 +3293,34 @@ components:
               maxItems: 100
               items: { $ref: '#/components/schemas/RegisterView' }
             next_after: { type: [string, 'null'], format: uuid }
+    OwnerBusinessCreate:
+      type: object
+      additionalProperties: false
+      required: [command_id, business_name, branch_name, owner_name, register_name, default_locale, timezone, day_cutoff]
+      properties:
+        command_id: { type: string, format: uuid }
+        business_name: { type: string, minLength: 1, maxLength: 120 }
+        branch_name: { type: string, minLength: 1, maxLength: 120 }
+        owner_name: { type: string, minLength: 1, maxLength: 120 }
+        register_name: { type: string, minLength: 1, maxLength: 120 }
+        default_locale: { enum: [lo, en, th] }
+        timezone: { type: string, minLength: 1, maxLength: 128 }
+        day_cutoff: { type: string, pattern: '^([01][0-9]|2[0-3]):[0-5][0-9]$' }
+    OwnerBusinessCreated:
+      type: object
+      required: [request_id, data]
+      properties:
+        request_id: { type: string, format: uuid }
+        data:
+          type: object
+          additionalProperties: false
+          required: [tenant_id, store_id, membership_id, register_id, receipt_series_id]
+          properties:
+            tenant_id: { type: string, format: uuid }
+            store_id: { type: string, format: uuid }
+            membership_id: { type: string, format: uuid }
+            register_id: { type: string, format: uuid }
+            receipt_series_id: { type: string, format: uuid }
     OwnerBusinessPage:
       type: object
       required: [request_id, data]

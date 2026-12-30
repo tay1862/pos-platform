@@ -113,6 +113,17 @@ def check_contracts(openapi):
     assert not stores.is_valid(page({**store_row,"currency":"USD"}))
     assert not stores.is_valid(page({**store_row,"owner_id":reg["id"]}))
     print("PASS Owner business/branch selector responses and 4 invalid variants",flush=True)
+    provision = Draft202012Validator({"$ref":"#/components/schemas/OwnerBusinessCreate",
+        "components":openapi["components"]},format_checker=FormatChecker())
+    setup={"command_id":reg["command_id"],"business_name":"QA business","branch_name":"QA branch",
+           "owner_name":"QA Owner","register_name":"QA register","default_locale":"lo",
+           "timezone":"Asia/Vientiane","day_cutoff":"04:00"}
+    provision.validate(setup)
+    assert not provision.is_valid({**setup,"tenant_id":reg["id"]})
+    assert not provision.is_valid({**setup,"role":"OWNER"})
+    assert not provision.is_valid({**setup,"day_cutoff":"24:00"})
+    assert not provision.is_valid({**setup,"default_locale":"fr"})
+    print("PASS Owner business provisioning request and 4 invalid variants",flush=True)
 
     employee = Draft202012Validator({"$ref":"#/components/schemas/EmployeeCreate","components":openapi["components"]},
                                     format_checker=FormatChecker())
