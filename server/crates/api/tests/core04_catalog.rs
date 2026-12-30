@@ -662,6 +662,151 @@ async fn owner_catalog_commands_conflict_replay_scope_and_availability_controls(
         "PASS selected Owner store profile revisions, concurrent open shift guard, business-time version and exact replay"
     );
 
+    let settings_path = "/v1/settings";
+    let defaults = expect_status(
+        catalog_request(&app, &owner, Method::GET, settings_path, None).await,
+        StatusCode::OK,
+    )["data"]
+        .clone();
+    assert_eq!(defaults["store_id"], json!(branch_id));
+    assert_eq!(defaults["version"], 1);
+    assert_eq!(defaults["theme"], "SYSTEM");
+    assert_eq!(defaults["operating_days"], json!([1, 2, 3, 4, 5, 6, 7]));
+    sqlx::query(r#"UPDATE pos.store_settings SET settings=settings||'{"retained_fixture":true}'::jsonb WHERE (tenant_id,store_id)=($1,$2)"#)
+      .bind(new_tenant).bind(branch_id).execute(&admin).await.unwrap();
+    let setting_edit = json!({"command_id":Uuid::new_v4(),"expected_version":2,"theme":"DARK","operating_days":[7,5,6]});
+    let mut invalid = setting_edit.clone();
+    invalid["operating_days"] = json!([5, 5, 6]);
+    expect_status(
+        catalog_request(&app, &owner, Method::PATCH, settings_path, Some(&invalid)).await,
+        StatusCode::BAD_REQUEST,
+    );
+    invalid = setting_edit.clone();
+    invalid["tax_profile"] = json!("unapproved");
+    expect_status(
+        catalog_request(&app, &owner, Method::PATCH, settings_path, Some(&invalid)).await,
+        StatusCode::BAD_REQUEST,
+    );
+    expect_status(
+        catalog_request(&app, &staff_session, Method::GET, settings_path, None).await,
+        StatusCode::UNAUTHORIZED,
+    );
+    let settings_saved = expect_status(
+        catalog_request(
+            &app,
+            &owner,
+            Method::PATCH,
+            settings_path,
+            Some(&setting_edit),
+        )
+        .await,
+        StatusCode::OK,
+    )["data"]
+        .clone();
+    assert_eq!(settings_saved["version"], 3);
+    assert_eq!(settings_saved["theme"], "DARK");
+    assert_eq!(settings_saved["operating_days"], json!([5, 6, 7]));
+    assert!(settings_saved.get("retained_fixture").is_none());
+    let retained:bool=sqlx::query_scalar("SELECT (settings->>'retained_fixture')::bool FROM pos.store_settings WHERE (tenant_id,store_id)=($1,$2)")
+        .bind(new_tenant).bind(branch_id).fetch_one(&admin).await.unwrap();
+    assert!(retained);
+    let mut settings_replay = setting_edit.clone();
+    settings_replay["operating_days"] = json!([5, 7, 6]);
+    assert_eq!(
+        expect_status(
+            catalog_request(
+                &app,
+                &owner,
+                Method::PATCH,
+                settings_path,
+                Some(&settings_replay)
+            )
+            .await,
+            StatusCode::OK
+        )["data"],
+        settings_saved
+    );
+    settings_replay["theme"] = json!("LIGHT");
+    expect_status(
+        catalog_request(
+            &app,
+            &owner,
+            Method::PATCH,
+            settings_path,
+            Some(&settings_replay),
+        )
+        .await,
+        StatusCode::CONFLICT,
+    );
+    settings_replay["command_id"] = json!(Uuid::new_v4());
+    expect_status(
+        catalog_request(
+            &app,
+            &owner,
+            Method::PATCH,
+            settings_path,
+            Some(&settings_replay),
+        )
+        .await,
+        StatusCode::CONFLICT,
+    );
+    let first_change = json!({"command_id":Uuid::new_v4(),"expected_version":3,"theme":"LIGHT","operating_days":[5,6,7]});
+    let second_change = json!({"command_id":Uuid::new_v4(),"expected_version":3,"theme":"SYSTEM","operating_days":[5,6,7]});
+    let (one, two) = tokio::join!(
+        catalog_request(
+            &app,
+            &owner,
+            Method::PATCH,
+            settings_path,
+            Some(&first_change)
+        ),
+        catalog_request(
+            &app,
+            &owner,
+            Method::PATCH,
+            settings_path,
+            Some(&second_change)
+        )
+    );
+    let (won, lost) = if one.0 == StatusCode::OK {
+        (one, two)
+    } else {
+        (two, one)
+    };
+    let winner = expect_status(won, StatusCode::OK)["data"].clone();
+    assert_eq!(winner["version"], 4);
+    expect_status(lost, StatusCode::CONFLICT);
+    assert!(
+        sqlx::query(
+            "UPDATE pos.store_settings SET version=version+1 WHERE (tenant_id,store_id)=($1,$2)"
+        )
+        .bind(new_tenant)
+        .bind(branch_id)
+        .execute(&admin)
+        .await
+        .is_err()
+    );
+    sqlx::query("UPDATE pos.store_settings SET settings=jsonb_set(settings,'{theme}',to_jsonb('INVALID'::text)) WHERE (tenant_id,store_id)=($1,$2)")
+        .bind(new_tenant).bind(branch_id).execute(&admin).await.unwrap();
+    expect_status(
+        catalog_request(&app, &owner, Method::GET, settings_path, None).await,
+        StatusCode::SERVICE_UNAVAILABLE,
+    );
+    sqlx::query("UPDATE pos.store_settings SET settings=jsonb_set(settings,'{theme}',to_jsonb($1::text)) WHERE (tenant_id,store_id)=($2,$3)")
+        .bind(winner["theme"].as_str().unwrap()).bind(new_tenant).bind(branch_id).execute(&admin).await.unwrap();
+    let repaired = expect_status(
+        catalog_request(&app, &owner, Method::GET, settings_path, None).await,
+        StatusCode::OK,
+    )["data"]
+        .clone();
+    assert_eq!(repaired["theme"], winner["theme"]);
+    let audit_count:i64=sqlx::query_scalar("SELECT count(*) FROM pos.audit_events WHERE (tenant_id,store_id)=($1,$2) AND action='STORE_SETTINGS_UPDATED'")
+        .bind(new_tenant).bind(branch_id).fetch_one(&admin).await.unwrap();
+    assert_eq!(audit_count, 2);
+    println!(
+        "PASS typed store settings defaults, canonical weekday order, retained keys, scope and versioned replay"
+    );
+
     let branch_records:(i64,i64,i64)=sqlx::query_as("SELECT
         (SELECT count(*) FROM pos.store_memberships WHERE (tenant_id,store_id)=($1,$2)),
         (SELECT count(*) FROM pos.registers WHERE (tenant_id,store_id)=($1,$2)),
@@ -826,6 +971,28 @@ async fn owner_catalog_commands_conflict_replay_scope_and_availability_controls(
         .select_store(&owner_access, tenant, store, Uuid::new_v4())
         .await
         .unwrap();
+    let legacy = expect_status(
+        catalog_request(&app, &owner, Method::GET, settings_path, None).await,
+        StatusCode::OK,
+    )["data"]
+        .clone();
+    assert_eq!(legacy["store_id"], json!(store));
+    assert_eq!(legacy["version"], 0);
+    let init_settings = json!({"command_id":Uuid::new_v4(),"expected_version":0,"theme":"SYSTEM","operating_days":[1,2,3,4,5,6,7]});
+    let initialized = expect_status(
+        catalog_request(
+            &app,
+            &owner,
+            Method::PATCH,
+            settings_path,
+            Some(&init_settings),
+        )
+        .await,
+        StatusCode::OK,
+    )["data"]
+        .clone();
+    assert_eq!(initialized["version"], 1);
+    assert_eq!(initialized["store_id"], json!(store));
     println!(
         "PASS verified Owner business and branch discovery before scope selection, pagination and current scope"
     );
