@@ -33,13 +33,13 @@ Check each listed dependency and the relevant gate before implementation. Record
 | OPS-05 | Flutter / FND-02, FND-03, CORE-05, OPS-02, OPS-04 | Real Sales/Tickets UI against staging; complete staff flow on both OS. | TODO |
 | OPS-06 | Flutter / OPS-03, OPS-04 | Assigned KDS, timers, ready/serve notifications; routing and reconnect latency. | TODO |
 | OPS-07 | Flutter+Rust / FND-04, OPS-03, OPS-04 | Printer setup/routing/queue/fencing/review; real slips and failure recovery. | TODO |
-| FIN-02 | Rust / FIN-01, CORE-03, OPS-02 | Checkout lock, atomic tenders/receipt/ledger, review of uncertain money; double-pay tests. | TODO |
+| [FIN-02](qa/FIN-02.md) | Rust / FIN-01, CORE-03, OPS-02 | Checkout lock, atomic tenders/receipt/ledger, review of uncertain money; double-pay tests. | REVIEW |
 | FIN-03 | Rust / FIN-02 | Full refund, shift ledger/reconciliation; immutable history and cap tests. | TODO |
 | FIN-04 | Flutter / FIN-02, FIN-03, OPS-05 | Checkout and receipt UI, change/recovery/shift; insufficient funds and unknown outcome handling. | TODO |
 | FIN-05 | Flutter+Rust / OPS-07, FIN-02, FIN-03 | Bill/receipt/refund/COPY templates; printing never rolls back payment. | TODO |
 | MGT-01 | Flutter+Rust / CORE-04, FND-02 | Back Office catalog, routes, bulk editing; changes sync to POS. | TODO |
 | MGT-02 | Flutter+Rust / MGT-01 | CSV/XLSX mapping/validation/atomic import/export; malformed and replay tests. | TODO |
-| MGT-03 | Flutter+Rust / CORE-02, CORE-03 | Employee/permissions/station/device/register management and onboarding; self-service evidence. | TODO |
+| [MGT-03](qa/MGT-03-registers.md) ([employees and permissions](qa/MGT-03-employees.md)) | Flutter+Rust / CORE-02, CORE-03 | Employee/permissions/station/device/register management and onboarding; self-service evidence. | IN_PROGRESS (register, device, employee and permission backend slices) |
 | MGT-04 | Rust / FIN-03, OPS-03 | Rebuildable report projections, business days/branches; exact ledger reconciliation. | TODO |
 | MGT-05 | Flutter / MGT-04, MGT-03, OPS-04 | Owner dashboard, alerts, approvals, preferences, stale state; branch scope verified. | TODO |
 | QA-01 | QA / OPS-05, OPS-06, OPS-07, FIN-04, FIN-05, MGT-02, MGT-05 | Complete staging E2E, no mocks substituted for integrations. | TODO |
@@ -49,7 +49,7 @@ Check each listed dependency and the relevant gate before implementation. Record
 | QA-05 | Owner+QA / QA-04 | Three-day suggested synthetic pilot, staff feedback and owner acceptance; no critical defects. | TODO |
 | REL-01 | DevOps+Owner / QA-05 | Confirm tax/compliance/production budget, signed release, monitoring and owner approval; no real-money test sale. | TODO |
 
-Independent review accepted OPS-01 at `9e4c0c57908348881a3388db43a1d577b14af26e`, FIN-01 at `277f0a678f5a35d8baf8c620a1f0d30c5bae5cba` and OPS-03 at `3c988f189cf5543289b7f8d337c5ca4cbcfcd5a3`. OPS-02 exact backend source `1cbafa7a26d396830144d43ffb921a6d9416d7a6` is independently approved with native PostgreSQL and hosted CI 4/4; [cross-test](https://github.com/tay1862/pos-platform/issues/13#issuecomment-8230213077). Its three task dependencies are satisfied on their reviewed sources. The [pre-FIN-02 tax compatibility candidate](qa/pre-fin02-tax-alignment.md) is submitted for review; FIN-02 requires both independently accepted OPS-02 and the tax compatibility gate. [OPS-01 and FIN-01 reviews](https://github.com/tay1862/pos-platform/issues/13#issuecomment-8212025811) · [OPS-03 review evidence](qa/OPS-03.md)
+Independent review accepted OPS-01 at `9e4c0c57908348881a3388db43a1d577b14af26e`, FIN-01 at `277f0a678f5a35d8baf8c620a1f0d30c5bae5cba` and OPS-03 at `3c988f189cf5543289b7f8d337c5ca4cbcfcd5a3`. OPS-02 exact backend source `1cbafa7a26d396830144d43ffb921a6d9416d7a6` is independently approved with native PostgreSQL and hosted CI 4/4; [cross-test](https://github.com/tay1862/pos-platform/issues/13#issuecomment-8230213077). Its three task dependencies are satisfied on their reviewed sources. The [pre-FIN-02 tax compatibility gate](qa/pre-fin02-tax-alignment.md) passed independent retest at c6b03fce53a9b65f9b1b868b6640c6903d1081ec and integrated source 47aceb424f4613d93c970b7529b104c35d29099b, with exact CI 4/4 and 5/5 respectively ([evidence](https://github.com/tay1862/pos-platform/issues/13#issuecomment-8230746660)). FIN-02 implementation and actual local evidence are submitted for independent review. FIN-03 still depends on reviewed FIN-02. [OPS-01 and FIN-01 reviews](https://github.com/tay1862/pos-platform/issues/13#issuecomment-8212025811) · [OPS-03 review evidence](qa/OPS-03.md)
 
 ## Sequence and gates
 

@@ -20,6 +20,7 @@ use uuid::Uuid;
 
 use super::{StoreAuthorization, Target, unavailable};
 
+mod checkout;
 mod mutations;
 pub mod production;
 mod transfer_allocations;
@@ -1473,6 +1474,20 @@ impl StoreAuthorization<'_> {
         aggregate_version: i64,
         payload: Value,
     ) -> TicketResult<i64> {
+        let audience =
+            serde_json::from_str(TICKET_EVENT_AUDIENCE).map_err(|_| AuthError::Unavailable)?;
+        self.append_store_event(event_type, ticket_id, aggregate_version, audience, payload)
+            .await
+    }
+
+    async fn append_store_event(
+        &mut self,
+        event_type: &str,
+        aggregate_id: Uuid,
+        aggregate_version: i64,
+        audience: Value,
+        payload: Value,
+    ) -> TicketResult<i64> {
         let cursor: i64 = sqlx::query_scalar(
             "INSERT INTO pos.store_stream_counters AS counter (tenant_id, store_id, last_cursor)
              VALUES ($1, $2, 1)
@@ -1486,8 +1501,6 @@ impl StoreAuthorization<'_> {
         .map_err(unavailable)?;
 
         let event_id = Uuid::new_v4();
-        let audience: Value =
-            serde_json::from_str(TICKET_EVENT_AUDIENCE).map_err(|_| AuthError::Unavailable)?;
         sqlx::query(
             "INSERT INTO pos.store_event_stream (
                  tenant_id, store_id, cursor, event_id, event_type, aggregate_id,
@@ -1499,7 +1512,7 @@ impl StoreAuthorization<'_> {
         .bind(cursor)
         .bind(event_id)
         .bind(event_type)
-        .bind(ticket_id)
+        .bind(aggregate_id)
         .bind(aggregate_version)
         .bind(audience)
         .bind(payload)

@@ -11,7 +11,7 @@ The [Master Blueprint v1.0](blueprint/POS_Master_Blueprint_v1.0.md) is the appro
 | Verified development source | The independent reviewer approved CORE-02 at `ce4756dc3413d707df3e8cf50333a8ebb5f6c544`. All four Foundation CI jobs passed on that source, stacked on verified CORE-01. [CORE-02 PR](https://github.com/tay1862/pos-platform/pull/9) · [Foundation CI](https://github.com/tay1862/pos-platform/actions/runs/52210881555) |
 | Verified authorization | The independent reviewer approved CORE-03 at `360bf6d7b610df9ae7b516b3ec8c27d0c4b64946`. All four Foundation CI jobs passed. [CORE-03 PR](https://github.com/tay1862/pos-platform/pull/10) · [Foundation CI](https://github.com/tay1862/pos-platform/actions/runs/52258447381) |
 | Verified catalog | The independent reviewer approved CORE-04 at `fc6ca76b8524e51ff20e8cec82b654ff28501879`. All four Foundation CI jobs passed at `1b58f29fbc3e0ec55598105a4d37b2932c2cac0a`, which adds the QA documentation to that source. [CORE-04 PR](https://github.com/tay1862/pos-platform/pull/11) · [Foundation CI](https://github.com/tay1862/pos-platform/actions/runs/52309646876) |
-| Development task counts across branches | 10 VERIFIED, 3 REVIEW and 19 TODO. Pending physical evidence keeps Gate A open. |
+| Development task counts across branches | 10 VERIFIED, 4 REVIEW and 18 TODO. Pending physical evidence keeps Gate A open. |
 
 | Task | Development status | What has been demonstrated |
 |---|---|---|
@@ -28,7 +28,8 @@ The [Master Blueprint v1.0](blueprint/POS_Master_Blueprint_v1.0.md) is the appro
 | FIN-01 | VERIFIED | Independent review accepted checked integer LAK, allocation and the correction suite on the finance branch. [Review](https://github.com/tay1862/pos-platform/pull/16#issuecomment-8212025327) |
 | OPS-03 | VERIFIED | Independent review accepted unit-to-station routing, scoped inbox, versioned transitions and PostgreSQL outbox after validating the shared approval lock order and the Staff handoff. [Evidence](qa/OPS-03.md) |
 | OPS-02 | VERIFIED on the reviewed backend source | Independent cross-test approved exact head 1cbafa7a26d396830144d43ffb921a6d9416d7a6, including PostgreSQL operations, exact quote conservation and rollback; hosted CI 4/4. [Evidence](qa/OPS-02.md) |
-| Later tasks | TODO | Checkout, refunds, shifts, sync, printing and management follow the backlog; FIN-02 requires reviewed OPS-02 and catalog tax alignment. |
+| FIN-02 | REVIEW | Checkout API, exact cash/transfer settlement, review of uncertain funds, receipt/ledger/print intent, fixed/percent discounts and business-time snapshot passed actual local PostgreSQL; independent review and exact hosted CI pending. [Evidence](qa/FIN-02.md) |
+| Later tasks | TODO | Refunds, shift lifecycle, sync, printing and management follow their dependencies in the backlog. |
 
 The development branches demonstrate the Lao-first gallery, synthetic local drafts, scoped backend identity and catalog, named tickets and the independently reviewed kitchen workflow. Payment, production sync to devices, printer dispatch and reporting remain scheduled in the backlog.
 
