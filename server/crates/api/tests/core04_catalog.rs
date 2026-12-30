@@ -792,6 +792,103 @@ async fn owner_catalog_commands_conflict_replay_scope_and_availability_controls(
             .await
             .unwrap();
     assert_eq!(foreign_event_count, 0);
+
+    let other_product = fixture(718);
+    let read_products = || async {
+        sqlx::query_as::<_, (Uuid, i64, i64, String, Uuid, Option<Uuid>)>(
+            "SELECT id,version,base_price,name,category_id,tax_profile_id FROM pos.products
+            WHERE tenant_id=$1 AND id=ANY($2) ORDER BY id",
+        )
+        .bind(tenant)
+        .bind(vec![product, other_product])
+        .fetch_all(&admin)
+        .await
+        .unwrap()
+    };
+    let before = read_products().await;
+    assert_eq!(before.len(), 2);
+    let command = Uuid::new_v4();
+    let path = "/v1/products/bulk-update";
+    let mut invalid = json!({"command_id":command,"rows":[
+        {"id":before[0].0,"expected_version":before[0].1},
+        {"id":before[1].0,"expected_version":before[1].1+1},
+        {"id":fixture(722),"expected_version":1}],"patch":{"base_price_lak":12345}});
+    expect_status(
+        catalog_request(&app, &staff_session, Method::POST, path, Some(&invalid)).await,
+        StatusCode::FORBIDDEN,
+    );
+    let rejected = expect_status(
+        catalog_request(&app, &owner, Method::POST, path, Some(&invalid)).await,
+        StatusCode::CONFLICT,
+    );
+    assert_eq!(rejected["error"]["details"].as_array().unwrap().len(), 2);
+    assert_eq!(read_products().await, before);
+    assert!(!sqlx::query_scalar::<_,bool>("SELECT EXISTS(SELECT 1 FROM pos.processed_commands WHERE tenant_id=$1 AND command_id=$2)")
+        .bind(tenant).bind(command).fetch_one(&admin).await.unwrap());
+    invalid["rows"] = json!([{"id":before[0].0,"expected_version":before[0].1},{"id":before[1].0,"expected_version":before[1].1}]);
+    let applied = expect_status(
+        catalog_request(&app, &owner, Method::POST, path, Some(&invalid)).await,
+        StatusCode::OK,
+    )["data"]
+        .clone();
+    assert_eq!(applied.as_array().unwrap().len(), 2);
+    let updated = read_products().await;
+    for (old, new) in before.iter().zip(&updated) {
+        assert_eq!(
+            (new.0, new.1, new.2, &new.3, new.4, new.5),
+            (old.0, old.1 + 1, 12345, &old.3, old.4, old.5)
+        );
+    }
+    invalid["rows"].as_array_mut().unwrap().reverse();
+    assert_eq!(
+        expect_status(
+            catalog_request(&app, &owner, Method::POST, path, Some(&invalid)).await,
+            StatusCode::OK
+        )["data"],
+        applied
+    );
+    assert_eq!(read_products().await, updated);
+    invalid["patch"]["base_price_lak"] = json!(12346);
+    expect_status(
+        catalog_request(&app, &owner, Method::POST, path, Some(&invalid)).await,
+        StatusCode::CONFLICT,
+    );
+    assert_eq!(read_products().await, updated);
+    let first_after = snapshot(&app, &staff).await;
+    let second_after = snapshot(&app, &sibling).await;
+    assert_eq!(first_after.cursor, final_first.cursor + 2);
+    assert_eq!(second_after.cursor, final_sibling.cursor + 2);
+    let mut race_a = json!({"command_id":Uuid::new_v4(),"rows":[
+        {"id":updated[0].0,"expected_version":updated[0].1},
+        {"id":updated[1].0,"expected_version":updated[1].1}],"patch":{"base_price_lak":14000}});
+    let mut race_b = race_a.clone();
+    race_b["command_id"] = json!(Uuid::new_v4());
+    race_b["patch"]["base_price_lak"] = json!(15000);
+    let (a, b) = tokio::join!(
+        catalog_request(&app, &owner, Method::POST, path, Some(&race_a)),
+        catalog_request(&app, &owner, Method::POST, path, Some(&race_b))
+    );
+    assert!(
+        (a.0 == StatusCode::OK && b.0 == StatusCode::CONFLICT)
+            || (b.0 == StatusCode::OK && a.0 == StatusCode::CONFLICT)
+    );
+    let winner = read_products().await;
+    assert_eq!(winner[0].2, winner[1].2);
+    assert_eq!(winner[0].1, updated[0].1 + 1);
+    assert_eq!(winner[1].1, updated[1].1 + 1);
+    race_a["command_id"] = json!(Uuid::new_v4());
+    race_a["rows"] = json!([{"id":winner[0].0,"expected_version":winner[0].1},
+        {"id":winner[1].0,"expected_version":winner[1].1}]);
+    race_a["patch"] = json!({"category_id":category,"archived":true});
+    expect_status(
+        catalog_request(&app, &owner, Method::POST, path, Some(&race_a)).await,
+        StatusCode::OK,
+    );
+    assert_eq!(sqlx::query_scalar::<_,i64>("SELECT count(*) FROM pos.products WHERE tenant_id=$1 AND id=ANY($2) AND category_id=$3 AND archived_at IS NOT NULL")
+        .bind(tenant).bind(vec![product,other_product]).bind(category).fetch_one(&admin).await.unwrap(),2);
+    println!(
+        "PASS MGT01 atomic product bulk edit, all-row rejection, no orphan command, canonical replay and branch fanout"
+    );
 }
 
 #[tokio::test]

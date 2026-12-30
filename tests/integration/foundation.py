@@ -45,6 +45,19 @@ def check_contracts(openapi):
         validate_response(openapi, path, status, example, expected)
     print("PASS OpenAPI 3.1 and 3 response examples", flush=True)
 
+    bulk=Draft202012Validator({"$ref":"#/components/schemas/BulkProductUpdate","components":openapi["components"]},
+                             format_checker=FormatChecker())
+    body={"command_id":"158e72f4-54ce-4176-9436-f80a63830d81",
+          "rows":[{"id":"a72e4985-b34c-4a94-932d-e87228ec3191","expected_version":1}],
+          "patch":{"base_price_lak":12345}}
+    bulk.validate(body)
+    for invalid in ({**body,"rows":[]},{**body,"patch":{}},
+                    {**body,"patch":{"archived":None}},
+                    {**body,"patch":{"base_price_lak":-1}},
+                    {**body,"patch":{"name":"must use individual editor"}}):
+        assert not bulk.is_valid(invalid)
+    print("PASS atomic product bulk update contract and 5 invalid variants",flush=True)
+
     schema = json.loads(EVENT_FILE.read_text())
     Draft202012Validator.check_schema(schema)
     validator = Draft202012Validator(schema, format_checker=FormatChecker())

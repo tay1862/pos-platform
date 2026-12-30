@@ -1,0 +1,11 @@
+# MGT-01 bulk product backend slice — REVIEW candidate
+
+Blueprint §10, §12.1 and ADM-04: Owner-selected product IDs + expected versions + common patch. Base accepted integrator 47aceb424f4613d93c970b7529b104c35d29099b. This is a bounded shared-catalog slice, not complete MGT01 UI.
+
+- POST /v1/products/bulk-update, Owner web scope only. 1–50 distinct nonzero product IDs and safe expected versions; category, base price, archive/unarchive patch, omitted fields retained. Name/SKU, modifiers, tax association, branch prices and availability remain intact. No history deletes. Scope and existing tax policy validated.
+- Every selected row is validated and locked before the first mutation, using established tenant advisory lock and sorted IDs. Rejection is atomic and returns all invalid row IDs with scoped reasons; missing foreign and nonexistent products are indistinguishable. Shared price/category/archive changes fan out through existing catalog version, event and outbox mechanism; per-row version and audit in same transaction.
+- One canonical command identity; sorted ordering, exact replay; changed payload conflict. Rejecting a batch does not retain a command result or a partial write. An initial actual PG run caught the existing result JSON-object constraint; corrected batch receipt to store an object with the items array, without changing schema or weakening constraints.
+
+Actual fresh PostgreSQL 17.12 CORE04 3/3 PASS including invalid/stale/foreign rows, no partial edits or orphan command, Staff denial, valid atomic patch, exact replay in reverse order, changed-body conflict, shared two-store event fanout, two concurrent competing batches exactly one succeeds, category and archive updates. OpenAPI 3.1 plus positive and five negative variants, events16/31 PASS. Strict format and Clippy PASS; locked Rust workspace 37 passed, 14 database-specific ignored in ordinary run; local log hashes CORE04 df472a9c3bc672bde20756c81177e2e67e87cdd3e6fe3aadae775418d3a9fe7a, contracts 20160c0aeaf080e26e3bd444a0362f8ae2e251d76355ae1f6d909396820fd360.
+
+MGT01 remains IN_PROGRESS: Back Office real UI bulk selection/confirmation, selected store batch price/availability, full interaction/review, hosted CI, sync and end-to-end evidence are pending. MGT02 import/export remains dependency-gated. No real catalog or deployment.
