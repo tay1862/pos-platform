@@ -18,6 +18,7 @@ pub enum ProductImageError {
 }
 
 pub struct PreparedProductImage {
+    pub original_sha256: [u8; 32],
     pub original_mime: &'static str,
     pub width: u32,
     pub height: u32,
@@ -73,6 +74,7 @@ pub fn prepare_product_image(bytes: &[u8]) -> Result<PreparedProductImage, Produ
         .encode_image(&DynamicImage::ImageRgb8(rgb))
         .map_err(|_| ProductImageError::Invalid)?;
     Ok(PreparedProductImage {
+        original_sha256: <sha2::Sha256 as sha2::Digest>::digest(bytes).into(),
         original_mime,
         width,
         height,
