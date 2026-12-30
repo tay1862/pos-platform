@@ -950,6 +950,105 @@ impl CheckoutContext<'_> {
         )
         .await;
         println!("PASS FIN-02 amount-bounded Staff discount grant enforced on server quote");
+        // A second synthetic quote is blocked from collection after current
+        // discount authority changes, while its exact recoverable state remains.
+        let second_ticket = self
+            .ticket("FIN02 discount authority changed", 10_000)
+            .await;
+        let second_id = Uuid::new_v4();
+        let second_path = format!("/v1/tickets/{second_ticket}/checkout");
+        let mut second_request = self.request(second_id, 1);
+        second_request["discount"] =
+            json!({"policy":{"kind":"fixed","amount_lak":500},"reason":"Within prior grant"});
+        let started = post(
+            self.app,
+            &staff,
+            &second_path,
+            &second_request,
+            StatusCode::OK,
+        )
+        .await;
+        assert_eq!(started["data"]["collection_allowed"], true);
+        sqlx::query(
+            "UPDATE pos.employee_permissions SET amount_limit=100
+            WHERE (tenant_id,membership_id,store_id,permission_key)=($1,$2,$3,'discount.apply')",
+        )
+        .bind(fixture(901))
+        .bind(member)
+        .bind(fixture(903))
+        .execute(self.admin)
+        .await
+        .unwrap();
+        get(
+            self.app,
+            &staff,
+            &format!("/v1/checkouts/{second_id}"),
+            StatusCode::UNAUTHORIZED,
+        )
+        .await;
+        // Refresh the original bound device; binding another device while
+        // the member has unresolved checkout is deliberately prohibited.
+        let fresh = self
+            .device
+            .refresh(
+                &grant.refresh.expose_for_delivery(),
+                "192.0.2.78".parse().unwrap(),
+                Uuid::new_v4(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(fresh.identity.device_id, staff_id);
+        let current_staff = Session::Native(fresh.access.expose_for_delivery().to_string());
+        let recovered = get(
+            self.app,
+            &current_staff,
+            &format!("/v1/checkouts/{second_id}"),
+            StatusCode::OK,
+        )
+        .await;
+        assert_eq!(recovered["data"]["collection_allowed"], false);
+        assert_eq!(recovered["data"]["status"], "ACTIVE");
+        assert_eq!(recovered["data"]["quote"], started["data"]["quote"]);
+        let replay = post(
+            self.app,
+            &current_staff,
+            &second_path,
+            &second_request,
+            StatusCode::OK,
+        )
+        .await;
+        assert_eq!(replay["data"], recovered["data"]);
+        let denied = json!({"command_id":Uuid::new_v4(),"expected_version":1,"confirmed":true,
+            "tenders":[{"method":"CASH","tender_id":Uuid::new_v4(),"applied_lak":9500,"received_lak":10000}]});
+        post(
+            self.app,
+            &current_staff,
+            &format!("/v1/checkouts/{second_id}/commit"),
+            &denied,
+            StatusCode::FORBIDDEN,
+        )
+        .await;
+        let owner_view = get(
+            self.app,
+            self.owner,
+            &format!("/v1/checkouts/{second_id}"),
+            StatusCode::OK,
+        )
+        .await;
+        assert_eq!(owner_view["data"]["collection_allowed"], true);
+        // No physical funds were collected in this synthetic test.
+        post(
+            self.app,
+            self.owner,
+            &format!("/v1/checkouts/{second_id}/cancel"),
+            &json!({"command_id":Uuid::new_v4(),"expected_version":1,
+            "no_funds_collected":true,"reason":"Synthetic checkout cancelled"}),
+            StatusCode::OK,
+        )
+        .await;
+        println!(
+            "PASS FIN-02 current Staff discount cap blocks collection on GET and exact create replay; quote recoverable"
+        );
     }
 
     async fn authorize_free_sale(&self) {
