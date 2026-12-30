@@ -661,7 +661,7 @@ async fn owner_catalog_commands_conflict_replay_scope_and_availability_controls(
     );
     assert_eq!(
         other["data"],
-        json!({"items":[{"module_key":"qa-other","enabled":true,"limits":{}}],"next_after":null})
+        json!({"items":[{"module_key":"CATALOG","enabled":true,"limits":{}},{"module_key":"qa-other","enabled":true,"limits":{}}],"next_after":null})
     );
     owner_auth
         .select_store(&owner_access, new_tenant, new_store, Uuid::new_v4())
@@ -1099,20 +1099,22 @@ async fn owner_catalog_commands_conflict_replay_scope_and_availability_controls(
 
     let media_category = Uuid::new_v4();
     let media_product = Uuid::new_v4();
-    expect_status(
+    let saved_category_command = create(
+        media_category,
+        json!({"name":"QA media category","sort_order":1,"archived":false}),
+    );
+    let saved_category = expect_status(
         catalog_request(
             &app,
             &owner,
             Method::POST,
             "/v1/categories",
-            Some(&create(
-                media_category,
-                json!({"name":"QA media category","sort_order":1,"archived":false}),
-            )),
+            Some(&saved_category_command),
         )
         .await,
         StatusCode::CREATED,
-    );
+    )["data"]
+        .clone();
     let media_data = json!({"name":"QA media product","sku":"QA-MEDIA","category_id":media_category,
       "barcode":null,"image_key":null,"base_price_lak":1000,"tax_profile_id":null,"modifier_group_ids":[],"archived":false});
     expect_status(
@@ -1176,6 +1178,55 @@ async fn owner_catalog_commands_conflict_replay_scope_and_availability_controls(
         image_upload(&app, &owner, &new_upload, png.clone()).await,
         StatusCode::FORBIDDEN,
     );
+    // Current role and scope still apply; a new config command denied by
+    // entitlement must leave no command receipt and be retryable unchanged.
+    let prospective_id = Uuid::new_v4();
+    let prospective = create(
+        prospective_id,
+        json!({"name":"QA prospective category","sort_order":2,"archived":false}),
+    );
+    let prospective_command = prospective["command_id"]
+        .as_str()
+        .unwrap()
+        .parse::<Uuid>()
+        .unwrap();
+    expect_status(
+        catalog_request(
+            &app,
+            &owner,
+            Method::POST,
+            "/v1/categories",
+            Some(&prospective),
+        )
+        .await,
+        StatusCode::FORBIDDEN,
+    );
+    assert_eq!(
+        expect_status(
+            catalog_request(
+                &app,
+                &owner,
+                Method::POST,
+                "/v1/categories",
+                Some(&saved_category_command)
+            )
+            .await,
+            StatusCode::CREATED
+        )["data"],
+        saved_category
+    );
+    assert!(!sqlx::query_scalar::<_,bool>("SELECT EXISTS (SELECT 1 FROM pos.processed_commands WHERE tenant_id=$1 AND command_id=$2)")
+        .bind(new_tenant).bind(prospective_command).fetch_one(&admin).await.unwrap());
+    assert!(
+        !sqlx::query_scalar::<_, bool>(
+            "SELECT EXISTS (SELECT 1 FROM pos.categories WHERE tenant_id=$1 AND id=$2)"
+        )
+        .bind(new_tenant)
+        .bind(prospective_id)
+        .fetch_one(&admin)
+        .await
+        .unwrap()
+    );
     assert_eq!(
         expect_status(
             image_upload(&app, &owner, &upload_path, png.clone()).await,
@@ -1204,6 +1255,17 @@ async fn owner_catalog_commands_conflict_replay_scope_and_availability_controls(
         image_upload(&app, &owner, &new_upload, png.clone()).await,
         StatusCode::FORBIDDEN,
     );
+    expect_status(
+        catalog_request(
+            &app,
+            &owner,
+            Method::POST,
+            "/v1/categories",
+            Some(&prospective),
+        )
+        .await,
+        StatusCode::FORBIDDEN,
+    );
     sqlx::query("DELETE FROM pos.tenant_modules WHERE tenant_id=$1 AND module_key='CATALOG'")
         .bind(new_tenant)
         .execute(&admin)
@@ -1213,8 +1275,30 @@ async fn owner_catalog_commands_conflict_replay_scope_and_availability_controls(
         image_upload(&app, &owner, &new_upload, png.clone()).await,
         StatusCode::FORBIDDEN,
     );
+    expect_status(
+        catalog_request(
+            &app,
+            &owner,
+            Method::POST,
+            "/v1/categories",
+            Some(&prospective),
+        )
+        .await,
+        StatusCode::FORBIDDEN,
+    );
     sqlx::query("INSERT INTO pos.tenant_modules(tenant_id,module_key,enabled,limits) VALUES($1,'CATALOG',true,'{}')")
         .bind(new_tenant).execute(&admin).await.unwrap();
+    expect_status(
+        catalog_request(
+            &app,
+            &owner,
+            Method::POST,
+            "/v1/categories",
+            Some(&prospective),
+        )
+        .await,
+        StatusCode::CREATED,
+    );
     let flipping = pos_api::catalog::routes_with_media(
         auth.clone(),
         Some(device.clone()),
@@ -2073,7 +2157,12 @@ async fn owner_catalog_commands_conflict_replay_scope_and_availability_controls(
     assert_eq!(foreign_event_count, 0);
     let newly_seeded_media_events:i64=sqlx::query_scalar("SELECT count(*) FROM pos.store_event_stream WHERE tenant_id=$1 AND event_type='catalog.updated'")
         .bind(new_tenant).fetch_one(&admin).await.unwrap();
-    assert_eq!(newly_seeded_media_events, 6);
+    // Six original media/config events plus two fanout events for the
+    // prospective category that committed only after entitlement was restored.
+    let restored_category_events:i64=sqlx::query_scalar("SELECT count(*) FROM pos.store_event_stream WHERE tenant_id=$1 AND event_type='catalog.updated' AND payload->>'resource_id'=$2 AND payload->>'change'='catalog.category_saved'")
+        .bind(new_tenant).bind(prospective_id.to_string()).fetch_one(&admin).await.unwrap();
+    assert_eq!(restored_category_events, 2);
+    assert_eq!(newly_seeded_media_events, 6 + restored_category_events);
 
     let register_id = Uuid::new_v4();
     let command = json!({"id":register_id,"command_id":Uuid::new_v4(),"name":"ຈຸດຊຳລະ QA"});
@@ -3255,6 +3344,44 @@ async fn owner_catalog_commands_conflict_replay_scope_and_availability_controls(
     assert_eq!(read_products().await, winner);
     assert_eq!(snapshot(&app, &staff).await.cursor, branch_cursor + 2);
     assert_eq!(snapshot(&app, &sibling).await.cursor, other_cursor);
+    sqlx::query(
+        "UPDATE pos.tenant_modules SET enabled=false WHERE tenant_id=$1 AND module_key='CATALOG'",
+    )
+    .bind(tenant)
+    .execute(&admin)
+    .await
+    .unwrap();
+    // Historical successful bulk command remains recoverable while prospective
+    // mixed price/availability and shared catalog writes fail atomically.
+    expect_status(
+        catalog_request(&app, &owner, Method::POST, path, Some(&branch_cmd)).await,
+        StatusCode::OK,
+    );
+    let denied_id = Uuid::new_v4();
+    let denied = json!({"command_id":denied_id,"rows":[
+        {"id":branch_after[0].0,"expected_version":branch_after[0].1},
+        {"id":branch_after[1].0,"expected_version":branch_after[1].1}],
+        "patch":{"branch_price":{"kind":"override","price_lak":17000},"available":true}});
+    expect_status(
+        catalog_request(&app, &owner, Method::POST, path, Some(&denied)).await,
+        StatusCode::FORBIDDEN,
+    );
+    let denied_shared = json!({"command_id":Uuid::new_v4(),"rows":[{"id":winner[0].0,"expected_version":winner[0].1}],"patch":{"base_price_lak":18000}});
+    expect_status(
+        catalog_request(&app, &owner, Method::POST, path, Some(&denied_shared)).await,
+        StatusCode::FORBIDDEN,
+    );
+    assert_eq!(read_branch(store).await, branch_after);
+    assert_eq!(read_products().await, winner);
+    assert!(!sqlx::query_scalar::<_,bool>("SELECT EXISTS(SELECT 1 FROM pos.processed_commands WHERE tenant_id=$1 AND command_id=$2)")
+        .bind(tenant).bind(denied_id).fetch_one(&admin).await.unwrap());
+    sqlx::query(
+        "UPDATE pos.tenant_modules SET enabled=true WHERE tenant_id=$1 AND module_key='CATALOG'",
+    )
+    .bind(tenant)
+    .execute(&admin)
+    .await
+    .unwrap();
     let clear = json!({"command_id":Uuid::new_v4(),"rows":[
         {"id":branch_after[0].0,"expected_version":branch_after[0].1},
         {"id":branch_after[1].0,"expected_version":branch_after[1].1}],
@@ -3272,6 +3399,14 @@ async fn owner_catalog_commands_conflict_replay_scope_and_availability_controls(
     let no_override = fixture(720);
     let new_branch = json!({"command_id":Uuid::new_v4(),"rows":[{"id":no_override,"expected_version":0}],
         "patch":{"available":false}});
+    sqlx::query(
+        "UPDATE pos.tenant_modules SET enabled=false WHERE tenant_id=$1 AND module_key='CATALOG'",
+    )
+    .bind(tenant)
+    .execute(&admin)
+    .await
+    .unwrap();
+    // Pure availability is intentionally operational, not a paid entitlement.
     let created = expect_status(
         catalog_request(&app, &owner, Method::POST, path, Some(&new_branch)).await,
         StatusCode::OK,
@@ -3288,6 +3423,13 @@ async fn owner_catalog_commands_conflict_replay_scope_and_availability_controls(
     .await
     .unwrap();
     assert_eq!(inserted, (1, None, false));
+    sqlx::query(
+        "UPDATE pos.tenant_modules SET enabled=true WHERE tenant_id=$1 AND module_key='CATALOG'",
+    )
+    .bind(tenant)
+    .execute(&admin)
+    .await
+    .unwrap();
     race_a["command_id"] = json!(Uuid::new_v4());
     race_a["rows"] = json!([{"id":winner[0].0,"expected_version":winner[0].1},
         {"id":winner[1].0,"expected_version":winner[1].1}]);

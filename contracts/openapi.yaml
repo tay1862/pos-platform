@@ -1628,6 +1628,7 @@ paths:
     post:
       operationId: createCategory
       summary: Create a category
+      description: New configuration commands require an enabled baseline CATALOG row with no unreviewed limits and existing catalog authority. Current authorized exact committed replay remains available.
       security:
         - ownerWeb: []
       parameters:
@@ -1688,6 +1689,7 @@ paths:
     patch:
       operationId: editCategory
       summary: Replace editable category settings at the expected version
+      description: New configuration commands require an enabled baseline CATALOG row with no unreviewed limits and existing catalog authority. Current authorized exact committed replay remains available.
       security:
         - ownerWeb: []
       parameters:
@@ -1747,6 +1749,7 @@ paths:
     post:
       operationId: createProduct
       summary: Create a product
+      description: New configuration commands require an enabled baseline CATALOG row with no unreviewed limits and existing catalog authority. Current authorized exact committed replay remains available.
       security:
         - ownerWeb: []
       parameters:
@@ -1779,7 +1782,7 @@ paths:
     post:
       operationId: bulkUpdateProducts
       summary: Owner applies a bounded shared-product patch atomically to selected versions
-      description: Every row must be current and valid. Shared patch preserves branch overrides; selected-store price/availability patch preserves shared catalog and other branches. Use shared version or selected-store version (0 if no branch override exists). No mixing shared and branch fields. A rejection leaves all rows unchanged.
+      description: Every row must be current and valid. Shared patch preserves branch overrides; selected-store price/availability patch preserves shared catalog and other branches. Use shared version or selected-store version (0 if no branch override exists). No mixing shared and branch fields. A rejection leaves all rows unchanged. New shared or branch-price batches require enabled baseline CATALOG metadata with no unreviewed limits; pure availability batches retain their operational authorization. Current authorized exact committed replay remains available.
       security:
         - ownerWeb: []
       parameters:
@@ -1872,6 +1875,7 @@ paths:
     patch:
       operationId: editProduct
       summary: Replace editable product settings at the expected version
+      description: New configuration commands require an enabled baseline CATALOG row with no unreviewed limits and existing catalog authority. Current authorized exact committed replay remains available.
       security:
         - ownerWeb: []
       parameters:
@@ -1931,6 +1935,7 @@ paths:
     post:
       operationId: createModifierGroup
       summary: Create a modifier group
+      description: New configuration commands require an enabled baseline CATALOG row with no unreviewed limits and existing catalog authority. Current authorized exact committed replay remains available.
       security:
         - ownerWeb: []
       parameters:
@@ -1991,6 +1996,7 @@ paths:
     patch:
       operationId: editModifierGroup
       summary: Replace editable modifier group settings at the expected version
+      description: New configuration commands require an enabled baseline CATALOG row with no unreviewed limits and existing catalog authority. Current authorized exact committed replay remains available.
       security:
         - ownerWeb: []
       parameters:
@@ -2050,6 +2056,7 @@ paths:
     post:
       operationId: createTaxProfile
       summary: Create a tax profile
+      description: New configuration commands require an enabled baseline CATALOG row with no unreviewed limits and existing catalog authority. Current authorized exact committed replay remains available.
       security:
         - ownerWeb: []
       parameters:
@@ -2110,6 +2117,7 @@ paths:
     patch:
       operationId: editTaxProfile
       summary: Replace editable tax profile settings at the expected version
+      description: New configuration commands require an enabled baseline CATALOG row with no unreviewed limits and existing catalog authority. Current authorized exact committed replay remains available.
       security:
         - ownerWeb: []
       parameters:
@@ -2240,6 +2248,7 @@ paths:
     put:
       operationId: setProductStorePrice
       summary: Set or clear the selected branch price override
+      description: New configuration commands require an enabled baseline CATALOG row with no unreviewed limits and existing catalog authority. Current authorized exact committed replay remains available.
       security:
         - ownerWeb: []
       parameters:

@@ -190,6 +190,10 @@ def main():
     """, 37000)
     print("PASS migration from 019 with retained branch pricing, explicit no-production routing and order line", flush=True)
     setup_catalog(core.UPGRADE, 701, "catalog-owner@example.test")
+    # Direct SQL fixture bypasses self-service provisioning after migrations.
+    # Explicitly initialize its CATALOG baseline for prospective write tests.
+    core.sql(core.UPGRADE, f"""INSERT INTO pos.tenant_modules(tenant_id,module_key,enabled,limits)
+        VALUES ({core.id_(701)},'CATALOG',true,'{{}}');""")
     device_login = f"core04_device_{core.SUFFIX}"
     owner_login = f"core04_owner_{core.SUFFIX}"
     core.sql("postgres", f"""
