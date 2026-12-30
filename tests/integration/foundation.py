@@ -65,6 +65,12 @@ def check_contracts(openapi):
     assert not employee_edit.is_valid({**transition,"role":"OWNER"})
     print("PASS optional Staff/Kitchen role transition contract; Owner rejected",flush=True)
 
+    scoped_edit={**transition,"affected_store_ids":[example_employee["id"]]}
+    employee_edit.validate(scoped_edit)
+    assert not employee_edit.is_valid({**scoped_edit,"affected_store_ids":[]})
+    assert not employee_edit.is_valid({**scoped_edit,"affected_store_ids":[example_employee["id"],example_employee["id"]]})
+    print("PASS explicit active-store employee edit contract; invalid empty/duplicate scope rejected",flush=True)
+
     invitation=Draft202012Validator({"$ref":"#/components/schemas/OwnerInvitationIssue","components":openapi["components"]},
                                    format_checker=FormatChecker())
     invitation.validate({"email":"qa-owner@example.test"})

@@ -1919,6 +1919,136 @@ async fn owner_catalog_commands_conflict_replay_scope_and_availability_controls(
     println!(
         "PASS branch assignment add, grant/checkout guard, in-flight lock, device/code revocation, preserved sibling session and explicit reactivation"
     );
+    let branch_edit_path = format!("{employee_path}/{branch_member}");
+    let no_explicit = json!({"command_id":Uuid::new_v4(),"expected_version":1,"display_name":"QA branch employee","status":"INACTIVE"});
+    expect_status(
+        catalog_request(
+            &app,
+            &owner,
+            Method::PATCH,
+            &branch_edit_path,
+            Some(&no_explicit),
+        )
+        .await,
+        StatusCode::CONFLICT,
+    );
+    let mut incomplete = no_explicit.clone();
+    incomplete["affected_store_ids"] = json!([store]);
+    expect_status(
+        catalog_request(
+            &app,
+            &owner,
+            Method::PATCH,
+            &branch_edit_path,
+            Some(&incomplete),
+        )
+        .await,
+        StatusCode::CONFLICT,
+    );
+    let unused_primary = expect_status(
+        catalog_request(
+            &app,
+            &owner,
+            Method::POST,
+            "/v1/activation-codes",
+            Some(&json!({"membership_id":branch_member})),
+        )
+        .await,
+        StatusCode::CREATED,
+    )["data"]["code"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    owner_auth
+        .select_store(&owner_access, tenant, other_store, Uuid::new_v4())
+        .await
+        .unwrap();
+    let unused_sibling = expect_status(
+        catalog_request(
+            &app,
+            &owner,
+            Method::POST,
+            "/v1/activation-codes",
+            Some(&json!({"membership_id":branch_member})),
+        )
+        .await,
+        StatusCode::CREATED,
+    )["data"]["code"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    owner_auth
+        .select_store(&owner_access, tenant, store, Uuid::new_v4())
+        .await
+        .unwrap();
+    let full = json!({"command_id":Uuid::new_v4(),"expected_version":1,"display_name":"QA global disabled","status":"INACTIVE","affected_store_ids":[other_store,store]});
+    let closed = expect_status(
+        catalog_request(&app, &owner, Method::PATCH, &branch_edit_path, Some(&full)).await,
+        StatusCode::OK,
+    )["data"]
+        .clone();
+    assert_eq!(closed["version"], 2);
+    let mut replay_full = full.clone();
+    replay_full["affected_store_ids"] = json!([store, other_store]);
+    assert_eq!(
+        expect_status(
+            catalog_request(
+                &app,
+                &owner,
+                Method::PATCH,
+                &branch_edit_path,
+                Some(&replay_full)
+            )
+            .await,
+            StatusCode::OK
+        )["data"],
+        closed
+    );
+    let restore_global = json!({"command_id":Uuid::new_v4(),"expected_version":2,"display_name":"QA global disabled","status":"ACTIVE","affected_store_ids":[store,other_store]});
+    let restored = expect_status(
+        catalog_request(
+            &app,
+            &owner,
+            Method::PATCH,
+            &branch_edit_path,
+            Some(&restore_global),
+        )
+        .await,
+        StatusCode::OK,
+    );
+    assert_eq!(restored["data"]["version"], 3);
+    for grant in [&primary, &fresh] {
+        assert!(
+            device
+                .refresh(
+                    &grant.refresh.expose_for_delivery(),
+                    "192.0.2.93".parse().unwrap(),
+                    Uuid::new_v4()
+                )
+                .await
+                .is_err()
+        );
+    }
+    for code in [unused_primary, unused_sibling] {
+        assert!(
+            device
+                .activate(
+                    Activation {
+                        code,
+                        pin: "516209".to_owned(),
+                        name: "Revoked global activation".to_owned(),
+                        platform: "android".to_owned()
+                    },
+                    "192.0.2.93".parse().unwrap(),
+                    Uuid::new_v4()
+                )
+                .await
+                .is_err()
+        );
+    }
+    println!(
+        "PASS explicit full active-store global edit, incomplete scope rejected, canonical replay, old sessions and unused codes revoked"
+    );
     let recipient_access = owner_session_for(
         &admin,
         &owner_auth,
@@ -2040,6 +2170,19 @@ async fn owner_catalog_commands_conflict_replay_scope_and_availability_controls(
             .select_store(&recipient_access, tenant, other_store, Uuid::new_v4())
             .await
             .is_err()
+    );
+    let partial_scope = json!({"command_id":Uuid::new_v4(),"expected_version":3,"display_name":"Unauthorized global rename",
+        "status":"ACTIVE","affected_store_ids":[store,other_store]});
+    expect_status(
+        catalog_request(
+            &app,
+            &recipient,
+            Method::PATCH,
+            &branch_edit_path,
+            Some(&partial_scope),
+        )
+        .await,
+        StatusCode::CONFLICT,
     );
     let issued_again = expect_status(
         catalog_request(&app, &owner, Method::POST, invite_path, Some(&request)).await,
