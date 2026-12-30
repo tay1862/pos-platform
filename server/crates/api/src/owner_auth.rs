@@ -33,6 +33,9 @@ use crate::{ErrorData, ErrorResponse, auth_peer::AuthClientIp};
 pub(crate) const SESSION_COOKIE: &str = "__Host-pos-owner";
 const REFRESH_COOKIE: &str = "__Host-pos-owner-refresh";
 
+mod employees;
+mod invitations;
+
 #[derive(Clone)]
 struct OwnerRoutes<Mail> {
     auth: PgOwnerAuth,
@@ -77,6 +80,8 @@ pub fn sessions(device: Option<PgDeviceAuth>, owner: Option<PgOwnerAuth>) -> Rou
         .route("/v1/auth/pin/reset", post(reset_employee_pin))
         .route("/v1/devices", get(list_devices))
         .route("/v1/devices/{id}/revoke", post(revoke_device))
+        .merge(employees::routes())
+        .merge(invitations::routes())
         .layer(DefaultBodyLimit::max(4096))
         .with_state(Sessions { device, owner })
 }
@@ -216,6 +221,8 @@ struct DeviceList {
 struct ManagedDevice {
     id: Uuid,
     membership_id: Uuid,
+    register_id: Option<Uuid>,
+    register_binding_version: i64,
     name: String,
     platform: String,
     status: String,
@@ -226,6 +233,8 @@ impl From<DeviceListItem> for ManagedDevice {
         Self {
             id: device.id,
             membership_id: device.membership_id,
+            register_id: device.register_id,
+            register_binding_version: device.register_binding_version,
             name: device.name,
             platform: device.platform,
             status: device.status,

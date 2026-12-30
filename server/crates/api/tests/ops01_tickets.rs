@@ -19,6 +19,8 @@ use uuid::Uuid;
 use webauthn_authenticator_rs::{WebauthnAuthenticator, softpasskey::SoftPasskey};
 use webauthn_rs::prelude::Url;
 
+#[path = "fin02/checkout.rs"]
+mod checkout;
 #[path = "ops03/production.rs"]
 mod production;
 
@@ -211,8 +213,17 @@ async fn named_tickets_atomic_rounds_concurrency_rename_replay_and_scope() {
             Some(device.clone()),
             Some(owner_auth.clone()),
         ))
+        .merge(pos_api::registers::routes(
+            auth.clone(),
+            Some(device.clone()),
+            Some(owner_auth.clone()),
+        ))
         .merge(pos_api::tickets::routes(
             auth,
+            Some(device.clone()),
+            Some(owner_auth.clone()),
+        ))
+        .merge(pos_api::owner_auth::sessions(
             Some(device.clone()),
             Some(owner_auth.clone()),
         ));
@@ -2386,6 +2397,31 @@ async fn named_tickets_atomic_rounds_concurrency_rename_replay_and_scope() {
     println!(
         "PASS TKT-04/05 split, appended new tax, merge, exact kip/discount conservation, stable jobs and immutable allocation"
     );
+    let split_winner = if one.0 == StatusCode::OK {
+        &one.1
+    } else {
+        &two.1
+    };
+    // OPS-03 invalidated the original Kitchen session. A fresh activation
+    // demonstrates FIN-02 finance denial for a current Kitchen identity.
+    let checkout_kitchen = Session::Native(
+        activate(&admin, &device, tenant, store_a, kitchen_member)
+            .await
+            .access
+            .expose_for_delivery()
+            .to_string(),
+    );
+    checkout::exercise(checkout::Fixture {
+        app: &app,
+        admin: &admin,
+        device: &device,
+        owner: &owner,
+        kitchen: &checkout_kitchen,
+        ticket: source_id,
+        split: &split_winner["data"],
+        append: &append,
+    })
+    .await;
 }
 
 async fn assert_consistent_ticket_read(
