@@ -49,7 +49,7 @@ Check each listed dependency and the relevant gate before implementation. Record
 | QA-05 | Owner+QA / QA-04 | Three-day suggested synthetic pilot, staff feedback and owner acceptance; no critical defects. | TODO |
 | REL-01 | DevOps+Owner / QA-05 | Confirm tax/compliance/production budget, signed release, monitoring and owner approval; no real-money test sale. | TODO |
 
-Independent review accepted OPS-01 at `9e4c0c57908348881a3388db43a1d577b14af26e`, FIN-01 at `277f0a678f5a35d8baf8c620a1f0d30c5bae5cba` and OPS-03 at `3c988f189cf5543289b7f8d337c5ca4cbcfcd5a3`. OPS-02 implementation and local PostgreSQL evidence are submitted for independent review; its three task dependencies are satisfied on their reviewed sources. FIN-01 needs a catalog tax-policy compatibility check before FIN-02 wiring. [OPS-01 and FIN-01 reviews](https://github.com/tay1862/pos-platform/issues/13#issuecomment-8212025811) · [OPS-03 review evidence](qa/OPS-03.md)
+Independent review accepted OPS-01 at `9e4c0c57908348881a3388db43a1d577b14af26e`, FIN-01 at `277f0a678f5a35d8baf8c620a1f0d30c5bae5cba` and OPS-03 at `3c988f189cf5543289b7f8d337c5ca4cbcfcd5a3`. OPS-02 implementation and local PostgreSQL evidence are submitted for independent review; its three task dependencies are satisfied on their reviewed sources. The [pre-FIN-02 tax compatibility candidate](qa/pre-fin02-tax-alignment.md) is submitted for review; FIN-02 requires both independently accepted OPS-02 and the tax compatibility gate. [OPS-01 and FIN-01 reviews](https://github.com/tay1862/pos-platform/issues/13#issuecomment-8212025811) · [OPS-03 review evidence](qa/OPS-03.md)
 
 ## Sequence and gates
 

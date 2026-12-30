@@ -125,7 +125,30 @@ def main():
         setup_catalog(core.UPGRADE, 601, "catalog-read@example.test")
         core.migrate(core.CLEAN, Path(old))
         setup_catalog(core.CLEAN, 801, "catalog-amounts@example.test")
+    # Retained legacy configuration is intentionally incompatible. It remains
+    # visible after migration, and new invalid writes fail until repaired explicitly.
+    legacy_tenant, legacy_id = core.id_(801), core.id_(890)
+    core.sql(core.CLEAN, f"""INSERT INTO pos.tax_profiles
+        (tenant_id,id,name,rate_bps,inclusive,rounding_policy)
+        VALUES ({legacy_tenant},{legacy_id},'Retained invalid QA',10001,false,'unknown_policy');""")
     verify_catalog_amount_bounds(migrations)
+    core.value(core.CLEAN, f"""SELECT rate_bps || ':' || rounding_policy FROM pos.tax_profiles
+        WHERE (tenant_id,id)=({legacy_tenant},{legacy_id});""", "10001:unknown_policy")
+    core.value(core.CLEAN, """SELECT convalidated FROM pg_constraint
+        WHERE conname='tax_profiles_fin01_policy' AND conrelid='pos.tax_profiles'::regclass;""", "f")
+    for rate, policy in ((-1, "half_up"), (10001, "half_up"), (700, "unknown_policy")):
+        core.sql(core.CLEAN, f"""INSERT INTO pos.tax_profiles
+            (tenant_id,id,name,rate_bps,inclusive,rounding_policy)
+            VALUES ({legacy_tenant},gen_random_uuid(),'Rejected QA',{rate},false,'{policy}');""", error="23514")
+    core.sql(core.CLEAN, f"""UPDATE pos.tax_profiles SET rate_bps=700,rounding_policy='group_half_up',version=version+1
+        WHERE (tenant_id,id)=({legacy_tenant},{legacy_id});
+        ALTER TABLE pos.tax_profiles VALIDATE CONSTRAINT tax_profiles_fin01_policy;""")
+    core.value(core.CLEAN, """SELECT convalidated FROM pg_constraint
+        WHERE conname='tax_profiles_fin01_policy' AND conrelid='pos.tax_profiles'::regclass;""", "t")
+    print("PASS retained invalid tax profile preserved, new invalid writes blocked, explicit repair validates FIN-01 constraint", flush=True)
+    audit = (core.ROOT / "server/db/audit-fin01-tax-policy.sql").read_text()
+    core.value(core.CLEAN, audit, "t\n0\n1")
+    print("PASS read-only tax readiness audit flags retained incomplete historical tax snapshot without modifying it", flush=True)
     core.migrate(core.UPGRADE, migrations)
     core.value(core.UPGRADE, "SELECT id FROM public.fnd01_upgrade_marker;", 17)
     core.value(core.UPGRADE, f"""

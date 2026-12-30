@@ -3312,12 +3312,12 @@ components:
           type: integer
           format: int32
           minimum: 0
+          maximum: 10000
         inclusive:
           type: boolean
         rounding_policy:
           type: string
-          minLength: 1
-          maxLength: 80
+          enum: [half_up, group_half_up, synthetic_half_up, half_even, group_half_even, bankers, floor, group_floor, down, ceil, group_ceil, up, unit_half_up, unit_half_even, unit_floor, unit_ceil]
     BranchProductSettings:
       type: object
       required: [version, price_override_lak, available]
