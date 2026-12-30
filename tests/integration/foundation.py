@@ -44,6 +44,114 @@ def check_contracts(openapi):
         example = response["content"]["application/json"]["example"]
         validate_response(openapi, path, status, example, expected)
     print("PASS OpenAPI 3.1 and 3 response examples", flush=True)
+    checkout = Draft202012Validator({
+        "$ref": "#/components/schemas/CheckoutCommit",
+        "components": openapi["components"],
+    }, format_checker=FormatChecker())
+    transfer = {"method": "TRANSFER", "tender_id": "a72e4985-b34c-4a94-932d-e87228ec3191",
+                "applied_lak": 1000, "received_lak": 1000, "verified": True, "reference": "QA"}
+    commit = {"command_id": "158e72f4-54ce-4176-9436-f80a63830d81",
+              "expected_version": 1, "confirmed": True, "tenders": [transfer]}
+    checkout.validate(commit)
+    for bad in ({**commit, "confirmed": False}, {**commit, "tenant_id": transfer["tender_id"]},
+                {**commit, "tenders": [{**transfer, "verified": False}]}):
+        if checkout.is_valid(bad):
+            raise AssertionError("The checkout contract accepted an invalid command")
+    print("PASS FIN-02 OpenAPI checkout commit fixture and 3 invalid commands", flush=True)
+
+    create = Draft202012Validator({
+        "$ref": "#/components/schemas/CheckoutCreate",
+        "components": openapi["components"],
+    }, format_checker=FormatChecker())
+    base = {"command_id": commit["command_id"], "checkout_id": transfer["tender_id"],
+            "expected_version": 1, "register_id": transfer["tender_id"], "shift_id": transfer["tender_id"]}
+    fixed = {"policy": {"kind": "fixed", "amount_lak": 35000}, "reason": "QA"}
+    percent = {"policy": {"kind": "percent", "rate_bps": 1000, "rounding": "half_up"}, "reason": "QA"}
+    for valid in (base, {**base, "discount": fixed}, {**base, "discount": percent}):
+        create.validate(valid)
+    for invalid in (
+        {**fixed, "policy": {"kind": "fixed", "amount_lak": -1}},
+        {**percent, "policy": {"kind": "percent", "rate_bps": 10001, "rounding": "half_up"}},
+        {**percent, "policy": {"kind": "percent", "rate_bps": 1000}},
+        {**fixed, "reason": ""},
+    ):
+        if create.is_valid({**base, "discount": invalid}):
+            raise AssertionError("The checkout contract accepted an invalid discount")
+    print("PASS FIN-02 OpenAPI fixed/percent checkout discount and 4 invalid variants", flush=True)
+
+    create_register = Draft202012Validator({"$ref":"#/components/schemas/RegisterCreate",
+        "components":openapi["components"]}, format_checker=FormatChecker())
+    reg = {"command_id":"158e72f4-54ce-4176-9436-f80a63830d81",
+           "id":"a72e4985-b34c-4a94-932d-e87228ec3191","name":"QA register"}
+    create_register.validate(reg)
+    if create_register.is_valid({**reg,"receipt_series_id":reg["id"]}) or create_register.is_valid({**reg,"name":""}):
+        raise AssertionError("Register create accepted invalid settings")
+    print("PASS Owner register OpenAPI create and two invalid variants", flush=True)
+
+    bind = Draft202012Validator({"$ref":"#/components/schemas/DeviceRegisterEdit",
+        "components":openapi["components"]}, format_checker=FormatChecker())
+    binding_command = {"command_id":reg["command_id"],"expected_version":1,"register_id":reg["id"]}
+    bind.validate(binding_command)
+    bind.validate({**binding_command,"register_id":None})
+    if bind.is_valid({k:v for k,v in binding_command.items() if k!="register_id"}) or bind.is_valid({**binding_command,"expected_version":0}):
+        raise AssertionError("Binding accepted missing target or invalid version")
+    print("PASS assigned/unassigned register binding contract and 2 invalid variants", flush=True)
+
+    employee = Draft202012Validator({"$ref":"#/components/schemas/EmployeeCreate","components":openapi["components"]},
+                                    format_checker=FormatChecker())
+    example_employee = {"id":"a72e4985-b34c-4a94-932d-e87228ec3191",
+        "command_id":"158e72f4-54ce-4176-9436-f80a63830d81","display_name":"QA employee","role":"STAFF"}
+    employee.validate(example_employee)
+    employee.validate({**example_employee,"role":"KITCHEN"})
+    for invalid in ({**example_employee,"role":"OWNER"},{**example_employee,"user_id":example_employee["id"]},
+                    {**example_employee,"display_name":""}):
+        if employee.is_valid(invalid): raise AssertionError("Employee create accepted invalid role/identity/name")
+    print("PASS employee Staff/Kitchen contracts and 3 invalid variants",flush=True)
+
+    employee_edit=Draft202012Validator({"$ref":"#/components/schemas/EmployeeEdit","components":openapi["components"]},
+        format_checker=FormatChecker())
+    transition={"command_id":example_employee["command_id"],"expected_version":2,"display_name":"QA employee",
+                "status":"INACTIVE","role":"KITCHEN"}
+    employee_edit.validate(transition)
+    employee_edit.validate({k:v for k,v in transition.items() if k!="role"})
+    assert not employee_edit.is_valid({**transition,"role":"OWNER"})
+    print("PASS optional Staff/Kitchen role transition contract; Owner rejected",flush=True)
+
+    permissions=Draft202012Validator(
+        {"$ref":"#/components/schemas/EmployeePermissionsEdit","components":openapi["components"]},
+        format_checker=FormatChecker())
+    permission_body={"command_id":example_employee["command_id"],"expected_permission_epoch":1,
+        "overrides":[{"permission_key":"payment.collect","allowed":True,"amount_limit_lak":1000},
+                     {"permission_key":"ticket.append","allowed":False}]}
+    permissions.validate(permission_body)
+    permissions.validate({**permission_body,"overrides":[]})
+    for override in (
+        {"permission_key":"payment.refund","allowed":True},
+        {"permission_key":"ticket.append","allowed":True,"amount_limit_lak":1000},
+        {"permission_key":"payment.collect","allowed":False,"amount_limit_lak":1000},
+        {"permission_key":"payment.collect","allowed":True,"amount_limit_lak":-1},
+    ):
+        assert not permissions.is_valid({**permission_body,"overrides":[override]})
+    print("PASS Staff override contracts and 4 invalid variants",flush=True)
+
+    bulk=Draft202012Validator({"$ref":"#/components/schemas/BulkProductUpdate","components":openapi["components"]},
+                             format_checker=FormatChecker())
+    body={"command_id":"158e72f4-54ce-4176-9436-f80a63830d81",
+          "rows":[{"id":"a72e4985-b34c-4a94-932d-e87228ec3191","expected_version":1}],
+          "patch":{"base_price_lak":12345}}
+    bulk.validate(body)
+    for invalid in ({**body,"rows":[]},{**body,"patch":{}},
+                    {**body,"patch":{"archived":None}},
+                    {**body,"patch":{"base_price_lak":-1}},
+                    {**body,"patch":{"name":"must use individual editor"}}):
+        assert not bulk.is_valid(invalid)
+    bulk.validate({**body,"rows":[{**body["rows"][0],"expected_version":0}],
+                   "patch":{"branch_price":{"kind":"base"},"available":False}})
+    for invalid in ({**body,"patch":{"branch_price":{"kind":"override","price_lak":-1}}},
+                    {**body,"patch":{"base_price_lak":1000,"available":False}},
+                    {**body,"rows":[{**body["rows"][0],"expected_version":0}]}):
+        assert not bulk.is_valid(invalid)
+    print("PASS atomic shared/branch product bulk update contracts and 8 invalid variants",flush=True)
 
     schema = json.loads(EVENT_FILE.read_text())
     Draft202012Validator.check_schema(schema)
@@ -218,10 +326,31 @@ def check_contracts(openapi):
         "audience": station_audience,
         "payload": {"station_id": station_id, "change": "members_updated"},
     }
-    fixtures = (ticket_created, ticket_updated, ticket_renamed, bill_requested, production, label, station, ticket_voided, production_cancelled, units_cancelled, merged, split, transfer_station, split_target_first_round)
+    checkout_event = {**example, "type": "ticket.checkout_changed", "audience": ticket_audience,
+                      "payload": {"ticket_id": example["aggregate_id"], "checkout_id": example["event_id"],
+                                  "status": "COMMITTED"}}
+    payment_event = {**checkout_event, "type": "payment.committed",
+                     "audience": {"roles": ["OWNER", "STAFF"], "capability": "receipt.read"},
+                     "payload": {"ticket_id": example["aggregate_id"], "checkout_id": example["event_id"],
+                                 "payment_id": example["event_id"], "receipt_id": example["event_id"]}}
+    register = {**example, "type": "register.updated",
+                "audience": {"roles": ["OWNER"], "capability": "settings.manage"},
+                "payload": {"register_id": example["aggregate_id"], "active": True, "version": 1}}
+    binding = {**example, "type": "device.register_changed",
+               "audience": {"roles": ["OWNER"], "capability": "settings.manage"},
+               "payload": {"device_id": example["aggregate_id"], "register_id": None, "version": 2}}
+    fixtures = (binding, register, payment_event, checkout_event, ticket_created, ticket_updated, ticket_renamed, bill_requested, production, label, station, ticket_voided, production_cancelled, units_cancelled, merged, split, transfer_station, split_target_first_round)
     for valid in fixtures:
         validator.validate(valid)
     invalid_fixtures = (
+        {**payment_event, "audience": ticket_audience},
+        {**checkout_event, "audience": station_audience},
+        {**checkout_event, "payload": {**checkout_event["payload"], "amount_lak": 1000}},
+        {**binding, "audience": {"roles": ["STAFF"], "capability": "settings.manage"}},
+        {**binding, "payload": {**binding["payload"], "permission_epoch": 7}},
+        {**register, "audience": {"roles": ["STAFF"], "capability": "settings.manage"}},
+        {**register, "payload": {**register["payload"], "version": 0}},
+        {**register, "payload": {**register["payload"], "receipt_series_id": example["aggregate_id"]}},
         {key: value for key, value in example.items() if key != "cursor"},
         {**example, "event_id": "invalid"},
         {**example, "cursor": 0},

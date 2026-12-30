@@ -26,6 +26,7 @@ pub enum TicketError {
     NotFound,
     VersionConflict,
     TicketLocked,
+    PaymentReviewRequired,
     ApprovalUnavailable,
     StationDenied,
     DuplicateTicketName(Option<DuplicateTicketConflict>),
@@ -581,3 +582,5 @@ mod tests {
         assert_eq!(checked_add_lak(130_000, 85_000).unwrap(), 215_000);
     }
 }
+
+pub mod checkout;
