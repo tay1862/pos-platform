@@ -11,7 +11,10 @@ use axum::{
 };
 use pos_application::{
     authentication::AuthError,
-    employees::{EmployeeCreate, EmployeeEdit, EmployeeError, EmployeePermissionsEdit},
+    employees::{
+        EmployeeCreate, EmployeeEdit, EmployeeError, EmployeePermissionsEdit,
+        EmployeeStoreAssignmentEdit,
+    },
 };
 use serde::Deserialize;
 use uuid::Uuid;
@@ -23,6 +26,11 @@ pub(super) fn routes() -> Router<Sessions> {
     Router::new()
         .route("/v1/employees", get(list).post(create))
         .route("/v1/employees/{id}", patch(edit))
+        .route("/v1/employees/{id}/stores", get(stores))
+        .route(
+            "/v1/employees/{id}/stores/{store}",
+            axum::routing::put(edit_store),
+        )
         .route(
             "/v1/employees/{id}/permissions",
             get(permissions).put(edit_permissions),
@@ -117,6 +125,11 @@ impl IntoResponse for EmployeeFailure {
                 "BUSINESS_RULE_VIOLATION",
                 "employee.multi_store_requires_explicit_scope",
             ),
+            EmployeeError::AssignmentBlocked => (
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "BUSINESS_RULE_VIOLATION",
+                "employee.assignment_blocked",
+            ),
             EmployeeError::Ineligible => (
                 StatusCode::UNPROCESSABLE_ENTITY,
                 "BUSINESS_RULE_VIOLATION",
@@ -170,6 +183,45 @@ async fn edit_permissions(
         request,
         owner
             .edit_employee_permissions(access, id, input, request)
+            .await?,
+    ))
+}
+
+async fn stores(
+    State(state): State<Sessions>,
+    headers: HeaderMap,
+    path: Result<Path<Uuid>, PathRejection>,
+    query: Result<Query<Page>, QueryRejection>,
+) -> Result<Response, EmployeeFailure> {
+    let owner = state.owner.ok_or(AuthError::Rejected)?;
+    check_origin(&headers, &owner, false)?;
+    let access = cookie(&headers, SESSION_COOKIE)?.ok_or(AuthError::Rejected)?;
+    let Path(id) = path.map_err(|_| AuthError::InvalidRequest)?;
+    let Query(page) = query.map_err(|_| AuthError::InvalidRequest)?;
+    Ok(success(
+        Uuid::new_v4(),
+        owner
+            .employee_store_assignments(access, id, page.after, page.limit.unwrap_or(50))
+            .await?,
+    ))
+}
+async fn edit_store(
+    State(state): State<Sessions>,
+    headers: HeaderMap,
+    path: Result<Path<(Uuid, Uuid)>, PathRejection>,
+    input: Result<Json<EmployeeStoreAssignmentEdit>, JsonRejection>,
+) -> Result<Response, EmployeeFailure> {
+    let owner = state.owner.ok_or(AuthError::Rejected)?;
+    check_origin(&headers, &owner, true)?;
+    let access = cookie(&headers, SESSION_COOKIE)?.ok_or(AuthError::Rejected)?;
+    let Path((id, store)) = path.map_err(|_| AuthError::InvalidRequest)?;
+    let Json(input) = input.map_err(|_| AuthError::InvalidRequest)?;
+    check_command_id(&headers, input.command_id)?;
+    let request = Uuid::new_v4();
+    Ok(success(
+        request,
+        owner
+            .edit_employee_store_assignment(access, id, store, input, request)
             .await?,
     ))
 }

@@ -4,8 +4,9 @@ use pos_application::{
     catalog::MAX_LAK,
     employees::{
         EmployeeCreate, EmployeeEdit, EmployeeError, EmployeePage, EmployeePermission,
-        EmployeePermissionsEdit, EmployeePermissionsView, EmployeeResult, EmployeeView,
-        normalize_name, normalize_permissions,
+        EmployeePermissionsEdit, EmployeePermissionsView, EmployeeResult, EmployeeStoreAssignment,
+        EmployeeStoreAssignmentEdit, EmployeeStoreAssignmentPage, EmployeeView, normalize_name,
+        normalize_permissions,
     },
 };
 use serde_json::{Value, json};
@@ -32,6 +33,7 @@ fn write_error(error: sqlx::Error) -> EmployeeError {
         Some("42501") => AuthError::Forbidden.into(),
         Some("22023") => AuthError::InvalidRequest.into(),
         Some("55000") => EmployeeError::Ineligible,
+        Some("40001") => EmployeeError::VersionConflict,
         _ => unavailable(error).into(),
     }
 }
@@ -443,7 +445,7 @@ async fn permissions_view(
         LEFT JOIN pos.employee_permissions p
           ON (p.tenant_id,p.membership_id)=(m.tenant_id,m.id)
           AND (p.store_id=a.store_id OR p.store_id IS NULL)
-        WHERE (a.tenant_id,a.store_id,m.id)=($1,$2,$3) AND m.role='STAFF'
+        WHERE (a.tenant_id,a.store_id,m.id)=($1,$2,$3) AND a.active AND m.role='STAFF'
         ORDER BY p.permission_key",
     )
     .bind(scope.tenant_id)
@@ -473,4 +475,143 @@ async fn permissions_view(
         overrides,
         inherited,
     })
+}
+
+impl PgOwnerAuth {
+    pub async fn employee_store_assignments(
+        &self,
+        access: &str,
+        id: Uuid,
+        after: Option<Uuid>,
+        limit: u16,
+    ) -> EmployeeResult<EmployeeStoreAssignmentPage> {
+        if id.is_nil() || after.is_some_and(|v| v.is_nil()) || !(1..=100).contains(&limit) {
+            return Err(AuthError::InvalidRequest.into());
+        }
+        let (mut tx, _) = self.device_transaction(access, false).await?;
+        let rows: Vec<(Uuid, String, bool, i64)> = sqlx::query_as(
+            "SELECT store_id,store_name,active,version
+            FROM pos_private.list_employee_assignments($1)
+            WHERE ($2::uuid IS NULL OR store_id>$2) ORDER BY store_id LIMIT $3",
+        )
+        .bind(id)
+        .bind(after)
+        .bind(i64::from(limit) + 1)
+        .fetch_all(tx.as_mut())
+        .await
+        .map_err(unavailable)?;
+        if rows.is_empty() && after.is_none() {
+            return Err(EmployeeError::NotFound);
+        }
+        let more = rows.len() > usize::from(limit);
+        let items: Vec<_> = rows
+            .into_iter()
+            .take(usize::from(limit))
+            .map(assignment_view)
+            .collect();
+        let next_after = if more {
+            items.last().map(|row| row.store_id)
+        } else {
+            None
+        };
+        tx.commit().await.map_err(unavailable)?;
+        Ok(EmployeeStoreAssignmentPage { items, next_after })
+    }
+
+    pub async fn edit_employee_store_assignment(
+        &self,
+        access: &str,
+        id: Uuid,
+        store: Uuid,
+        input: EmployeeStoreAssignmentEdit,
+        request: Uuid,
+    ) -> EmployeeResult<EmployeeStoreAssignment> {
+        if id.is_nil()
+            || store.is_nil()
+            || input.command_id.is_nil()
+            || !(0..MAX_LAK).contains(&input.expected_version)
+        {
+            return Err(AuthError::InvalidRequest.into());
+        }
+        let (mut tx, scope) = self.device_transaction(access, true).await?;
+        let action = "EMPLOYEE_STORE_ASSIGNMENT_UPDATED";
+        let hash = Sha256::digest(
+            serde_json::to_vec(&(id, store, input.expected_version, input.active))
+                .map_err(|_| AuthError::Unavailable)?,
+        );
+        if let Some(prior) = replay(&mut tx, &scope, input.command_id, action, &hash).await? {
+            check_scope(&mut tx, &scope).await?;
+            tx.commit().await.map_err(unavailable)?;
+            return Ok(prior);
+        }
+        let before = store_assignment(&mut tx, id, store).await?;
+        if before.version != input.expected_version {
+            return Err(EmployeeError::VersionConflict);
+        }
+        let version: Option<i64> =
+            sqlx::query_scalar("SELECT pos_private.change_employee_assignment($1,$2,$3,$4)")
+                .bind(id)
+                .bind(store)
+                .bind(input.expected_version)
+                .bind(input.active)
+                .fetch_one(tx.as_mut())
+                .await
+                .map_err(|error| {
+                    if error.as_database_error().and_then(|e| e.code()).as_deref() == Some("55000")
+                    {
+                        EmployeeError::AssignmentBlocked
+                    } else {
+                        write_error(error)
+                    }
+                })?;
+        let actual = version.ok_or(EmployeeError::VersionConflict)?;
+        let saved = store_assignment(&mut tx, id, store).await?;
+        if saved.version != actual || saved.active != input.active {
+            return Err(AuthError::Unavailable.into());
+        }
+        record(
+            &mut tx,
+            &scope,
+            Change {
+                target: id,
+                command: input.command_id,
+                action,
+                hash: &hash,
+                request,
+                before: Some(&before),
+                saved: &saved,
+            },
+        )
+        .await?;
+        check_scope(&mut tx, &scope).await?;
+        tx.commit().await.map_err(unavailable)?;
+        Ok(saved)
+    }
+}
+
+fn assignment_view(
+    (store_id, store_name, active, version): (Uuid, String, bool, i64),
+) -> EmployeeStoreAssignment {
+    EmployeeStoreAssignment {
+        store_id,
+        store_name,
+        active,
+        version,
+    }
+}
+async fn store_assignment(
+    tx: &mut Transaction<'_, Postgres>,
+    id: Uuid,
+    store: Uuid,
+) -> EmployeeResult<EmployeeStoreAssignment> {
+    let row: Option<(Uuid, String, bool, i64)> = sqlx::query_as(
+        "SELECT store_id,store_name,active,version
+        FROM pos_private.list_employee_assignments($1) WHERE store_id=$2",
+    )
+    .bind(id)
+    .bind(store)
+    .fetch_optional(tx.as_mut())
+    .await
+    .map_err(unavailable)?;
+    row.map(assignment_view).ok_or(EmployeeError::NotFound)
 }

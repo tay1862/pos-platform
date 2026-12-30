@@ -82,6 +82,9 @@ impl PgOwnerAuth {
         let (mut tx, scope) = self.device_transaction(access, true).await?;
         let id = Uuid::new_v4();
         let code = OpaqueToken::generate()?;
+        // Do not issue a fresh code across a simultaneous branch deactivation.
+        sqlx::query("SELECT pg_advisory_xact_lock_shared(hashtextextended($1::uuid::text||':'||$2::uuid::text,202612310035))")
+            .bind(scope.tenant_id).bind(membership).execute(tx.as_mut()).await.map_err(unavailable)?;
         let sent = sqlx::query(
             "INSERT INTO pos.activation_codes (tenant_id, store_id, id, membership_id, token_hash, expires_at, pin_version)
              SELECT a.tenant_id, a.store_id, $4, a.membership_id, $5, now() + make_interval(secs => $6::int),
@@ -91,7 +94,7 @@ impl PgOwnerAuth {
              JOIN pos.users u ON u.id = m.user_id AND u.status = 'ACTIVE'
              LEFT JOIN pos.employee_credentials c ON c.tenant_id = a.tenant_id AND c.membership_id = a.membership_id
              WHERE a.tenant_id = $1 AND a.store_id = $2 AND a.membership_id = $3
-               AND m.status = 'ACTIVE' AND m.role IN ('STAFF', 'KITCHEN')",
+               AND a.active AND m.status = 'ACTIVE' AND m.role IN ('STAFF', 'KITCHEN')",
         )
         .bind(scope.tenant_id).bind(scope.store_id).bind(membership).bind(id)
         .bind(code.hash().as_slice()).bind(ACTIVATION_SECONDS)
