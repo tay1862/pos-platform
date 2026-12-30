@@ -1915,6 +1915,236 @@ paths:
           $ref: '#/components/responses/TicketError'
         '503':
           $ref: '#/components/responses/TicketError'
+  /v1/tickets/{id}/checkout:
+    post:
+      operationId: createCheckout
+      summary: Freeze the server quote for an OPEN ticket and active register shift
+      security:
+        - nativeDevice: []
+        - ownerWeb: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string, format: uuid }
+        - $ref: '#/components/parameters/CatalogMutationOrigin'
+        - $ref: '#/components/parameters/ApprovalIdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CheckoutCreate'
+      responses:
+        '200':
+          description: Committed result or exact idempotent replay.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CheckoutEnvelope'
+        '400':
+          $ref: '#/components/responses/TicketError'
+        '401':
+          $ref: '#/components/responses/TicketError'
+        '403':
+          $ref: '#/components/responses/TicketError'
+        '404':
+          $ref: '#/components/responses/TicketError'
+        '409':
+          $ref: '#/components/responses/TicketError'
+        '422':
+          $ref: '#/components/responses/TicketError'
+        '503':
+          $ref: '#/components/responses/TicketError'
+  /v1/checkouts/{id}:
+    get:
+      operationId: readCheckout
+      summary: Recover current checkout status and committed payment and receipt IDs
+      security:
+        - nativeDevice: []
+        - ownerWeb: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Authorized current result.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CheckoutEnvelope'
+        '400':
+          $ref: '#/components/responses/TicketError'
+        '401':
+          $ref: '#/components/responses/TicketError'
+        '403':
+          $ref: '#/components/responses/TicketError'
+        '404':
+          $ref: '#/components/responses/TicketError'
+        '409':
+          $ref: '#/components/responses/TicketError'
+        '422':
+          $ref: '#/components/responses/TicketError'
+        '503':
+          $ref: '#/components/responses/TicketError'
+  /v1/checkouts/{id}/cancel:
+    post:
+      operationId: cancelCheckout
+      summary: Cancel or expire with explicit confirmation that no funds were collected
+      security:
+        - nativeDevice: []
+        - ownerWeb: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string, format: uuid }
+        - $ref: '#/components/parameters/CatalogMutationOrigin'
+        - $ref: '#/components/parameters/ApprovalIdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CheckoutCancel'
+      responses:
+        '200':
+          description: Committed result or exact idempotent replay.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CheckoutEnvelope'
+        '400':
+          $ref: '#/components/responses/TicketError'
+        '401':
+          $ref: '#/components/responses/TicketError'
+        '403':
+          $ref: '#/components/responses/TicketError'
+        '404':
+          $ref: '#/components/responses/TicketError'
+        '409':
+          $ref: '#/components/responses/TicketError'
+        '422':
+          $ref: '#/components/responses/TicketError'
+        '503':
+          $ref: '#/components/responses/TicketError'
+  /v1/checkouts/{id}/review:
+    post:
+      operationId: reviewCheckout
+      summary: Hold the ticket for Owner reconciliation when collection is uncertain
+      security:
+        - nativeDevice: []
+        - ownerWeb: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string, format: uuid }
+        - $ref: '#/components/parameters/CatalogMutationOrigin'
+        - $ref: '#/components/parameters/ApprovalIdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CheckoutReview'
+      responses:
+        '200':
+          description: Committed result or exact idempotent replay.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CheckoutEnvelope'
+        '400':
+          $ref: '#/components/responses/TicketError'
+        '401':
+          $ref: '#/components/responses/TicketError'
+        '403':
+          $ref: '#/components/responses/TicketError'
+        '404':
+          $ref: '#/components/responses/TicketError'
+        '409':
+          $ref: '#/components/responses/TicketError'
+        '422':
+          $ref: '#/components/responses/TicketError'
+        '503':
+          $ref: '#/components/responses/TicketError'
+  /v1/checkouts/{id}/commit:
+    post:
+      operationId: commitCheckout
+      summary: Commit exact tenders against the frozen checkout quote
+      security:
+        - nativeDevice: []
+        - ownerWeb: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string, format: uuid }
+        - $ref: '#/components/parameters/CatalogMutationOrigin'
+        - $ref: '#/components/parameters/ApprovalIdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CheckoutCommit'
+      responses:
+        '200':
+          description: Committed result or exact idempotent replay.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CheckoutEnvelope'
+        '400':
+          $ref: '#/components/responses/TicketError'
+        '401':
+          $ref: '#/components/responses/TicketError'
+        '403':
+          $ref: '#/components/responses/TicketError'
+        '404':
+          $ref: '#/components/responses/TicketError'
+        '409':
+          $ref: '#/components/responses/TicketError'
+        '422':
+          $ref: '#/components/responses/TicketError'
+        '503':
+          $ref: '#/components/responses/TicketError'
+  /v1/receipts/{id}:
+    get:
+      operationId: getImmutableReceipt
+      summary: Read an immutable receipt in the current store with receipt.read
+      security:
+        - nativeDevice: []
+        - ownerWeb: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Authorized current result.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CheckoutReceiptEnvelope'
+        '400':
+          $ref: '#/components/responses/TicketError'
+        '401':
+          $ref: '#/components/responses/TicketError'
+        '403':
+          $ref: '#/components/responses/TicketError'
+        '404':
+          $ref: '#/components/responses/TicketError'
+        '409':
+          $ref: '#/components/responses/TicketError'
+        '422':
+          $ref: '#/components/responses/TicketError'
+        '503':
+          $ref: '#/components/responses/TicketError'
   /v1/ticket-name-presets:
     get:
       operationId: listTicketNamePresets
@@ -2289,6 +2519,181 @@ components:
         maximum: 100
         default: 25
   schemas:
+
+    CheckoutLak:
+      type: integer
+      minimum: 0
+      maximum: 9007199254740991
+    CheckoutCreate:
+      type: object
+      additionalProperties: false
+      required: [command_id, checkout_id, expected_version, register_id, shift_id]
+      properties:
+        command_id: { type: string, format: uuid }
+        checkout_id: { type: string, format: uuid }
+        expected_version: { type: integer, minimum: 1, maximum: 9007199254740991 }
+        register_id: { type: string, format: uuid }
+        shift_id: { type: string, format: uuid }
+        discount:
+          $ref: '#/components/schemas/CheckoutDiscount'
+          description: Apply a new, capped fixed or percent discount only to eligible unfrozen units. Requires discount.apply within its amount limit. Cancellation with no funds discards this checkout quote, not historical allocations.
+    CheckoutDiscountPolicy:
+      oneOf:
+        - type: object
+          additionalProperties: false
+          required: [kind, amount_lak]
+          properties:
+            kind: { const: fixed }
+            amount_lak: { $ref: '#/components/schemas/CheckoutLak' }
+        - type: object
+          additionalProperties: false
+          required: [kind, rate_bps, rounding]
+          properties:
+            kind: { const: percent }
+            rate_bps: { type: integer, minimum: 0, maximum: 10000 }
+            rounding: { enum: [half_up, half_even, floor, ceil] }
+    CheckoutDiscount:
+      type: object
+      additionalProperties: false
+      required: [policy, reason]
+      properties:
+        policy:
+          allOf:
+            - $ref: '#/components/schemas/CheckoutDiscountPolicy'
+            - if:
+                properties: {kind: {const: percent}}
+              then:
+                properties: {rounding: {const: half_up, description: Current synthetic server policy.}}
+        reason: { type: string, minLength: 1, maxLength: 240 }
+    AppliedCheckoutDiscount:
+      type: object
+      additionalProperties: false
+      required: [policy, reason, amount_lak]
+      properties:
+        policy: { $ref: '#/components/schemas/CheckoutDiscountPolicy' }
+        reason: { type: string, minLength: 1, maxLength: 240 }
+        amount_lak: { $ref: '#/components/schemas/CheckoutLak' }
+    CheckoutCancel:
+      type: object
+      additionalProperties: false
+      required: [command_id, expected_version, no_funds_collected, reason]
+      properties:
+        command_id: { type: string, format: uuid }
+        expected_version: { type: integer, minimum: 1, maximum: 9007199254740991 }
+        no_funds_collected: { const: true }
+        reason: { type: string, minLength: 1, maxLength: 240 }
+    CheckoutReview:
+      type: object
+      additionalProperties: false
+      required: [command_id, expected_version, reason]
+      properties:
+        command_id: { type: string, format: uuid }
+        expected_version: { type: integer, minimum: 1, maximum: 9007199254740991 }
+        reason: { type: string, minLength: 1, maxLength: 240 }
+    CheckoutCommit:
+      type: object
+      additionalProperties: false
+      required: [command_id, expected_version, confirmed, tenders]
+      properties:
+        command_id: { type: string, format: uuid }
+        expected_version: { type: integer, minimum: 1, maximum: 9007199254740991 }
+        confirmed: { const: true }
+        authorize_zero_total:
+          type: boolean
+          default: false
+          description: Requires recent Owner MFA and an empty tender list.
+        review_resolution:
+          type: [string, 'null']
+          minLength: 1
+          maxLength: 240
+          description: Required for Owner settlement of a REVIEW checkout after reconciling funds already received.
+        tenders:
+          type: array
+          maxItems: 16
+          items:
+            oneOf:
+              - $ref: '#/components/schemas/CheckoutCashTender'
+              - $ref: '#/components/schemas/CheckoutTransferTender'
+    CheckoutCashTender:
+      type: object
+      additionalProperties: false
+      required: [method, tender_id, applied_lak, received_lak]
+      properties:
+        method: { const: CASH }
+        tender_id: { type: string, format: uuid }
+        applied_lak: { $ref: '#/components/schemas/CheckoutLak' }
+        received_lak: { $ref: '#/components/schemas/CheckoutLak' }
+    CheckoutTransferTender:
+      type: object
+      additionalProperties: false
+      required: [method, tender_id, applied_lak, received_lak, verified, reference]
+      properties:
+        method: { const: TRANSFER }
+        tender_id: { type: string, format: uuid }
+        applied_lak: { $ref: '#/components/schemas/CheckoutLak' }
+        received_lak: { $ref: '#/components/schemas/CheckoutLak' }
+        verified: { const: true }
+        reference: { type: string, minLength: 1, maxLength: 240 }
+    CheckoutQuote:
+      type: object
+      required: [currency, active_units, gross_lak, discount_lak, tax_lak, total_due_lak]
+      properties:
+        currency: { const: LAK }
+        active_units:
+          type: array
+          items:
+            type: object
+            required: [unit_id, gross_lak, discount_lak, tax_lak, total_due_lak]
+            properties:
+              unit_id: { type: string, format: uuid }
+              gross_lak: { $ref: '#/components/schemas/CheckoutLak' }
+              discount_lak: { $ref: '#/components/schemas/CheckoutLak' }
+              tax_lak: { $ref: '#/components/schemas/CheckoutLak' }
+              total_due_lak: { $ref: '#/components/schemas/CheckoutLak' }
+        gross_lak: { $ref: '#/components/schemas/CheckoutLak' }
+        discount_lak: { $ref: '#/components/schemas/CheckoutLak' }
+        tax_lak: { $ref: '#/components/schemas/CheckoutLak' }
+        total_due_lak: { $ref: '#/components/schemas/CheckoutLak' }
+    CheckoutEnvelope:
+      type: object
+      required: [request_id, data]
+      properties:
+        request_id: { type: string, format: uuid }
+        data:
+          type: object
+          required: [checkout_id, ticket_id, checkout_version, ticket_version, status, expires_at, register_id, shift_id, quote, payment_id, receipt_id, collection_allowed]
+          properties:
+            checkout_id: { type: string, format: uuid }
+            ticket_id: { type: string, format: uuid }
+            checkout_version: { type: integer, minimum: 1 }
+            ticket_version: { type: integer, minimum: 1 }
+            status: { enum: [ACTIVE, REVIEW, CANCELLED, EXPIRED, COMMITTED] }
+            collection_allowed:
+              type: boolean
+              description: Current server decision; false for expired, review or terminal state. Never collect when false.
+            expires_at: { type: string, format: date-time }
+            register_id: { type: string, format: uuid }
+            shift_id: { type: string, format: uuid }
+            quote: { $ref: '#/components/schemas/CheckoutQuote' }
+            discount: { $ref: '#/components/schemas/AppliedCheckoutDiscount' }
+            payment_id: { type: [string, 'null'], format: uuid }
+            receipt_id: { type: [string, 'null'], format: uuid }
+    CheckoutReceiptEnvelope:
+      type: object
+      required: [request_id, data]
+      properties:
+        request_id: { type: string, format: uuid }
+        data:
+          type: object
+          required: [business_date, lines]
+          properties:
+            business_date: { type: string, format: date }
+            business_timezone: { type: string }
+            business_day_cutoff: { type: string }
+            business_time_version: { type: integer, minimum: 1, maximum: 9007199254740991 }
+            lines:
+              type: array
+              items: { type: object }
     ProductionEnvelope:
       type: object
       required: [data, request_id]

@@ -44,6 +44,41 @@ def check_contracts(openapi):
         example = response["content"]["application/json"]["example"]
         validate_response(openapi, path, status, example, expected)
     print("PASS OpenAPI 3.1 and 3 response examples", flush=True)
+    checkout = Draft202012Validator({
+        "$ref": "#/components/schemas/CheckoutCommit",
+        "components": openapi["components"],
+    }, format_checker=FormatChecker())
+    transfer = {"method": "TRANSFER", "tender_id": "a72e4985-b34c-4a94-932d-e87228ec3191",
+                "applied_lak": 1000, "received_lak": 1000, "verified": True, "reference": "QA"}
+    commit = {"command_id": "158e72f4-54ce-4176-9436-f80a63830d81",
+              "expected_version": 1, "confirmed": True, "tenders": [transfer]}
+    checkout.validate(commit)
+    for bad in ({**commit, "confirmed": False}, {**commit, "tenant_id": transfer["tender_id"]},
+                {**commit, "tenders": [{**transfer, "verified": False}]}):
+        if checkout.is_valid(bad):
+            raise AssertionError("The checkout contract accepted an invalid command")
+    print("PASS FIN-02 OpenAPI checkout commit fixture and 3 invalid commands", flush=True)
+
+    create = Draft202012Validator({
+        "$ref": "#/components/schemas/CheckoutCreate",
+        "components": openapi["components"],
+    }, format_checker=FormatChecker())
+    base = {"command_id": commit["command_id"], "checkout_id": transfer["tender_id"],
+            "expected_version": 1, "register_id": transfer["tender_id"], "shift_id": transfer["tender_id"]}
+    fixed = {"policy": {"kind": "fixed", "amount_lak": 35000}, "reason": "QA"}
+    percent = {"policy": {"kind": "percent", "rate_bps": 1000, "rounding": "half_up"}, "reason": "QA"}
+    for valid in (base, {**base, "discount": fixed}, {**base, "discount": percent}):
+        create.validate(valid)
+    for invalid in (
+        {**fixed, "policy": {"kind": "fixed", "amount_lak": -1}},
+        {**percent, "policy": {"kind": "percent", "rate_bps": 10001, "rounding": "half_up"}},
+        {**percent, "policy": {"kind": "percent", "rate_bps": 1000}},
+        {**percent, "policy": {"kind": "percent", "rate_bps": 1000, "rounding": "floor"}},
+        {**fixed, "reason": ""},
+    ):
+        if create.is_valid({**base, "discount": invalid}):
+            raise AssertionError("The checkout contract accepted an invalid discount")
+    print("PASS FIN-02 OpenAPI fixed/percent checkout discount and 5 invalid variants", flush=True)
 
     schema = json.loads(EVENT_FILE.read_text())
     Draft202012Validator.check_schema(schema)
@@ -218,10 +253,20 @@ def check_contracts(openapi):
         "audience": station_audience,
         "payload": {"station_id": station_id, "change": "members_updated"},
     }
-    fixtures = (ticket_created, ticket_updated, ticket_renamed, bill_requested, production, label, station, ticket_voided, production_cancelled, units_cancelled, merged, split, transfer_station, split_target_first_round)
+    checkout_event = {**example, "type": "ticket.checkout_changed", "audience": ticket_audience,
+                      "payload": {"ticket_id": example["aggregate_id"], "checkout_id": example["event_id"],
+                                  "status": "COMMITTED"}}
+    payment_event = {**checkout_event, "type": "payment.committed",
+                     "audience": {"roles": ["OWNER", "STAFF"], "capability": "receipt.read"},
+                     "payload": {"ticket_id": example["aggregate_id"], "checkout_id": example["event_id"],
+                                 "payment_id": example["event_id"], "receipt_id": example["event_id"]}}
+    fixtures = (payment_event, checkout_event, ticket_created, ticket_updated, ticket_renamed, bill_requested, production, label, station, ticket_voided, production_cancelled, units_cancelled, merged, split, transfer_station, split_target_first_round)
     for valid in fixtures:
         validator.validate(valid)
     invalid_fixtures = (
+        {**payment_event, "audience": ticket_audience},
+        {**checkout_event, "audience": station_audience},
+        {**checkout_event, "payload": {**checkout_event["payload"], "amount_lak": 1000}},
         {key: value for key, value in example.items() if key != "cursor"},
         {**example, "event_id": "invalid"},
         {**example, "cursor": 0},
