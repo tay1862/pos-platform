@@ -33,6 +33,7 @@ use crate::{ErrorData, ErrorResponse, auth_peer::AuthClientIp};
 pub(crate) const SESSION_COOKIE: &str = "__Host-pos-owner";
 const REFRESH_COOKIE: &str = "__Host-pos-owner-refresh";
 
+mod business;
 mod employees;
 mod invitations;
 
@@ -80,6 +81,7 @@ pub fn sessions(device: Option<PgDeviceAuth>, owner: Option<PgOwnerAuth>) -> Rou
         .route("/v1/auth/pin/reset", post(reset_employee_pin))
         .route("/v1/devices", get(list_devices))
         .route("/v1/devices/{id}/revoke", post(revoke_device))
+        .merge(business::routes())
         .merge(employees::routes())
         .merge(invitations::routes())
         .layer(DefaultBodyLimit::max(4096))

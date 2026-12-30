@@ -13,6 +13,7 @@ use uuid::Uuid;
 use webauthn_rs::prelude::*;
 use zeroize::Zeroizing;
 
+pub mod business;
 pub mod devices;
 pub mod recovery;
 

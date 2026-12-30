@@ -93,13 +93,11 @@ const OWNER_EMAIL: &str = "catalog-owner@example.test";
 const FIXTURE_PASSWORD: &str = "catalog-local-fixture-password";
 
 async fn owner_session(admin: &PgPool, auth: &PgOwnerAuth) -> String {
-    owner_session_for(
+    owner_login_for(
         admin,
         auth,
         fixture(710),
         OWNER_EMAIL,
-        fixture(701),
-        fixture(703),
         "192.0.2.68".parse().unwrap(),
     )
     .await
@@ -111,6 +109,20 @@ async fn owner_session_for(
     email: &str,
     tenant: Uuid,
     store: Uuid,
+    peer: std::net::IpAddr,
+) -> String {
+    let access = owner_login_for(admin, auth, user, email, peer).await;
+    auth.select_store(&access, tenant, store, Uuid::new_v4())
+        .await
+        .unwrap();
+    access
+}
+
+async fn owner_login_for(
+    admin: &PgPool,
+    auth: &PgOwnerAuth,
+    user: Uuid,
+    email: &str,
     peer: std::net::IpAddr,
 ) -> String {
     let verifier = Argon2::default()
@@ -166,11 +178,7 @@ async fn owner_session_for(
         )
         .await
         .unwrap();
-    let access = grant.access.expose_for_delivery();
-    auth.select_store(&access, tenant, store, Uuid::new_v4())
-        .await
-        .unwrap();
-    access.to_string()
+    grant.access.expose_for_delivery().to_string()
 }
 
 enum Session<'a> {
@@ -299,6 +307,75 @@ async fn owner_catalog_commands_conflict_replay_scope_and_availability_controls(
                 Some(device.clone()),
                 Some(owner_auth.clone()),
             ));
+
+    assert!(
+        owner_auth
+            .identify(&owner_access)
+            .await
+            .unwrap()
+            .scope
+            .is_none()
+    );
+    let businesses = expect_status(
+        catalog_request(&app, &owner, Method::GET, "/v1/tenants", None).await,
+        StatusCode::OK,
+    );
+    assert_eq!(businesses["data"]["items"].as_array().unwrap().len(), 1);
+    assert_eq!(businesses["data"]["items"][0]["id"], json!(tenant));
+    assert!(businesses["data"]["next_after"].is_null());
+    let stores_path = format!("/v1/stores?tenant_id={tenant}");
+    let branches = expect_status(
+        catalog_request(
+            &app,
+            &owner,
+            Method::GET,
+            &format!("{stores_path}&limit=1"),
+            None,
+        )
+        .await,
+        StatusCode::OK,
+    );
+    let first = branches["data"]["items"][0]["id"].as_str().unwrap();
+    assert_eq!(branches["data"]["next_after"], json!(first));
+    let second = expect_status(
+        catalog_request(
+            &app,
+            &owner,
+            Method::GET,
+            &format!("{stores_path}&limit=1&after={first}"),
+            None,
+        )
+        .await,
+        StatusCode::OK,
+    );
+    assert_ne!(second["data"]["items"][0]["id"], json!(first));
+    assert!(second["data"]["next_after"].is_null());
+    expect_status(
+        catalog_request(
+            &app,
+            &owner,
+            Method::GET,
+            &format!("/v1/stores?tenant_id={}", fixture(601)),
+            None,
+        )
+        .await,
+        StatusCode::FORBIDDEN,
+    );
+    expect_status(
+        catalog_request(&app, &staff_session, Method::GET, "/v1/tenants", None).await,
+        StatusCode::UNAUTHORIZED,
+    );
+    expect_status(
+        catalog_request(&app, &owner, Method::GET, "/v1/tenants?limit=101", None).await,
+        StatusCode::BAD_REQUEST,
+    );
+    owner_auth
+        .select_store(&owner_access, tenant, store, Uuid::new_v4())
+        .await
+        .unwrap();
+    println!(
+        "PASS verified Owner business and branch discovery before scope selection, pagination and current scope"
+    );
 
     let category = fixture(735);
     let group = fixture(736);
@@ -1181,6 +1258,19 @@ async fn owner_catalog_commands_conflict_replay_scope_and_availability_controls(
     let owner_db = PgPool::connect(&env::var("CORE04_OWNER_DSN").unwrap())
         .await
         .unwrap();
+    let unauthenticated: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM pos_private.list_owner_businesses(NULL,51)")
+            .fetch_one(&owner_db)
+            .await
+            .unwrap();
+    assert_eq!(unauthenticated, 0);
+    assert!(
+        sqlx::query("SELECT * FROM pos_private.owner_business_tenants($1,NULL,51)")
+            .bind(fixture(710))
+            .fetch_all(&owner_db)
+            .await
+            .is_err()
+    );
     assert!(
         sqlx::query("INSERT INTO pos.users(id,normalized_email,status) VALUES ($1,NULL,'ACTIVE')")
             .bind(Uuid::new_v4())
@@ -2135,6 +2225,12 @@ async fn owner_catalog_commands_conflict_replay_scope_and_availability_controls(
         let reply = catalog_request(&app, &owner, Method::PUT, &target_path, Some(&add)).await;
         if status == "INACTIVE" {
             expect_status(reply, StatusCode::NOT_FOUND);
+            let branches = expect_status(
+                catalog_request(&app, &owner, Method::GET, &stores_path, None).await,
+                StatusCode::OK,
+            );
+            assert_eq!(branches["data"]["items"].as_array().unwrap().len(), 1);
+            assert_eq!(branches["data"]["items"][0]["id"], json!(store));
         } else {
             assert_eq!(expect_status(reply, StatusCode::OK)["data"], attached);
         }
@@ -2649,6 +2745,15 @@ async fn owner_catalog_commands_conflict_replay_scope_and_availability_controls(
             .await
             .is_err()
     );
+    let received_branches = expect_status(
+        catalog_request(&app, &recipient, Method::GET, &stores_path, None).await,
+        StatusCode::OK,
+    );
+    assert_eq!(
+        received_branches["data"]["items"].as_array().unwrap().len(),
+        1
+    );
+    assert_eq!(received_branches["data"]["items"][0]["id"], json!(store));
     let partial_scope = json!({"command_id":Uuid::new_v4(),"expected_version":3,"display_name":"Unauthorized global rename",
         "status":"ACTIVE","affected_store_ids":[store,other_store]});
     expect_status(
