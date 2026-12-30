@@ -1,7 +1,12 @@
 -- Read-only release gate. Run only on an explicitly authorized staging
 -- database using its designated administrative audit identity. This audit
--- never updates historical rows or chooses a tax policy.
+-- never updates historical rows or chooses a tax policy. Invoke via psql;
+-- treat any nonzero exit as an invalid audit, never consume partial results.
+\set ON_ERROR_STOP on
 BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY;
+-- This does not bypass authorization. PostgreSQL rejects a query if RLS
+-- would filter rows for this identity rather than silently undercounting.
+SET LOCAL row_security = off;
 SELECT convalidated AS current_tax_constraint_validated
 FROM pg_constraint
 WHERE conrelid = 'pos.tax_profiles'::regclass

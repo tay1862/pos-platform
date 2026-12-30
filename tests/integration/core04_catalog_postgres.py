@@ -148,6 +148,20 @@ def main():
     print("PASS retained invalid tax profile preserved, new invalid writes blocked, explicit repair validates FIN-01 constraint", flush=True)
     audit = (core.ROOT / "server/db/audit-fin01-tax-policy.sql").read_text()
     core.value(core.CLEAN, audit, "t\n0\n1")
+    # A direct runtime connection cannot certify a database-wide release gate.
+    # The same retained fixture must fail rather than appear falsely clean.
+    core.sql(core.CLEAN, audit, user=core.APP, error="42501")
+    # Also check the audit script itself forces psql to stop on error even if
+    # invoked without the recommended command-line setting.
+    core.run(
+        core.pg_tool("psql", "-X", "--no-password", "-Atq", "--set=ON_ERROR_STOP=0", core.CLEAN),
+        source="\\set VERBOSITY verbose\n" + audit,
+        env=dict(os.environ, PGHOST=core.HOST, PGPORT=core.PORT,
+                 PGUSER=core.APP, PGPASSWORD=core.PASSWORD),
+        error="42501",
+    )
+    core.value(core.CLEAN, audit, "t\n0\n1")
+    print("PASS release audit fails closed for direct restricted login, including caller without ON_ERROR_STOP", flush=True)
     print("PASS read-only tax readiness audit flags retained incomplete historical tax snapshot without modifying it", flush=True)
     core.migrate(core.UPGRADE, migrations)
     core.value(core.UPGRADE, "SELECT id FROM public.fnd01_upgrade_marker;", 17)
