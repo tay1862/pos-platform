@@ -2679,6 +2679,9 @@ components:
           required: [business_date, lines]
           properties:
             business_date: { type: string, format: date }
+            business_timezone: { type: string }
+            business_day_cutoff: { type: string }
+            business_time_version: { type: integer, minimum: 1, maximum: 9007199254740991 }
             lines:
               type: array
               items: { type: object }

@@ -323,6 +323,36 @@ pub(super) async fn exercise(f: Fixture<'_>) {
         "PASS FIN-02 API: conserved frozen quote, scope, exact review and replay, atomic rollback, mixed tenders, ledger, receipt and print failure"
     );
 
+    assert_eq!(receipt["data"]["business_timezone"], "Asia/Vientiane");
+    assert_eq!(receipt["data"]["business_day_cutoff"], "00:00:00");
+    assert_eq!(receipt["data"]["business_time_version"], 1);
+    let timestamp_match: bool = sqlx::query_scalar(
+        "SELECT r.business_date = ((p.committed_at AT TIME ZONE (r.snapshot->>'business_timezone'))
+             - ((r.snapshot->>'business_day_cutoff')::time - time '00:00'))::date
+             AND m.created_at=p.committed_at
+         FROM pos.receipts r JOIN pos.payments p ON (p.tenant_id,p.store_id,p.id)=(r.tenant_id,r.store_id,r.payment_id)
+         JOIN pos.cash_movements m ON (m.tenant_id,m.store_id,m.source_id)=(p.tenant_id,p.store_id,p.id)
+         WHERE r.id=$1")
+        .bind(receipt_id).fetch_one(admin).await.unwrap();
+    assert!(timestamp_match);
+    let version: i64 = sqlx::query_scalar("UPDATE pos.stores SET day_cutoff='04:00' WHERE (tenant_id,id)=($1,$2) RETURNING business_time_version")
+        .bind(tenant).bind(store).fetch_one(admin).await.unwrap();
+    assert_eq!(version, 2);
+    assert!(
+        sqlx::query("UPDATE pos.stores SET business_time_version=1 WHERE (tenant_id,id)=($1,$2)")
+            .bind(tenant)
+            .bind(store)
+            .execute(admin)
+            .await
+            .is_err()
+    );
+    assert_eq!(
+        get(app, &staff, &receipt_path, StatusCode::OK).await["data"],
+        receipt["data"]
+    );
+    println!(
+        "PASS FIN-02 receipt preserves immutable business date timezone/cutoff version and matching cash ledger timestamp"
+    );
     let context = CheckoutContext {
         app,
         admin,
@@ -487,6 +517,19 @@ impl CheckoutContext<'_> {
         )
         .await;
         assert_eq!(settled["data"]["status"], "COMMITTED");
+        let new_receipt = get(
+            self.app,
+            self.staff,
+            &format!(
+                "/v1/receipts/{}",
+                settled["data"]["receipt_id"].as_str().unwrap()
+            ),
+            StatusCode::OK,
+        )
+        .await;
+        assert_eq!(new_receipt["data"]["business_day_cutoff"], "04:00:00");
+        assert_eq!(new_receipt["data"]["business_time_version"], 2);
+
         let intent: i64 = sqlx::query_scalar(
             "SELECT count(*) FROM pos.outbox_events o JOIN pos.store_event_stream e ON
              (o.tenant_id,o.store_id,o.event_id)=(e.tenant_id,e.store_id,e.event_id)

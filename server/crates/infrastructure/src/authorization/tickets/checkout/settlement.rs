@@ -29,8 +29,8 @@ impl StoreAuthorization<'_> {
         .ok_or(TicketError::BusinessRuleViolation)?;
 
         sqlx::query(
-            "INSERT INTO pos.payments (tenant_id,store_id,id,ticket_id,checkout_id,shift_id,amount)
-                     VALUES ($1,$2,$3,$4,$5,$6,$7)",
+            "INSERT INTO pos.payments (tenant_id,store_id,id,ticket_id,checkout_id,shift_id,amount,committed_at)
+                     VALUES ($1,$2,$3,$4,$5,$6,$7,clock_timestamp())",
         )
         .bind(tenant)
         .bind(store)
@@ -64,10 +64,11 @@ impl StoreAuthorization<'_> {
                 .execute(self.tx.as_mut()).await.map_err(ticket_write_error)?;
         }
         if !plan.cash_applied_lak.is_zero() {
-            sqlx::query(
+            let movement_count = sqlx::query(
                 "INSERT INTO pos.cash_movements
-              (tenant_id,store_id,id,shift_id,type,signed_amount,source_type,source_id,actor_id)
-              VALUES ($1,$2,gen_random_uuid(),$3,'SALE',$4,'PAYMENT',$5,$6)",
+              (tenant_id,store_id,id,shift_id,type,signed_amount,source_type,source_id,actor_id,created_at)
+              SELECT $1,$2,gen_random_uuid(),$3,'SALE',$4,'PAYMENT',$5,$6,committed_at
+              FROM pos.payments WHERE (tenant_id,store_id,id)=($1,$2,$5)",
             )
             .bind(tenant)
             .bind(store)
@@ -77,7 +78,10 @@ impl StoreAuthorization<'_> {
             .bind(self.actor.membership_id)
             .execute(self.tx.as_mut())
             .await
-            .map_err(ticket_write_error)?;
+            .map_err(ticket_write_error)?.rows_affected();
+            if movement_count != 1 {
+                return Err(AuthError::Unavailable.into());
+            }
         }
         let snapshot = json!({"schema_version":1, "currency":CURRENCY_LAK, "ticket_id":checkout.ticket_id,
             "ticket_name":name, "payment_id":payment, "receipt_id":receipt, "receipt_no":number,
@@ -86,7 +90,9 @@ impl StoreAuthorization<'_> {
                   (tenant_id,store_id,id,payment_id,series_id,receipt_no,subtotal,discount,tax,total,business_date,snapshot)
               SELECT $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,
                      ((p.committed_at AT TIME ZONE s.timezone) - (s.day_cutoff-time '00:00'))::date,
-                     $11::jsonb || jsonb_build_object('store_name',s.name,'committed_at',p.committed_at)
+                     $11::jsonb || jsonb_build_object('store_name',s.name,'committed_at',p.committed_at,
+                         'business_timezone',s.timezone,'business_day_cutoff',s.day_cutoff,
+                         'business_time_version',s.business_time_version)
               FROM pos.stores s JOIN pos.payments p ON (p.tenant_id,p.store_id,p.id)=(s.tenant_id,s.id,$4)
               WHERE (s.tenant_id,s.id)=($1,$2)")
             .bind(tenant).bind(store).bind(receipt).bind(payment).bind(series).bind(number)

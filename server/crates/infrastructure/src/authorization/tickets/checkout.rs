@@ -202,6 +202,17 @@ impl StoreAuthorization<'_> {
         .map_err(|_| TicketError::PaymentReviewRequired)?;
         let quote: TicketFinancialQuote =
             serde_json::from_value(snapshot).map_err(|_| TicketError::PaymentReviewRequired)?;
+        // Verify every recovered allocation and aggregate, not only the due,
+        // against the immutable typed quote using the conserved-unit validator.
+        let reconstructed = TicketFinancialQuote::from_conserved_units(
+            &quote.currency,
+            quote.active_units.clone(),
+            quote.excluded_voided_unit_ids.clone(),
+        )
+        .map_err(|_| TicketError::PaymentReviewRequired)?;
+        if reconstructed != quote {
+            return Err(TicketError::PaymentReviewRequired);
+        }
         if quote.total_due_lak.get() != due
             || quote.currency != CURRENCY_LAK
             || discount
