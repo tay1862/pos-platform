@@ -11,6 +11,7 @@ pub mod catalog;
 pub mod device_auth;
 pub mod owner_auth;
 pub mod owner_enrollment;
+pub mod registers;
 pub mod tickets;
 
 pub use auth_peer::with_trusted_auth_proxy;

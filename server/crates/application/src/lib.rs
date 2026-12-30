@@ -8,4 +8,5 @@ pub mod device_auth;
 pub mod finance;
 pub mod owner_enrollment;
 pub mod owner_factors;
+pub mod registers;
 pub mod tickets;
