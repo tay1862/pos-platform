@@ -369,6 +369,155 @@ async fn owner_catalog_commands_conflict_replay_scope_and_availability_controls(
         catalog_request(&app, &owner, Method::GET, "/v1/tenants?limit=101", None).await,
         StatusCode::BAD_REQUEST,
     );
+    let setup = json!({"command_id":Uuid::new_v4(),"business_name":"QA new business",
+        "branch_name":"QA first branch","owner_name":"QA owner","register_name":"QA register",
+        "default_locale":"lo","timezone":"Asia/Vientiane","day_cutoff":"04:00"});
+    let mut bad = setup.clone();
+    bad["timezone"] = json!("Invalid/Timezone");
+    expect_status(
+        catalog_request(&app, &owner, Method::POST, "/v1/tenants", Some(&bad)).await,
+        StatusCode::BAD_REQUEST,
+    );
+    expect_status(
+        catalog_request(&app, &no_origin, Method::POST, "/v1/tenants", Some(&setup)).await,
+        StatusCode::UNAUTHORIZED,
+    );
+    expect_status(
+        catalog_request(
+            &app,
+            &staff_session,
+            Method::POST,
+            "/v1/tenants",
+            Some(&setup),
+        )
+        .await,
+        StatusCode::UNAUTHORIZED,
+    );
+    let (first, second) = tokio::join!(
+        catalog_request(&app, &owner, Method::POST, "/v1/tenants", Some(&setup)),
+        catalog_request(&app, &owner, Method::POST, "/v1/tenants", Some(&setup))
+    );
+    let created_business = expect_status(first, StatusCode::CREATED)["data"].clone();
+    assert_eq!(
+        expect_status(second, StatusCode::CREATED)["data"],
+        created_business
+    );
+    let mut changed = setup.clone();
+    changed["business_name"] = json!("Other name");
+    expect_status(
+        catalog_request(&app, &owner, Method::POST, "/v1/tenants", Some(&changed)).await,
+        StatusCode::CONFLICT,
+    );
+    let new_tenant = Uuid::parse_str(created_business["tenant_id"].as_str().unwrap()).unwrap();
+    let new_store = Uuid::parse_str(created_business["store_id"].as_str().unwrap()).unwrap();
+    assert_ne!(new_tenant, tenant);
+    let row: (i64,i64,i64,i64)=sqlx::query_as("SELECT
+       (SELECT count(*) FROM pos.memberships WHERE tenant_id=$1 AND role='OWNER'),
+       (SELECT count(*) FROM pos.stores WHERE tenant_id=$1),
+       (SELECT count(*) FROM pos.registers WHERE tenant_id=$1),
+       (SELECT count(*) FROM pos.audit_events WHERE tenant_id=$1 AND action='OWNER_BUSINESS_PROVISIONED')")
+       .bind(new_tenant).fetch_one(&admin).await.unwrap();
+    assert_eq!(row, (1, 1, 1, 1));
+    let new_businesses = expect_status(
+        catalog_request(&app, &owner, Method::GET, "/v1/tenants", None).await,
+        StatusCode::OK,
+    );
+    assert_eq!(new_businesses["data"]["items"].as_array().unwrap().len(), 2);
+    owner_auth
+        .select_store(&owner_access, new_tenant, new_store, Uuid::new_v4())
+        .await
+        .unwrap();
+    let register_list = expect_status(
+        catalog_request(&app, &owner, Method::GET, "/v1/registers", None).await,
+        StatusCode::OK,
+    );
+    assert_eq!(register_list["data"]["items"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        register_list["data"]["items"][0]["id"],
+        created_business["register_id"]
+    );
+    assert_eq!(
+        register_list["data"]["items"][0]["receipt_series_id"],
+        created_business["receipt_series_id"]
+    );
+    // Synthetic transaction failure after the initial tenant/store/member inserts.
+    sqlx::query("CREATE FUNCTION pos_private.qa_business_register_reject() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.name='QA rollback register' THEN RAISE EXCEPTION 'QA forced rollback'; END IF; RETURN NEW; END $$")
+        .execute(&admin).await.unwrap();
+    sqlx::query("CREATE TRIGGER qa_business_register_reject BEFORE INSERT ON pos.registers FOR EACH ROW EXECUTE FUNCTION pos_private.qa_business_register_reject()")
+        .execute(&admin).await.unwrap();
+    let retry_setup = json!({"command_id":Uuid::new_v4(),"business_name":"QA rolled back business",
+      "branch_name":"QA rollback branch","owner_name":"QA Owner","register_name":"QA rollback register",
+      "default_locale":"lo","timezone":"Asia/Vientiane","day_cutoff":"00:00"});
+    expect_status(
+        catalog_request(
+            &app,
+            &owner,
+            Method::POST,
+            "/v1/tenants",
+            Some(&retry_setup),
+        )
+        .await,
+        StatusCode::SERVICE_UNAVAILABLE,
+    );
+    let count: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM pos.tenants WHERE name='QA rolled back business'")
+            .fetch_one(&admin)
+            .await
+            .unwrap();
+    assert_eq!(count, 0);
+    sqlx::query("DROP TRIGGER qa_business_register_reject ON pos.registers")
+        .execute(&admin)
+        .await
+        .unwrap();
+    sqlx::query("DROP FUNCTION pos_private.qa_business_register_reject()")
+        .execute(&admin)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE pos_private.owner_web_families SET created_at=clock_timestamp()-interval '6 minutes' WHERE user_id=$1")
+        .bind(fixture(710)).execute(&admin).await.unwrap();
+    let stale = expect_status(
+        catalog_request(
+            &app,
+            &owner,
+            Method::POST,
+            "/v1/tenants",
+            Some(&retry_setup),
+        )
+        .await,
+        StatusCode::FORBIDDEN,
+    );
+    assert_eq!(stale["error"]["code"], "REAUTHENTICATION_REQUIRED");
+    let stale_count: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM pos.tenants WHERE name='QA rolled back business'")
+            .fetch_one(&admin)
+            .await
+            .unwrap();
+    assert_eq!(stale_count, 0);
+    sqlx::query(
+        "UPDATE pos_private.owner_web_families SET created_at=clock_timestamp() WHERE user_id=$1",
+    )
+    .bind(fixture(710))
+    .execute(&admin)
+    .await
+    .unwrap();
+    let recovered = expect_status(
+        catalog_request(
+            &app,
+            &owner,
+            Method::POST,
+            "/v1/tenants",
+            Some(&retry_setup),
+        )
+        .await,
+        StatusCode::CREATED,
+    );
+    assert_ne!(
+        recovered["data"]["tenant_id"],
+        created_business["tenant_id"]
+    );
+    println!(
+        "PASS Owner initial business, branch, membership and register atomic provisioning and exact replay"
+    );
     owner_auth
         .select_store(&owner_access, tenant, store, Uuid::new_v4())
         .await

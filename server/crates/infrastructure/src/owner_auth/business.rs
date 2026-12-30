@@ -141,3 +141,84 @@ impl PgOwnerAuth {
         ))
     }
 }
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BusinessCreate {
+    pub command_id: Uuid,
+    pub business_name: String,
+    pub branch_name: String,
+    pub owner_name: String,
+    pub register_name: String,
+    pub default_locale: String,
+    pub timezone: String,
+    pub day_cutoff: String,
+}
+
+#[derive(Serialize)]
+pub struct BusinessCreated {
+    pub tenant_id: Uuid,
+    pub store_id: Uuid,
+    pub membership_id: Uuid,
+    pub register_id: Uuid,
+    pub receipt_series_id: Uuid,
+}
+
+impl PgOwnerAuth {
+    pub async fn create_owner_business(
+        &self,
+        access: &str,
+        input: BusinessCreate,
+        request: Uuid,
+    ) -> Result<BusinessCreated> {
+        use pos_application::employees::normalize_name;
+        if input.command_id.is_nil()
+            || !matches!(input.default_locale.as_str(), "lo" | "en" | "th")
+            || input.timezone.is_empty()
+            || input.timezone.len() > 128
+            || input.timezone.chars().any(char::is_control)
+            || input.day_cutoff.len() != 5
+        {
+            return Err(AuthError::InvalidRequest);
+        }
+        let business = normalize_name(&input.business_name)?;
+        let branch = normalize_name(&input.branch_name)?;
+        let owner = normalize_name(&input.owner_name)?;
+        let register = normalize_name(&input.register_name)?;
+        let mut tx = self.business_transaction(access).await?;
+        let (tenant_id, store_id, membership_id, register_id, receipt_series_id) =
+            sqlx::query_as::<_, (Uuid, Uuid, Uuid, Uuid, Uuid)>(
+                "SELECT tenant_id,store_id,membership_id,register_id,receipt_series_id
+                 FROM pos_private.provision_owner_business($1,$2,$3,$4,$5,$6,$7,$8,$9)",
+            )
+            .bind(input.command_id)
+            .bind(business)
+            .bind(branch)
+            .bind(owner)
+            .bind(register)
+            .bind(input.default_locale)
+            .bind(input.timezone)
+            .bind(input.day_cutoff)
+            .bind(request)
+            .fetch_one(tx.as_mut())
+            .await
+            .map_err(|error| {
+                match error.as_database_error().and_then(|e| e.code()).as_deref() {
+                    Some("42501") => AuthError::Forbidden,
+                    Some("P0401") => AuthError::ReauthenticationRequired,
+                    Some("22023") => AuthError::InvalidRequest,
+                    Some("23505") => AuthError::Conflict,
+                    Some("55000") => AuthError::RateLimited { retry_seconds: 900 },
+                    _ => unavailable(error),
+                }
+            })?;
+        tx.commit().await.map_err(unavailable)?;
+        Ok(BusinessCreated {
+            tenant_id,
+            store_id,
+            membership_id,
+            register_id,
+            receipt_series_id,
+        })
+    }
+}

@@ -1,20 +1,24 @@
 //! Owner business selector, before or after branch selection.
 use axum::{
-    Router,
-    extract::{Query, State, rejection::QueryRejection},
-    http::HeaderMap,
+    Json, Router,
+    extract::{
+        Query, State,
+        rejection::{JsonRejection, QueryRejection},
+    },
+    http::{HeaderMap, StatusCode},
     response::Response,
     routing::get,
 };
 use pos_application::authentication::AuthError;
+use pos_infrastructure::owner_auth::business::BusinessCreate;
 use serde::Deserialize;
 use uuid::Uuid;
 
-use super::{Failure, SESSION_COOKIE, Sessions, check_origin, cookie, success};
+use super::{Failure, SESSION_COOKIE, Sessions, check_command_id, check_origin, cookie, success};
 
 pub(super) fn routes() -> Router<Sessions> {
     Router::new()
-        .route("/v1/tenants", get(tenants))
+        .route("/v1/tenants", get(tenants).post(create))
         .route("/v1/stores", get(stores))
 }
 
@@ -65,4 +69,21 @@ async fn stores(
             .owner_business_stores(access, page.tenant_id, page.after, page.limit.unwrap_or(50))
             .await?,
     ))
+}
+
+async fn create(
+    State(state): State<Sessions>,
+    headers: HeaderMap,
+    input: Result<Json<BusinessCreate>, JsonRejection>,
+) -> Result<Response, Failure> {
+    let owner = state.owner.ok_or(AuthError::Rejected)?;
+    check_origin(&headers, &owner, true)?;
+    let access = cookie(&headers, SESSION_COOKIE)?.ok_or(AuthError::Rejected)?;
+    let Json(input) = input.map_err(|_| AuthError::InvalidRequest)?;
+    check_command_id(&headers, input.command_id)?;
+    let request = Uuid::new_v4();
+    let result = owner.create_owner_business(access, input, request).await?;
+    let mut response = success(request, result);
+    *response.status_mut() = StatusCode::CREATED;
+    Ok(response)
 }
