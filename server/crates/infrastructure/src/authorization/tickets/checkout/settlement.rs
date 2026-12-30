@@ -81,7 +81,7 @@ impl StoreAuthorization<'_> {
         }
         let snapshot = json!({"schema_version":1, "currency":CURRENCY_LAK, "ticket_id":checkout.ticket_id,
             "ticket_name":name, "payment_id":payment, "receipt_id":receipt, "receipt_no":number,
-            "checkout_id":checkout.checkout_id, "quote":checkout.quote, "settlement":plan});
+            "checkout_id":checkout.checkout_id, "quote":checkout.quote, "checkout_discount":checkout.discount, "settlement":plan});
         let written = sqlx::query("INSERT INTO pos.receipts
                   (tenant_id,store_id,id,payment_id,series_id,receipt_no,subtotal,discount,tax,total,business_date,snapshot)
               SELECT $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,

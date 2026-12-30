@@ -2534,6 +2534,39 @@ components:
         expected_version: { type: integer, minimum: 1, maximum: 9007199254740991 }
         register_id: { type: string, format: uuid }
         shift_id: { type: string, format: uuid }
+        discount:
+          $ref: '#/components/schemas/CheckoutDiscount'
+          description: Apply a new, capped fixed or percent discount only to eligible unfrozen units. Requires discount.apply within its amount limit. Cancellation with no funds discards this checkout quote, not historical allocations.
+    CheckoutDiscountPolicy:
+      oneOf:
+        - type: object
+          additionalProperties: false
+          required: [kind, amount_lak]
+          properties:
+            kind: { const: fixed }
+            amount_lak: { $ref: '#/components/schemas/CheckoutLak' }
+        - type: object
+          additionalProperties: false
+          required: [kind, rate_bps, rounding]
+          properties:
+            kind: { const: percent }
+            rate_bps: { type: integer, minimum: 0, maximum: 10000 }
+            rounding: { enum: [half_up, half_even, floor, ceil] }
+    CheckoutDiscount:
+      type: object
+      additionalProperties: false
+      required: [policy, reason]
+      properties:
+        policy: { $ref: '#/components/schemas/CheckoutDiscountPolicy' }
+        reason: { type: string, minLength: 1, maxLength: 240 }
+    AppliedCheckoutDiscount:
+      type: object
+      additionalProperties: false
+      required: [policy, reason, amount_lak]
+      properties:
+        policy: { $ref: '#/components/schemas/CheckoutDiscountPolicy' }
+        reason: { type: string, minLength: 1, maxLength: 240 }
+        amount_lak: { $ref: '#/components/schemas/CheckoutLak' }
     CheckoutCancel:
       type: object
       additionalProperties: false
@@ -2633,6 +2666,7 @@ components:
             register_id: { type: string, format: uuid }
             shift_id: { type: string, format: uuid }
             quote: { $ref: '#/components/schemas/CheckoutQuote' }
+            discount: { $ref: '#/components/schemas/AppliedCheckoutDiscount' }
             payment_id: { type: [string, 'null'], format: uuid }
             receipt_id: { type: [string, 'null'], format: uuid }
     CheckoutReceiptEnvelope:

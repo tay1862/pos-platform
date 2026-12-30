@@ -2,7 +2,10 @@
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::finance::{Lak, SettlementPlan, TenderInput, TicketFinancialQuote, validate_settlement};
+use crate::finance::{
+    BasisPoints, DiscountPolicy, Lak, RoundingMode, SettlementPlan, TenderInput,
+    TicketFinancialQuote, validate_settlement,
+};
 
 use super::{TicketError, TicketResult};
 
@@ -14,6 +17,47 @@ pub struct CreateCheckout {
     pub expected_version: i64,
     pub register_id: Uuid,
     pub shift_id: Uuid,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub discount: Option<CheckoutDiscount>,
+}
+
+/// Explicit new discount on the unlocked quote. Existing allocated units are not repriced.
+#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum CheckoutDiscountPolicy {
+    Fixed {
+        amount_lak: Lak,
+    },
+    Percent {
+        rate_bps: BasisPoints,
+        rounding: RoundingMode,
+    },
+}
+
+impl From<CheckoutDiscountPolicy> for DiscountPolicy {
+    fn from(value: CheckoutDiscountPolicy) -> Self {
+        match value {
+            CheckoutDiscountPolicy::Fixed { amount_lak } => Self::Fixed { amount_lak },
+            CheckoutDiscountPolicy::Percent { rate_bps, rounding } => {
+                Self::Percent { rate_bps, rounding }
+            }
+        }
+    }
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct CheckoutDiscount {
+    pub policy: CheckoutDiscountPolicy,
+    pub reason: String,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct AppliedCheckoutDiscount {
+    pub policy: CheckoutDiscountPolicy,
+    pub reason: String,
+    pub amount_lak: Lak,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -111,6 +155,8 @@ pub struct CheckoutView {
     pub register_id: Uuid,
     pub shift_id: Uuid,
     pub quote: TicketFinancialQuote,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub discount: Option<AppliedCheckoutDiscount>,
     pub payment_id: Option<Uuid>,
     pub receipt_id: Option<Uuid>,
 }

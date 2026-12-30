@@ -122,6 +122,21 @@ pub(super) async fn exercise(f: Fixture<'_>) {
     post(app, &staff, &start_path, &json!({"command_id":Uuid::new_v4(),"checkout_id":Uuid::new_v4(),
         "expected_version":split["source_version"],"register_id":register,"shift_id":Uuid::new_v4()}),
         StatusCode::UNPROCESSABLE_ENTITY).await;
+    // Every remaining source unit was conserved by the competing split.
+    // An additional discount must not silently reprice those units.
+    let mut forbidden_reprice = start.clone();
+    forbidden_reprice["command_id"] = json!(Uuid::new_v4());
+    forbidden_reprice["checkout_id"] = json!(Uuid::new_v4());
+    forbidden_reprice["discount"] =
+        json!({"policy":{"kind":"fixed","amount_lak":100},"reason":"Synthetic attempted reprice"});
+    post(
+        app,
+        owner,
+        &start_path,
+        &forbidden_reprice,
+        StatusCode::UNPROCESSABLE_ENTITY,
+    )
+    .await;
     let frozen = post(app, &staff, &start_path, &start, StatusCode::OK).await;
     assert_eq!(
         frozen["data"]["quote"]["total_due_lak"],
@@ -311,18 +326,23 @@ pub(super) async fn exercise(f: Fixture<'_>) {
     let context = CheckoutContext {
         app,
         admin,
+        device,
         staff: &staff,
         owner,
         register,
         shift,
     };
     context.expire_cancel_and_pay().await;
+    context.capped_discount_cancel().await;
+    context.discounted_sales().await;
     context.authorize_free_sale().await;
+    context.staff_discount_limit().await;
 }
 
 struct CheckoutContext<'a> {
     app: &'a Router,
     admin: &'a PgPool,
+    device: &'a PgDeviceAuth,
     staff: &'a Session,
     owner: &'a Session,
     register: Uuid,
@@ -476,6 +496,170 @@ impl CheckoutContext<'_> {
         println!(
             "PASS FIN-02 concurrent append/checkout, explicit safe expiry, partial rejection, exact cash, and unrouted print intent"
         );
+    }
+
+    async fn capped_discount_cancel(&self) {
+        let ticket = self.ticket("FIN02 capped discount cancel", 10_000).await;
+        let id = Uuid::new_v4();
+        let path = format!("/v1/tickets/{ticket}/checkout");
+        let mut request = self.request(id, 1);
+        request["discount"] =
+            json!({"policy":{"kind":"fixed","amount_lak":20_000},"reason":"Synthetic cap"});
+        let quote = post(self.app, self.owner, &path, &request, StatusCode::OK).await;
+        assert_eq!(quote["data"]["discount"]["amount_lak"], 10_000);
+        assert_eq!(quote["data"]["quote"]["total_due_lak"], 0);
+        let cancelled = post(self.app,self.owner,&format!("/v1/checkouts/{id}/cancel"),
+            &json!({"command_id":Uuid::new_v4(),"expected_version":1,"no_funds_collected":true,"reason":"No funds collected"}),
+            StatusCode::OK).await;
+        let fresh_id = Uuid::new_v4();
+        let fresh = post(
+            self.app,
+            self.owner,
+            &path,
+            &self.request(
+                fresh_id,
+                cancelled["data"]["ticket_version"].as_i64().unwrap(),
+            ),
+            StatusCode::OK,
+        )
+        .await;
+        assert_eq!(fresh["data"]["quote"]["total_due_lak"], 10_000);
+        assert!(fresh["data"].get("discount").is_none());
+        post(self.app,self.owner,&format!("/v1/checkouts/{fresh_id}/cancel"),
+            &json!({"command_id":Uuid::new_v4(),"expected_version":1,"no_funds_collected":true,"reason":"No funds collected"}),
+            StatusCode::OK).await;
+        let adjustments: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM pos.ticket_adjustments WHERE origin_ticket_id=$1",
+        )
+        .bind(ticket)
+        .fetch_one(self.admin)
+        .await
+        .unwrap();
+        assert_eq!(adjustments, 0);
+        println!(
+            "PASS FIN-02 capped discount and explicit no-funds cancellation only discard the checkout quote"
+        );
+    }
+
+    async fn discounted_sales(&self) {
+        // Actual permitted fixed and percent quote requests, not direct inserts
+        // into ticket_adjustments. Changing an active checkout quote is forbidden.
+        for (price, policy, discount, tenders) in [
+            (
+                350_000,
+                json!({"kind":"fixed","amount_lak":35_000}),
+                35_000,
+                json!([{"method":"TRANSFER","tender_id":Uuid::new_v4(),"applied_lak":100_000,
+                    "received_lak":100_000,"verified":true,"reference":"QA mixed discount"},
+                    {"method":"CASH","tender_id":Uuid::new_v4(),"applied_lak":215_000,"received_lak":250_000}]),
+            ),
+            (
+                265_000,
+                json!({"kind":"percent","rate_bps":1000,"rounding":"half_up"}),
+                26_500,
+                json!([{"method":"CASH","tender_id":Uuid::new_v4(),"applied_lak":238_500,"received_lak":250_000}]),
+            ),
+        ] {
+            sqlx::query("UPDATE pos.products SET base_price=$3,version=version+1 WHERE (tenant_id,id)=($1,$2)")
+                .bind(fixture(901)).bind(fixture(920)).bind(price).execute(self.admin).await.unwrap();
+            let ticket = self.ticket(&format!("FIN02 discount {price}"), price).await;
+            let id = Uuid::new_v4();
+            let start_path = format!("/v1/tickets/{ticket}/checkout");
+            let mut create = self.request(id, 1);
+            create["discount"] = json!({"policy":policy,"reason":"Synthetic discounted checkout"});
+            post(
+                self.app,
+                self.staff,
+                &start_path,
+                &create,
+                StatusCode::FORBIDDEN,
+            )
+            .await;
+            let quote =
+                post(self.app, self.owner, &start_path, &create, StatusCode::OK).await["data"]
+                    .clone();
+            assert_eq!(quote["quote"]["gross_lak"], price);
+            assert_eq!(quote["quote"]["discount_lak"], discount);
+            assert_eq!(quote["quote"]["total_due_lak"], price - discount);
+            assert_eq!(quote["discount"]["amount_lak"], discount);
+            assert_eq!(
+                post(self.app, self.owner, &start_path, &create, StatusCode::OK).await["data"],
+                quote
+            );
+            let paid = post(self.app, self.owner, &format!("/v1/checkouts/{id}/commit"),
+                &json!({"command_id":Uuid::new_v4(),"expected_version":1,"confirmed":true,"tenders":tenders}), StatusCode::OK).await;
+            let receipt = get(
+                self.app,
+                self.owner,
+                &format!(
+                    "/v1/receipts/{}",
+                    paid["data"]["receipt_id"].as_str().unwrap()
+                ),
+                StatusCode::OK,
+            )
+            .await;
+            assert_eq!(receipt["data"]["quote"], quote["quote"]);
+            assert_eq!(receipt["data"]["checkout_discount"], quote["discount"]);
+            let stored: (i64,i64) = sqlx::query_as(
+                "SELECT r.discount,r.total FROM pos.receipts r JOIN pos.payments p
+                ON (p.tenant_id,p.store_id,p.id)=(r.tenant_id,r.store_id,r.payment_id) WHERE p.checkout_id=$1")
+                .bind(id).fetch_one(self.admin).await.unwrap();
+            assert_eq!(stored, (discount, price - discount));
+        }
+        println!(
+            "PASS FIN-02 fixed/percent discount API, default-denied Staff, exact receipts and conserved quote"
+        );
+    }
+
+    async fn staff_discount_limit(&self) {
+        sqlx::query("UPDATE pos.products SET base_price=10000,version=version+1 WHERE (tenant_id,id)=($1,$2)")
+            .bind(fixture(901)).bind(fixture(920)).execute(self.admin).await.unwrap();
+        let ticket = self.ticket("FIN02 bounded Staff discount", 10_000).await;
+        let member = fixture(907);
+        sqlx::query(
+            "INSERT INTO pos.employee_permissions
+            (tenant_id,id,membership_id,store_id,permission_key,allowed,amount_limit)
+            VALUES ($1,gen_random_uuid(),$2,$3,'discount.apply',true,1000)
+            ON CONFLICT (tenant_id,membership_id,store_id,permission_key)
+            DO UPDATE SET allowed=true,amount_limit=1000",
+        )
+        .bind(fixture(901))
+        .bind(member)
+        .bind(fixture(903))
+        .execute(self.admin)
+        .await
+        .unwrap();
+        let staff = Session::Native(
+            activate(self.admin, self.device, fixture(901), fixture(903), member)
+                .await
+                .access
+                .expose_for_delivery()
+                .to_string(),
+        );
+        sqlx::query("UPDATE pos.devices SET register_id=$4 WHERE (tenant_id,store_id,membership_id)=($1,$2,$3)")
+            .bind(fixture(901)).bind(fixture(903)).bind(member).bind(self.register).execute(self.admin).await.unwrap();
+        let id = Uuid::new_v4();
+        let path = format!("/v1/tickets/{ticket}/checkout");
+        let mut request = self.request(id, 1);
+        request["discount"] =
+            json!({"policy":{"kind":"fixed","amount_lak":2000},"reason":"Above grant"});
+        post(self.app, &staff, &path, &request, StatusCode::FORBIDDEN).await;
+        request["discount"] =
+            json!({"policy":{"kind":"fixed","amount_lak":500},"reason":"Within grant"});
+        let quote = post(self.app, &staff, &path, &request, StatusCode::OK).await;
+        assert_eq!(quote["data"]["quote"]["total_due_lak"], 9500);
+        assert_eq!(quote["data"]["discount"]["amount_lak"], 500);
+        let pay = json!({"command_id":Uuid::new_v4(),"expected_version":1,"confirmed":true,
+            "tenders":[{"method":"CASH","tender_id":Uuid::new_v4(),"applied_lak":9500,"received_lak":10000}]});
+        post(
+            self.app,
+            &staff,
+            &format!("/v1/checkouts/{id}/commit"),
+            &pay,
+            StatusCode::OK,
+        )
+        .await;
+        println!("PASS FIN-02 amount-bounded Staff discount grant enforced on server quote");
     }
 
     async fn authorize_free_sale(&self) {

@@ -1,8 +1,11 @@
 //! Authoritative FIN-02 checkout transactions. Transport never runs inside a settlement.
 use pos_application::{
-    finance::{CURRENCY_LAK, SettlementPlan, TenderMethod, TicketFinancialQuote},
+    finance::{
+        CURRENCY_LAK, DiscountPolicy, Lak, SettlementPlan, TenderMethod, TicketFinancialQuote,
+    },
     tickets::checkout::{
-        CheckoutChange, CheckoutTender, CheckoutView, CommitCheckout, CreateCheckout, reason,
+        AppliedCheckoutDiscount, CheckoutChange, CheckoutTender, CheckoutView, CommitCheckout,
+        CreateCheckout, reason,
     },
 };
 
@@ -46,6 +49,21 @@ impl StoreAuthorization<'_> {
     async fn require_collect(&mut self, amount: i64) -> TicketResult<()> {
         if self
             .check(Capability::PaymentCollect, Target::Store, Some(amount))
+            .await?
+            != Decision::Allowed
+        {
+            return Err(AuthError::Forbidden.into());
+        }
+        Ok(())
+    }
+
+    async fn require_discount(&mut self, discount: &AppliedCheckoutDiscount) -> TicketResult<()> {
+        if self
+            .check(
+                Capability::DiscountApply,
+                Target::Store,
+                Some(discount.amount_lak.get()),
+            )
             .await?
             != Decision::Allowed
         {
@@ -175,9 +193,21 @@ impl StoreAuthorization<'_> {
         let (Some(register_id), Some(shift_id)) = (register_id, shift_id) else {
             return Err(TicketError::PaymentReviewRequired);
         };
+        let discount: Option<AppliedCheckoutDiscount> = serde_json::from_value(
+            snapshot
+                .get("checkout_discount")
+                .cloned()
+                .unwrap_or(Value::Null),
+        )
+        .map_err(|_| TicketError::PaymentReviewRequired)?;
         let quote: TicketFinancialQuote =
             serde_json::from_value(snapshot).map_err(|_| TicketError::PaymentReviewRequired)?;
-        if quote.total_due_lak.get() != due || quote.currency != CURRENCY_LAK {
+        if quote.total_due_lak.get() != due
+            || quote.currency != CURRENCY_LAK
+            || discount
+                .as_ref()
+                .is_some_and(|d| d.amount_lak.is_zero() || d.amount_lak > quote.discount_lak)
+        {
             return Err(TicketError::PaymentReviewRequired);
         }
         Ok(CheckoutRecord {
@@ -191,6 +221,7 @@ impl StoreAuthorization<'_> {
                 register_id,
                 shift_id,
                 quote,
+                discount,
                 payment_id,
                 receipt_id,
             },
@@ -243,6 +274,9 @@ impl StoreAuthorization<'_> {
             .await?
         {
             self.require_collect(view.quote.total_due_lak.get()).await?;
+            if let Some(discount) = &view.discount {
+                self.require_discount(discount).await?;
+            }
             self.require_register_binding(view.register_id).await?;
             return Ok(view);
         }
@@ -256,19 +290,48 @@ impl StoreAuthorization<'_> {
         self.ensure_no_financial_lock(ticket).await?;
         self.lock_checkout_shift(input.register_id, input.shift_id)
             .await?;
-        let quote = self.transfer_quote(ticket).await?.quote;
+        let proposed_policy = input
+            .discount
+            .as_ref()
+            .map(|d| DiscountPolicy::from(d.policy))
+            .unwrap_or_default();
+        let calculated = self
+            .transfer_quote_with_discount(ticket, proposed_policy)
+            .await?;
+        let new_discount =
+            Lak::checked_sum(calculated.newly_frozen.iter().map(|u| u.new_discount_lak))
+                .map_err(|_| TicketError::BusinessRuleViolation)?;
+        let discount = if let Some(proposed) = &input.discount {
+            if new_discount.is_zero() {
+                return Err(TicketError::BusinessRuleViolation);
+            }
+            let applied = AppliedCheckoutDiscount {
+                policy: proposed.policy,
+                reason: reason(&proposed.reason)?.to_owned(),
+                amount_lak: new_discount,
+            };
+            self.require_discount(&applied).await?;
+            Some(applied)
+        } else {
+            None
+        };
+        let quote = calculated.quote;
         if quote.active_units.is_empty() {
             return Err(TicketError::BusinessRuleViolation);
         }
         self.require_collect(quote.total_due_lak.get()).await?;
         let next = bump(version)?;
+        let mut snapshot = json!(quote);
+        if let Some(applied) = &discount {
+            snapshot["checkout_discount"] = json!(applied);
+        }
         sqlx::query(
             "INSERT INTO pos.checkout_sessions
              (tenant_id,store_id,id,ticket_id,ticket_version,total_due,status,actor_id,expires_at,quote_snapshot,register_id,shift_id)
              VALUES ($1,$2,$3,$4,$5,$6,'ACTIVE',$7,clock_timestamp()+interval '10 minutes',$8,$9,$10)",
         )
         .bind(self.actor.tenant_id).bind(self.actor.store_id).bind(input.checkout_id).bind(ticket).bind(next)
-        .bind(quote.total_due_lak.get()).bind(self.actor.membership_id).bind(json!(quote))
+        .bind(quote.total_due_lak.get()).bind(self.actor.membership_id).bind(snapshot)
         .bind(input.register_id).bind(input.shift_id)
         .execute(self.tx.as_mut()).await.map_err(ticket_write_error)?;
         self.set_checkout_ticket_state(ticket, "CHECKOUT", next)
@@ -279,6 +342,9 @@ impl StoreAuthorization<'_> {
         self.record_command(input.command_id, action, &hash, &stored.view)
             .await?;
         self.authorize_checkout(&stored).await?;
+        if let Some(discount) = &stored.view.discount {
+            self.require_discount(discount).await?;
+        }
         Ok(stored.view)
     }
 
@@ -354,6 +420,9 @@ impl StoreAuthorization<'_> {
                 )
             }
             CheckoutChange::Commit(input) => {
+                if let Some(discount) = &row.view.discount {
+                    self.require_discount(discount).await?;
+                }
                 if row.expired && !reviewing {
                     return Err(TicketError::PaymentReviewRequired);
                 }
@@ -416,6 +485,11 @@ impl StoreAuthorization<'_> {
             self.require_recent_owner_for_ticket().await?;
         }
         self.authorize_checkout(&stored).await?;
+        if stored.view.status == "COMMITTED"
+            && let Some(discount) = &stored.view.discount
+        {
+            self.require_discount(discount).await?;
+        }
         Ok(stored.view)
     }
 
@@ -457,7 +531,7 @@ impl StoreAuthorization<'_> {
             Some(view.checkout_id),
             request,
             None,
-            json!({"state":payload,"reason":note,"version":view.checkout_version}),
+            json!({"state":payload,"reason":note,"version":view.checkout_version,"checkout_discount":view.discount}),
         )
         .await?;
         self.append_ticket_event(

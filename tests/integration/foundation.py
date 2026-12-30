@@ -59,6 +59,26 @@ def check_contracts(openapi):
             raise AssertionError("The checkout contract accepted an invalid command")
     print("PASS FIN-02 OpenAPI checkout commit fixture and 3 invalid commands", flush=True)
 
+    create = Draft202012Validator({
+        "$ref": "#/components/schemas/CheckoutCreate",
+        "components": openapi["components"],
+    }, format_checker=FormatChecker())
+    base = {"command_id": commit["command_id"], "checkout_id": transfer["tender_id"],
+            "expected_version": 1, "register_id": transfer["tender_id"], "shift_id": transfer["tender_id"]}
+    fixed = {"policy": {"kind": "fixed", "amount_lak": 35000}, "reason": "QA"}
+    percent = {"policy": {"kind": "percent", "rate_bps": 1000, "rounding": "half_up"}, "reason": "QA"}
+    for valid in (base, {**base, "discount": fixed}, {**base, "discount": percent}):
+        create.validate(valid)
+    for invalid in (
+        {**fixed, "policy": {"kind": "fixed", "amount_lak": -1}},
+        {**percent, "policy": {"kind": "percent", "rate_bps": 10001, "rounding": "half_up"}},
+        {**percent, "policy": {"kind": "percent", "rate_bps": 1000}},
+        {**fixed, "reason": ""},
+    ):
+        if create.is_valid({**base, "discount": invalid}):
+            raise AssertionError("The checkout contract accepted an invalid discount")
+    print("PASS FIN-02 OpenAPI fixed/percent checkout discount and 4 invalid variants", flush=True)
+
     schema = json.loads(EVENT_FILE.read_text())
     Draft202012Validator.check_schema(schema)
     validator = Draft202012Validator(schema, format_checker=FormatChecker())

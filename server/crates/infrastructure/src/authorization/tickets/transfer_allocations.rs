@@ -56,6 +56,17 @@ impl StoreAuthorization<'_> {
     /// Caller holds the OPEN ticket row lock. Unknown or incompatible retained
     /// adjustment types fail closed instead of silently losing financial value.
     pub(super) async fn transfer_quote(&mut self, ticket: Uuid) -> TicketResult<TransferQuote> {
+        self.transfer_quote_with_discount(ticket, DiscountPolicy::None)
+            .await
+    }
+
+    /// Apply an explicit checkout-only discount to units that have no prior
+    /// allocation. Frozen allocations and previously discounted units remain unchanged.
+    pub(super) async fn transfer_quote_with_discount(
+        &mut self,
+        ticket: Uuid,
+        discount: DiscountPolicy,
+    ) -> TicketResult<TransferQuote> {
         let rows: Vec<UnitRow> = sqlx::query_as(
             "SELECT u.id,u.voided_at IS NOT NULL,l.unit_price,l.tax_snapshot,l.modifiers_snapshot
              FROM pos.order_units u JOIN pos.order_lines l
@@ -188,12 +199,12 @@ impl StoreAuthorization<'_> {
                 conserved.push(*allocation);
             } else {
                 input.prior_discount_lak = prior_discount.unwrap_or(Lak::ZERO);
-                input.eligible_for_new_discount = false;
+                input.eligible_for_new_discount =
+                    prior_discount.is_none() && discount != DiscountPolicy::None;
                 new_inputs.push(input);
             }
         }
-        let new =
-            quote_ticket(CURRENCY_LAK, &new_inputs, DiscountPolicy::None).map_err(finance_error)?;
+        let new = quote_ticket(CURRENCY_LAK, &new_inputs, discount).map_err(finance_error)?;
         let newly_frozen = new.active_units;
         conserved.extend(newly_frozen.iter().copied());
         let quote = TicketFinancialQuote::from_conserved_units(CURRENCY_LAK, conserved, voided)
