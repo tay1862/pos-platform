@@ -93,21 +93,40 @@ const OWNER_EMAIL: &str = "catalog-owner@example.test";
 const FIXTURE_PASSWORD: &str = "catalog-local-fixture-password";
 
 async fn owner_session(admin: &PgPool, auth: &PgOwnerAuth) -> String {
+    owner_session_for(
+        admin,
+        auth,
+        fixture(710),
+        OWNER_EMAIL,
+        fixture(701),
+        fixture(703),
+        "192.0.2.68".parse().unwrap(),
+    )
+    .await
+}
+async fn owner_session_for(
+    admin: &PgPool,
+    auth: &PgOwnerAuth,
+    user: Uuid,
+    email: &str,
+    tenant: Uuid,
+    store: Uuid,
+    peer: std::net::IpAddr,
+) -> String {
     let verifier = Argon2::default()
         .hash_password(FIXTURE_PASSWORD.as_bytes())
         .unwrap()
         .to_string();
     sqlx::query("UPDATE pos.owner_credentials SET password_verifier = $2 WHERE user_id = $1")
-        .bind(fixture(710))
+        .bind(user)
         .bind(verifier)
         .execute(admin)
         .await
         .unwrap();
-    let peer = "192.0.2.68".parse().unwrap();
     let origin = Url::parse(OWNER_ORIGIN).unwrap();
     let mut key = SoftPasskey::new(true);
     let LoginStep::Setup { login, code, .. } = auth
-        .login(OWNER_EMAIL, FIXTURE_PASSWORD.to_owned(), peer)
+        .login(email, FIXTURE_PASSWORD.to_owned(), peer)
         .await
         .unwrap()
     else {
@@ -131,7 +150,7 @@ async fn owner_session(admin: &PgPool, auth: &PgOwnerAuth) -> String {
     .await
     .unwrap();
     let LoginStep::SignIn { login, options } = auth
-        .login(OWNER_EMAIL, FIXTURE_PASSWORD.to_owned(), peer)
+        .login(email, FIXTURE_PASSWORD.to_owned(), peer)
         .await
         .unwrap()
     else {
@@ -148,7 +167,7 @@ async fn owner_session(admin: &PgPool, auth: &PgOwnerAuth) -> String {
         .await
         .unwrap();
     let access = grant.access.expose_for_delivery();
-    auth.select_store(&access, fixture(701), fixture(703), Uuid::new_v4())
+    auth.select_store(&access, tenant, store, Uuid::new_v4())
         .await
         .unwrap();
     access.to_string()
@@ -1559,6 +1578,160 @@ async fn owner_catalog_commands_conflict_replay_scope_and_availability_controls(
     );
     println!(
         "PASS MGT-03 scoped employee create Staff/Kitchen, no Owner/user linking, replay/rollback, current activation and disable/re-enable revocation"
+    );
+    let recipient_access = owner_session_for(
+        &admin,
+        &owner_auth,
+        fixture(610),
+        "catalog-read@example.test",
+        fixture(601),
+        fixture(603),
+        "192.0.2.91".parse().unwrap(),
+    )
+    .await;
+    let recipient = Session::Owner {
+        access: &recipient_access,
+        origin: true,
+    };
+    let request = json!({"email":"catalog-read@example.test"});
+    let invite_path = "/v1/owner-invitations";
+    let accept_path = "/v1/owner-invitations/accept";
+    expect_status(
+        catalog_request(
+            &app,
+            &staff_session,
+            Method::POST,
+            invite_path,
+            Some(&request),
+        )
+        .await,
+        StatusCode::UNAUTHORIZED,
+    );
+    let own = json!({"email":OWNER_EMAIL});
+    expect_status(
+        catalog_request(&app, &owner, Method::POST, invite_path, Some(&own)).await,
+        StatusCode::BAD_REQUEST,
+    );
+    let issued = expect_status(
+        catalog_request(&app, &owner, Method::POST, invite_path, Some(&request)).await,
+        StatusCode::CREATED,
+    )["data"]
+        .clone();
+    let accept = json!({"code":issued["code"],"display_name":"QA Co-owner"});
+    expect_status(
+        catalog_request(&app, &owner, Method::POST, accept_path, Some(&accept)).await,
+        StatusCode::FORBIDDEN,
+    );
+    let revoke_path = format!(
+        "{invite_path}/{}/revoke",
+        issued["invitation_id"].as_str().unwrap()
+    );
+    expect_status(
+        catalog_request(&app, &owner, Method::POST, &revoke_path, None).await,
+        StatusCode::OK,
+    );
+    expect_status(
+        catalog_request(&app, &recipient, Method::POST, accept_path, Some(&accept)).await,
+        StatusCode::FORBIDDEN,
+    );
+    let expired = expect_status(
+        catalog_request(&app, &owner, Method::POST, invite_path, Some(&request)).await,
+        StatusCode::CREATED,
+    )["data"]
+        .clone();
+    let expired_id = Uuid::parse_str(expired["invitation_id"].as_str().unwrap()).unwrap();
+    sqlx::query("UPDATE pos_private.owner_invitations SET expires_at=clock_timestamp()-interval '1 sec' WHERE id=$1")
+        .bind(expired_id).execute(&admin).await.unwrap();
+    let expired_accept = json!({"code":expired["code"],"display_name":"QA Co-owner"});
+    expect_status(
+        catalog_request(
+            &app,
+            &recipient,
+            Method::POST,
+            accept_path,
+            Some(&expired_accept),
+        )
+        .await,
+        StatusCode::FORBIDDEN,
+    );
+    assert!(
+        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM pos_private.owner_invitations")
+            .fetch_one(&owner_db)
+            .await
+            .is_err()
+    );
+    let issued = expect_status(
+        catalog_request(&app, &owner, Method::POST, invite_path, Some(&request)).await,
+        StatusCode::CREATED,
+    )["data"]
+        .clone();
+    let accept = json!({"code":issued["code"],"display_name":"QA Co-owner"});
+    let (one, two) = tokio::join!(
+        catalog_request(&app, &recipient, Method::POST, accept_path, Some(&accept)),
+        catalog_request(&app, &recipient, Method::POST, accept_path, Some(&accept))
+    );
+    let (ok, replay) = if one.0 == StatusCode::CREATED {
+        (one, two)
+    } else {
+        (two, one)
+    };
+    let accepted = expect_status(ok, StatusCode::CREATED)["data"].clone();
+    expect_status(replay, StatusCode::FORBIDDEN);
+    assert_eq!(accepted["tenant_id"], json!(tenant));
+    assert_eq!(accepted["store_id"], json!(store));
+    let added = Uuid::parse_str(accepted["membership_id"].as_str().unwrap()).unwrap();
+    let row:(Uuid,String,i64)=sqlx::query_as("SELECT user_id,role,(SELECT count(*) FROM pos.store_memberships a WHERE (a.tenant_id,a.membership_id)=(m.tenant_id,m.id))
+        FROM pos.memberships m WHERE (tenant_id,id)=($1,$2)").bind(tenant).bind(added).fetch_one(&admin).await.unwrap();
+    assert_eq!(row, (fixture(610), "OWNER".to_owned(), 1));
+    expect_status(
+        catalog_request(&app, &recipient, Method::POST, accept_path, Some(&accept)).await,
+        StatusCode::FORBIDDEN,
+    );
+    owner_auth
+        .select_store(&recipient_access, tenant, store, Uuid::new_v4())
+        .await
+        .unwrap();
+    expect_status(
+        catalog_request(&app, &recipient, Method::GET, employee_path, None).await,
+        StatusCode::OK,
+    );
+    assert!(
+        owner_auth
+            .select_store(&recipient_access, tenant, other_store, Uuid::new_v4())
+            .await
+            .is_err()
+    );
+    let issued_again = expect_status(
+        catalog_request(&app, &owner, Method::POST, invite_path, Some(&request)).await,
+        StatusCode::CREATED,
+    )["data"]
+        .clone();
+    let again = json!({"code":issued_again["code"],"display_name":"QA duplicate"});
+    expect_status(
+        catalog_request(&app, &recipient, Method::POST, accept_path, Some(&again)).await,
+        StatusCode::CONFLICT,
+    );
+    // There are now two Owners, so the fixture can disable the issuer without
+    // violating the last-owner guard. Acceptance must fail, not silently add
+    // authority after the issuer lost it.
+    sqlx::query("UPDATE pos.memberships SET status='INACTIVE' WHERE (tenant_id,id)=($1,$2)")
+        .bind(tenant)
+        .bind(fixture(711))
+        .execute(&admin)
+        .await
+        .unwrap();
+    expect_status(
+        catalog_request(&app, &recipient, Method::POST, accept_path, Some(&again)).await,
+        StatusCode::FORBIDDEN,
+    );
+    sqlx::query("UPDATE pos.memberships SET status='ACTIVE' WHERE (tenant_id,id)=($1,$2)")
+        .bind(tenant)
+        .bind(fixture(711))
+        .execute(&admin)
+        .await
+        .unwrap();
+    println!(
+        "PASS second Owner verified recipient, wrong account denied, expiry/revoke, single-use accept, scoped branch, duplicate and retired issuer denied"
     );
 }
 

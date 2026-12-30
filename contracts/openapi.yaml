@@ -950,6 +950,98 @@ paths:
           $ref: '#/components/responses/CatalogError'
         '503':
           $ref: '#/components/responses/CatalogError'
+  /v1/owner-invitations:
+    post:
+      operationId: issueOwnerInvitation
+      summary: Recent-MFA Owner issues a one-use invitation for a second independently verified Owner account
+      description: No email is sent. Deliver code privately. Reissuing for the same selected-store email invalidates previous outstanding invitations. Code expires in 15 minutes.
+      security:
+        - ownerWeb: []
+      parameters:
+        - $ref: '#/components/parameters/OwnerOrigin'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/OwnerInvitationIssue' }
+      responses:
+        '201':
+          description: One-time invitation code (never stored in plaintext).
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [request_id,data]
+                properties:
+                  request_id: {type: string, format: uuid}
+                  data:
+                    type: object
+                    required: [invitation_id,code,expires_in]
+                    properties:
+                      invitation_id: {type: string, format: uuid}
+                      code: {type: string, minLength: 43, maxLength: 43}
+                      expires_in: {const: 900}
+        default: { $ref: '#/components/responses/OwnerAuthError' }
+  /v1/owner-invitations/accept:
+    post:
+      operationId: acceptOwnerInvitation
+      summary: Verified recipient Owner account accepts explicit selected-store ownership
+      description: Existing verified recipient account must match invitation email and have recent MFA; no silent promotion of an existing Staff/Kitchen membership. The recipient must separately select the newly assigned store.
+      security:
+        - ownerWeb: []
+      parameters:
+        - $ref: '#/components/parameters/OwnerOrigin'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/OwnerInvitationAccept' }
+      responses:
+        '201':
+          description: New scoped Owner membership.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [request_id,data]
+                properties:
+                  request_id: {type: string, format: uuid}
+                  data:
+                    type: object
+                    required: [tenant_id,store_id,membership_id]
+                    properties:
+                      tenant_id: {type: string, format: uuid}
+                      store_id: {type: string, format: uuid}
+                      membership_id: {type: string, format: uuid}
+        default: { $ref: '#/components/responses/OwnerAuthError' }
+  /v1/owner-invitations/{id}/revoke:
+    post:
+      operationId: revokeOwnerInvitation
+      summary: Recent-MFA Owner revokes a pending selected-store invitation
+      security:
+        - ownerWeb: []
+      parameters:
+        - $ref: '#/components/parameters/OwnerOrigin'
+        - name: id
+          in: path
+          required: true
+          schema: {type: string, format: uuid}
+      responses:
+        '200':
+          description: Invitation revoked; repeated revocation is safe.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [request_id,data]
+                properties:
+                  request_id: {type: string, format: uuid}
+                  data:
+                    type: object
+                    required: [status]
+                    properties:
+                      status: {const: revoked}
+        default: { $ref: '#/components/responses/OwnerAuthError' }
   /v1/employees:
     get:
       operationId: listEmployees
@@ -2418,6 +2510,19 @@ components:
         default: 25
   schemas:
 
+    OwnerInvitationIssue:
+      type: object
+      additionalProperties: false
+      required: [email]
+      properties:
+        email: {type: string, format: email, minLength: 3, maxLength: 254}
+    OwnerInvitationAccept:
+      type: object
+      additionalProperties: false
+      required: [code, display_name]
+      properties:
+        code: {type: string, minLength: 43, maxLength: 43}
+        display_name: {type: string, minLength: 1, maxLength: 120}
     EmployeePermission:
       type: object
       additionalProperties: false

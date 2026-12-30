@@ -65,6 +65,18 @@ def check_contracts(openapi):
     assert not employee_edit.is_valid({**transition,"role":"OWNER"})
     print("PASS optional Staff/Kitchen role transition contract; Owner rejected",flush=True)
 
+    invitation=Draft202012Validator({"$ref":"#/components/schemas/OwnerInvitationIssue","components":openapi["components"]},
+                                   format_checker=FormatChecker())
+    invitation.validate({"email":"qa-owner@example.test"})
+    assert not invitation.is_valid({"email":"not email"})
+    assert not invitation.is_valid({"email":"qa-owner@example.test","role":"OWNER"})
+    accept=Draft202012Validator({"$ref":"#/components/schemas/OwnerInvitationAccept","components":openapi["components"]},
+                                format_checker=FormatChecker())
+    accept.validate({"code":"A"*43,"display_name":"QA co-owner"})
+    assert not accept.is_valid({"code":"A"*4,"display_name":"QA co-owner"})
+    assert not accept.is_valid({"code":"A"*43,"display_name":"QA co-owner","tenant_id":example_employee["id"]})
+    print("PASS owner invitation contracts; invalid recipient/code and caller-provided privilege fields rejected",flush=True)
+
     permissions=Draft202012Validator(
         {"$ref":"#/components/schemas/EmployeePermissionsEdit","components":openapi["components"]},
         format_checker=FormatChecker())
