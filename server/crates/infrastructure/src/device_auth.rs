@@ -64,6 +64,11 @@ struct Session {
 }
 
 impl PgDeviceAuth {
+    /// Use the existing bounded role pool, not an extra credential or connection pool.
+    pub fn readiness_probe(&self) -> crate::Postgres {
+        crate::Postgres::from_pool(self.pool.clone())
+    }
+
     pub async fn connect(database_url: &str, pin_pepper: [u8; 32]) -> Result<Self> {
         let pool = PgPoolOptions::new()
             .max_connections(5)
