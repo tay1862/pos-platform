@@ -21,10 +21,10 @@
 |---|---|---|---|---|
 | `CORE-01`–`CORE-04` | Codex | Independent | `VERIFIED` | Base commit `e2b728c` (PR #8–#11) |
 | `CORE-05` (logout follow-up) | Codex | Antigravity | `REVIEW` | `d68866f` ຜ່ານ Cross-test (`APPROVED` checkpoint: [PR #12 comment](https://github.com/tay1862/pos-platform/pull/12#issuecomment-8192801732)); ຍັງຄ້າງ native/offline/physical QA |
-| `docs/backend-first-gcp-adr` | Antigravity | Codex | `REVIEW` | [PR #14](https://github.com/tay1862/pos-platform/pull/14) — ແຜນ Backend-First, Multi-Frontend 4 ຈຸດ ແລະ GCP 2A/3B |
-| `OPS-01` | Antigravity | Codex | `REVIEW` | [PR #15](https://github.com/tay1862/pos-platform/pull/15) (`5291c16`) — named tickets, atomic rounds, presets |
-| `FIN-01` | Antigravity | Codex | `REVIEW` | [PR #16](https://github.com/tay1862/pos-platform/pull/16) (`f0ce5eb`, impl `5605049`) — checked LAK, allocations, 7,000 property trials |
-| `OPS-03` | Unclaimed | TBD | `TODO` | ວ່າງໃຫ້ Codex `CLAIM` ຂະໜານໄດ້ໂດຍບໍ່ຊົນໄຟລ໌; ຖ້າຍັງວ່າງ Antigravity ຈະຮັບຕໍ່ໃນຮອບຖັດໄປ |
+| `docs/backend-first-gcp-adr` | Antigravity | Codex | `REVIEW` | [PR #14](https://github.com/tay1862/pos-platform/pull/14) — ແຜນ Backend-First, Multi-Frontend 4 ຈຸດ, Pre-FIN-02 tax gate ແລະ GCP Staging/Production gates |
+| `OPS-01` | Antigravity + Codex | Antigravity & Codex | `VERIFIED` (PR open) | [PR #15](https://github.com/tay1862/pos-platform/pull/15) (`9e4c0c5`) — `APPROVED` ([ຜົນກວດ](https://github.com/tay1862/pos-platform/pull/15#issuecomment-8212025594)) |
+| `FIN-01` | Antigravity + Codex | Antigravity & Codex | `VERIFIED` (PR open) | [PR #16](https://github.com/tay1862/pos-platform/pull/16) (`277f0a6`) — `APPROVED` ([ຜົນກວດ](https://github.com/tay1862/pos-platform/pull/16#issuecomment-8212025327)) |
+| `OPS-03` | Unclaimed (Ready) | TBD | `TODO` | ປົດລັອກແລ້ວເທິງ `ops/ops-01` (`9e4c0c5`); ຕໍ່ດ້ວຍ `OPS-02` -> ປັບກວດພາສີ catalog -> `FIN-02` -> `FIN-03` |
 | `Gate A` (`FND-03`, `FND-04`) | — | — | `OPEN` | ລໍທົດສອບໂທລະສັບ ແລະ printer ຈິງ ([Issue #5](https://github.com/tay1862/pos-platform/issues/5)) |
 
 > ໝາຍເຫດ: branch `docs/agent-coordination` ຂອງ Codex (commit `de2e3bf`) ຍັງຢູ່ເທິງ GitHub; ໃຫ້ຮັກສາທັງ Issue #13 ແລະ ໄຟລ໌ນີ້ໃຫ້ກົງກັນໃນທຸກຮອບ handoff.

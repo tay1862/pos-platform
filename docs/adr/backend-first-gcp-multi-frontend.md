@@ -46,7 +46,12 @@ On 2026-12-29, the Product Owner (`tay1862`) approved three binding execution an
   - Use private Google Cloud Storage buckets with short-lived server-generated signed URLs for product thumbnails and CSV/XLSX import/export objects (`MGT-01`, `MGT-02`), never exposing raw bucket credentials or public object listings to frontends.
 - **Owning tasks:** `OPS-04`, `MGT-01`, `MGT-02`, `MGT-04`, `QA-04`.
 
-## Impact and Remaining Gates
+## Sequencing, Staging Verification, and Production Gates
 
-- Existing Blueprint rules (`AGENTS.md`), API envelope shapes, integer-LAK bounds, three roles, named tickets, and physical hardware/device gates (`Gate A`, `FND-03`, `FND-04`) remain unchanged and open until their required evidence is collected.
-- Future public/customer QR ordering is **not** part of V1 and would require a separate ADR and isolated guest endpoint contract before any work begins.
+- **Pre-Checkout Catalog/Finance Tax Alignment (`before FIN-02`):** Align catalog `TaxInput` authoring validation (`rate_bps` in `0..=10_000` and approved `rounding_policy` identifiers) and audit retained database tax snapshots before opening `FIN-02` checkout so catalog authoring and `pos-domain` financial calculations share identical rules (`OPS-01` + `FIN-01` + `OPS-03` -> `OPS-02` -> catalog tax alignment -> `FIN-02` -> `FIN-03`).
+- **Google Cloud Staging Gate (Synthetic Data Only):** Once backend modules are complete and cross-tested in GitHub and the Owner explicitly confirms GCP project/cost/API/IAM provisioning, deploy the backend to Google Cloud staging first, connect frontends to `/v1`, and verify with synthetic data only (zero real money):
+  1. Encrypted backup and isolated restore rehearsal (`REC-02`, measured RPO/RTO).
+  2. Idempotent command retries and reconnect recovery with zero duplicate payments (`SYN-02`, `FIN-05`, `FIN-06`).
+  3. Order API server latency **`p95 <= 200 ms`** under the Blueprint §13.2 workload, plus measured Lao ISP/mobile RTT.
+- **Production Release Gate (`REL-01`):** Production deployment remains strictly gated on the three-day synthetic restaurant pilot (`QA-05`), verified Lao tax and legal receipt compliance, physical Android/iPhone and printer acceptance evidence (`Gate A`, `FND-03`, `FND-04`, `QA-03`), and explicit Owner sign-off.
+- **Scope Boundary:** Existing Blueprint rules (`AGENTS.md`), API envelope shapes, integer-LAK bounds, three roles, and named tickets remain unchanged. Future public/customer QR ordering is **not** part of V1 and would require a separate ADR and isolated guest endpoint contract before any work begins.
