@@ -7,6 +7,10 @@ use uuid::Uuid;
 
 use super::{PgOwnerAuth, lock_family, unavailable};
 
+mod employees;
+mod invitations;
+pub use invitations::AcceptedOwnerInvitation;
+
 pub const ACTIVATION_SECONDS: i32 = 900;
 pub const MAX_DEVICES_PAGE: u16 = 100;
 
@@ -23,9 +27,13 @@ struct DeviceAudit {
     request_id: Uuid,
 }
 
+type DeviceListRow = (Uuid, Uuid, String, String, String, Option<Uuid>, i64);
+
 pub struct DeviceListItem {
     pub id: Uuid,
     pub membership_id: Uuid,
+    pub register_id: Option<Uuid>,
+    pub register_binding_version: i64,
     pub name: String,
     pub platform: String,
     pub status: String,
@@ -42,8 +50,8 @@ impl PgOwnerAuth {
             return Err(AuthError::InvalidRequest);
         }
         let (mut tx, scope) = self.device_transaction(access, false).await?;
-        let devices: Vec<(Uuid, Uuid, String, String, String)> = sqlx::query_as(
-            "SELECT id, membership_id, name, platform, status FROM pos.devices
+        let devices: Vec<DeviceListRow> = sqlx::query_as(
+            "SELECT id, membership_id, name, platform, status, register_id, register_binding_version FROM pos.devices
              WHERE tenant_id = $1 AND store_id = $2 AND ($3::uuid IS NULL OR id > $3)
              ORDER BY id LIMIT $4",
         )
@@ -58,9 +66,19 @@ impl PgOwnerAuth {
         Ok(devices
             .into_iter()
             .map(
-                |(id, membership_id, name, platform, status)| DeviceListItem {
+                |(
                     id,
                     membership_id,
+                    name,
+                    platform,
+                    status,
+                    register_id,
+                    register_binding_version,
+                )| DeviceListItem {
+                    id,
+                    membership_id,
+                    register_id,
+                    register_binding_version,
                     name,
                     platform,
                     status,
@@ -78,6 +96,9 @@ impl PgOwnerAuth {
         let (mut tx, scope) = self.device_transaction(access, true).await?;
         let id = Uuid::new_v4();
         let code = OpaqueToken::generate()?;
+        // Do not issue a fresh code across a simultaneous branch deactivation.
+        sqlx::query("SELECT pg_advisory_xact_lock_shared(hashtextextended($1::uuid::text||':'||$2::uuid::text,202612310035))")
+            .bind(scope.tenant_id).bind(membership).execute(tx.as_mut()).await.map_err(unavailable)?;
         let sent = sqlx::query(
             "INSERT INTO pos.activation_codes (tenant_id, store_id, id, membership_id, token_hash, expires_at, pin_version)
              SELECT a.tenant_id, a.store_id, $4, a.membership_id, $5, now() + make_interval(secs => $6::int),
@@ -87,7 +108,7 @@ impl PgOwnerAuth {
              JOIN pos.users u ON u.id = m.user_id AND u.status = 'ACTIVE'
              LEFT JOIN pos.employee_credentials c ON c.tenant_id = a.tenant_id AND c.membership_id = a.membership_id
              WHERE a.tenant_id = $1 AND a.store_id = $2 AND a.membership_id = $3
-               AND m.status = 'ACTIVE' AND m.role IN ('STAFF', 'KITCHEN')",
+               AND a.active AND m.status = 'ACTIVE' AND m.role IN ('STAFF', 'KITCHEN')",
         )
         .bind(scope.tenant_id).bind(scope.store_id).bind(membership).bind(id)
         .bind(code.hash().as_slice()).bind(ACTIVATION_SECONDS)

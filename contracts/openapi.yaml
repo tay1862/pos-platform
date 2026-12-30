@@ -950,6 +950,407 @@ paths:
           $ref: '#/components/responses/CatalogError'
         '503':
           $ref: '#/components/responses/CatalogError'
+  /v1/registers:
+    get:
+      operationId: listRegisters
+      summary: List register settings for the selected Owner scope
+      security:
+        - ownerWeb: []
+      parameters:
+        - name: after
+          in: query
+          schema: { type: string, format: uuid }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100, default: 50 }
+      responses:
+        '200':
+          description: Authorized active and archived register settings.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RegisterPageEnvelope' }
+        '400': { $ref: '#/components/responses/CatalogError' }
+        '401': { $ref: '#/components/responses/CatalogError' }
+        '403': { $ref: '#/components/responses/CatalogError' }
+        '503': { $ref: '#/components/responses/CatalogError' }
+    post:
+      operationId: createRegister
+      summary: Create register and a logical receipt series atomically; requires recent Owner MFA
+      security:
+        - ownerWeb: []
+      parameters:
+        - $ref: '#/components/parameters/OwnerOrigin'
+        - $ref: '#/components/parameters/ApprovalIdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RegisterCreate' }
+      responses:
+        '201':
+          description: Created, or exact committed command replay.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RegisterEnvelope' }
+        '400': { $ref: '#/components/responses/CatalogError' }
+        '401': { $ref: '#/components/responses/CatalogError' }
+        '403': { $ref: '#/components/responses/CatalogError' }
+        '409': { $ref: '#/components/responses/CatalogError' }
+        '503': { $ref: '#/components/responses/CatalogError' }
+  /v1/registers/{id}:
+    patch:
+      operationId: editRegister
+      summary: Replace name and active state at expected version; no deactivation during an open shift
+      security:
+        - ownerWeb: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - $ref: '#/components/parameters/OwnerOrigin'
+        - $ref: '#/components/parameters/ApprovalIdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RegisterEdit' }
+      responses:
+        '200':
+          description: Saved register settings, preserving its receipt series.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RegisterEnvelope' }
+        '400': { $ref: '#/components/responses/CatalogError' }
+        '401': { $ref: '#/components/responses/CatalogError' }
+        '403': { $ref: '#/components/responses/CatalogError' }
+        '404': { $ref: '#/components/responses/CatalogError' }
+        '409': { $ref: '#/components/responses/CatalogError' }
+        '503': { $ref: '#/components/responses/CatalogError' }
+  /v1/devices/{id}/register:
+    patch:
+      operationId: bindStaffDeviceRegister
+      summary: Assign or unassign a Staff device's register at expected binding version
+      description: Requires recent Owner MFA. Unresolved checkout for the device's membership prevents any change.
+      security:
+        - ownerWeb: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - $ref: '#/components/parameters/OwnerOrigin'
+        - $ref: '#/components/parameters/ApprovalIdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/DeviceRegisterEdit' }
+      responses:
+        '200':
+          description: Versioned binding, or exact committed replay.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DeviceRegisterEnvelope' }
+        '400': { $ref: '#/components/responses/CatalogError' }
+        '401': { $ref: '#/components/responses/CatalogError' }
+        '403': { $ref: '#/components/responses/CatalogError' }
+        '404': { $ref: '#/components/responses/CatalogError' }
+        '409': { $ref: '#/components/responses/CatalogError' }
+        '422': { $ref: '#/components/responses/CatalogError' }
+        '503': { $ref: '#/components/responses/CatalogError' }
+  /v1/owner-invitations:
+    post:
+      operationId: issueOwnerInvitation
+      summary: Recent-MFA Owner issues a one-use invitation for a second independently verified Owner account
+      description: No email is sent. Deliver code privately. Reissuing for the same selected-store email invalidates previous outstanding invitations. Code expires in 15 minutes.
+      security:
+        - ownerWeb: []
+      parameters:
+        - $ref: '#/components/parameters/OwnerOrigin'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/OwnerInvitationIssue' }
+      responses:
+        '201':
+          description: One-time invitation code (never stored in plaintext).
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [request_id,data]
+                properties:
+                  request_id: {type: string, format: uuid}
+                  data:
+                    type: object
+                    required: [invitation_id,code,expires_in]
+                    properties:
+                      invitation_id: {type: string, format: uuid}
+                      code: {type: string, minLength: 43, maxLength: 43}
+                      expires_in: {const: 900}
+        default: { $ref: '#/components/responses/OwnerAuthError' }
+  /v1/owner-invitations/accept:
+    post:
+      operationId: acceptOwnerInvitation
+      summary: Verified recipient Owner account accepts explicit selected-store ownership
+      description: Existing verified recipient account must match invitation email and have recent MFA; no silent promotion of an existing Staff/Kitchen membership. The recipient must separately select the newly assigned store.
+      security:
+        - ownerWeb: []
+      parameters:
+        - $ref: '#/components/parameters/OwnerOrigin'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/OwnerInvitationAccept' }
+      responses:
+        '201':
+          description: New scoped Owner membership.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [request_id,data]
+                properties:
+                  request_id: {type: string, format: uuid}
+                  data:
+                    type: object
+                    required: [tenant_id,store_id,membership_id]
+                    properties:
+                      tenant_id: {type: string, format: uuid}
+                      store_id: {type: string, format: uuid}
+                      membership_id: {type: string, format: uuid}
+        default: { $ref: '#/components/responses/OwnerAuthError' }
+  /v1/owner-invitations/{id}/revoke:
+    post:
+      operationId: revokeOwnerInvitation
+      summary: Recent-MFA Owner revokes a pending selected-store invitation
+      security:
+        - ownerWeb: []
+      parameters:
+        - $ref: '#/components/parameters/OwnerOrigin'
+        - name: id
+          in: path
+          required: true
+          schema: {type: string, format: uuid}
+      responses:
+        '200':
+          description: Invitation revoked; repeated revocation is safe.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [request_id,data]
+                properties:
+                  request_id: {type: string, format: uuid}
+                  data:
+                    type: object
+                    required: [status]
+                    properties:
+                      status: {const: revoked}
+        default: { $ref: '#/components/responses/OwnerAuthError' }
+  /v1/employees:
+    get:
+      operationId: listEmployees
+      summary: Owner lists Staff and Kitchen memberships assigned to the selected store
+      security:
+        - ownerWeb: []
+      parameters:
+        - name: after
+          in: query
+          schema: { type: string, format: uuid }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100, default: 50 }
+      responses:
+        '200':
+          description: Scoped employee memberships, never global credentials or PIN.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/EmployeePageEnvelope' }
+        '400': { $ref: '#/components/responses/CatalogError' }
+        '401': { $ref: '#/components/responses/CatalogError' }
+        '403': { $ref: '#/components/responses/CatalogError' }
+        '503': { $ref: '#/components/responses/CatalogError' }
+    post:
+      operationId: createEmployee
+      summary: Recent-MFA Owner creates a fresh individual Staff or Kitchen identity in selected store
+      security:
+        - ownerWeb: []
+      parameters:
+        - $ref: '#/components/parameters/OwnerOrigin'
+        - $ref: '#/components/parameters/ApprovalIdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/EmployeeCreate' }
+      responses:
+        '201':
+          description: Created membership or exact command replay; PIN activation is separate.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/EmployeeEnvelope' }
+        '400': { $ref: '#/components/responses/CatalogError' }
+        '401': { $ref: '#/components/responses/CatalogError' }
+        '403': { $ref: '#/components/responses/CatalogError' }
+        '409': { $ref: '#/components/responses/CatalogError' }
+        '503': { $ref: '#/components/responses/CatalogError' }
+  /v1/employees/{id}:
+    patch:
+      operationId: editEmployee
+      summary: Rename or enable/disable Staff/Kitchen with exact active store scope; change role only when eligible single-store
+      description: No deletion or Owner role escalation. Staff/Kitchen role transitions require an already INACTIVE membership, unchanged name/status and no retained permission or station assignments. Enable separately after role change. Global multi-store name/status changes require affected_store_ids equal to every current active assignment and Owner authority in each. Disabling expires unused activation codes and retires old sessions; history is retained.
+      security:
+        - ownerWeb: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - $ref: '#/components/parameters/OwnerOrigin'
+        - $ref: '#/components/parameters/ApprovalIdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/EmployeeEdit' }
+      responses:
+        '200':
+          description: Committed version, or exact command replay.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/EmployeeEnvelope' }
+        '400': { $ref: '#/components/responses/CatalogError' }
+        '401': { $ref: '#/components/responses/CatalogError' }
+        '403': { $ref: '#/components/responses/CatalogError' }
+        '404': { $ref: '#/components/responses/CatalogError' }
+        '409': { $ref: '#/components/responses/CatalogError' }
+        '422': { $ref: '#/components/responses/CatalogError' }
+        '503': { $ref: '#/components/responses/CatalogError' }
+  /v1/employees/{id}/permissions:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    get:
+      operationId: listEmployeePermissions
+      summary: Owner reads selected-store Staff overrides and inherited tenant grants
+      security:
+        - ownerWeb: []
+      responses:
+        '200':
+          description: Current authority epoch and explicit overrides.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/EmployeePermissionsEnvelope' }
+        '400': { $ref: '#/components/responses/CatalogError' }
+        '401': { $ref: '#/components/responses/CatalogError' }
+        '403': { $ref: '#/components/responses/CatalogError' }
+        '404': { $ref: '#/components/responses/CatalogError' }
+        '503': { $ref: '#/components/responses/CatalogError' }
+    put:
+      operationId: editEmployeePermissions
+      summary: Recent-MFA Owner replaces selected-store Staff overrides at expected authority epoch
+      description: Empty overrides restore defaults/inherited grants in the selected store. Staff assigned to multiple stores can have different store overrides; changes advance the membership-wide authority epoch without changing other stores. Role-denied capabilities cannot be granted. Owner approval remains required where specified by the role matrix.
+      security:
+        - ownerWeb: []
+      parameters:
+        - $ref: '#/components/parameters/OwnerOrigin'
+        - $ref: '#/components/parameters/ApprovalIdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/EmployeePermissionsEdit' }
+      responses:
+        '200':
+          description: Committed overrides and current epoch, or exact replay.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/EmployeePermissionsEnvelope' }
+        '400': { $ref: '#/components/responses/CatalogError' }
+        '401': { $ref: '#/components/responses/CatalogError' }
+        '403': { $ref: '#/components/responses/CatalogError' }
+        '404': { $ref: '#/components/responses/CatalogError' }
+        '409': { $ref: '#/components/responses/CatalogError' }
+        '422': { $ref: '#/components/responses/CatalogError' }
+        '503': { $ref: '#/components/responses/CatalogError' }
+  /v1/employees/{id}/stores:
+    get:
+      operationId: listEmployeeStoreAssignments
+      summary: Owner reads assigned/unassigned branches they can manage for a scoped employee
+      security:
+        - ownerWeb: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: {type: string, format: uuid}
+        - name: after
+          in: query
+          schema: {type: string, format: uuid}
+        - name: limit
+          in: query
+          schema: {type: integer, minimum: 1, maximum: 100, default: 50}
+      responses:
+        '200':
+          description: Stable selected-Owner branch page; version 0 indicates no assignment.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [request_id,data]
+                properties:
+                  request_id: {type: string,format: uuid}
+                  data:
+                    type: object
+                    required: [items,next_after]
+                    properties:
+                      items:
+                        type: array
+                        maxItems: 100
+                        items: {$ref: '#/components/schemas/EmployeeStoreAssignment'}
+                      next_after: {type: [string,'null'], format: uuid}
+        default: {$ref: '#/components/responses/CatalogError'}
+  /v1/employees/{id}/stores/{store}:
+    put:
+      operationId: changeEmployeeStoreAssignment
+      summary: Recent-MFA Owner adds, deactivates or reactivates a Staff/Kitchen branch assignment
+      description: Owner authority in source and target branch required; active target grants/station membership and unresolved checkout must be cleared before deactivation. Historical assignment retained; target devices/sessions and unused activation codes revoked. Other branches keep their grants and may refresh authority. Reactivation never resurrects revoked access. No Owner assignment changes.
+      security:
+        - ownerWeb: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: {type: string,format: uuid}
+        - name: store
+          in: path
+          required: true
+          schema: {type: string,format: uuid}
+        - $ref: '#/components/parameters/OwnerOrigin'
+        - $ref: '#/components/parameters/ApprovalIdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/EmployeeStoreAssignmentEdit'}
+      responses:
+        '200':
+          description: Committed assignment or exact replay.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [request_id,data]
+                properties:
+                  request_id: {type: string,format: uuid}
+                  data: {$ref: '#/components/schemas/EmployeeStoreAssignment'}
+        default: {$ref: '#/components/responses/CatalogError'}
   /v1/categories:
     get:
       operationId: listCategorySettings
@@ -1128,6 +1529,71 @@ paths:
           $ref: '#/components/responses/CatalogError'
         '503':
           $ref: '#/components/responses/CatalogError'
+  /v1/products/bulk-update:
+    post:
+      operationId: bulkUpdateProducts
+      summary: Owner applies a bounded shared-product patch atomically to selected versions
+      description: Every row must be current and valid. Shared patch preserves branch overrides; selected-store price/availability patch preserves shared catalog and other branches. Use shared version or selected-store version (0 if no branch override exists). No mixing shared and branch fields. A rejection leaves all rows unchanged.
+      security:
+        - ownerWeb: []
+      parameters:
+        - $ref: '#/components/parameters/CatalogMutationOrigin'
+        - $ref: '#/components/parameters/ApprovalIdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/BulkProductUpdate' }
+      responses:
+        '200':
+          description: All committed product versions or canonical command replay.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [request_id, data]
+                properties:
+                  request_id: {type: string, format: uuid}
+                  data:
+                    type: array
+                    minItems: 1
+                    maxItems: 50
+                    items:
+                      type: object
+                      required: [id, version]
+                      properties:
+                        id: {type: string, format: uuid}
+                        version: {type: integer, minimum: 1}
+        '400': { $ref: '#/components/responses/CatalogError' }
+        '401': { $ref: '#/components/responses/CatalogError' }
+        '403': { $ref: '#/components/responses/CatalogError' }
+        '404': { $ref: '#/components/responses/CatalogError' }
+        '409':
+          description: No edits committed; all invalid row IDs with reasons, or command conflict.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [request_id, error]
+                properties:
+                  request_id: {type: string, format: uuid}
+                  error:
+                    type: object
+                    required: [code, message_key, details]
+                    properties:
+                      code: {enum: [VERSION_CONFLICT, IDEMPOTENCY_CONFLICT]}
+                      message_key: {type: string}
+                      details:
+                        type: array
+                        maxItems: 50
+                        items:
+                          type: object
+                          required: [id, code]
+                          properties:
+                            id: {type: string, format: uuid}
+                            code: {enum: [RESOURCE_NOT_FOUND, VERSION_CONFLICT, BUSINESS_RULE_VIOLATION]}
+        '422': { $ref: '#/components/responses/CatalogError' }
+        '503': { $ref: '#/components/responses/CatalogError' }
   /v1/products/{id}:
     parameters:
       - $ref: '#/components/parameters/CatalogResourceId'
@@ -1915,6 +2381,236 @@ paths:
           $ref: '#/components/responses/TicketError'
         '503':
           $ref: '#/components/responses/TicketError'
+  /v1/tickets/{id}/checkout:
+    post:
+      operationId: createCheckout
+      summary: Freeze the server quote for an OPEN ticket and active register shift
+      security:
+        - nativeDevice: []
+        - ownerWeb: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string, format: uuid }
+        - $ref: '#/components/parameters/CatalogMutationOrigin'
+        - $ref: '#/components/parameters/ApprovalIdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CheckoutCreate'
+      responses:
+        '200':
+          description: Committed result or exact idempotent replay.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CheckoutEnvelope'
+        '400':
+          $ref: '#/components/responses/TicketError'
+        '401':
+          $ref: '#/components/responses/TicketError'
+        '403':
+          $ref: '#/components/responses/TicketError'
+        '404':
+          $ref: '#/components/responses/TicketError'
+        '409':
+          $ref: '#/components/responses/TicketError'
+        '422':
+          $ref: '#/components/responses/TicketError'
+        '503':
+          $ref: '#/components/responses/TicketError'
+  /v1/checkouts/{id}:
+    get:
+      operationId: readCheckout
+      summary: Recover current checkout status and committed payment and receipt IDs
+      security:
+        - nativeDevice: []
+        - ownerWeb: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Authorized current result.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CheckoutEnvelope'
+        '400':
+          $ref: '#/components/responses/TicketError'
+        '401':
+          $ref: '#/components/responses/TicketError'
+        '403':
+          $ref: '#/components/responses/TicketError'
+        '404':
+          $ref: '#/components/responses/TicketError'
+        '409':
+          $ref: '#/components/responses/TicketError'
+        '422':
+          $ref: '#/components/responses/TicketError'
+        '503':
+          $ref: '#/components/responses/TicketError'
+  /v1/checkouts/{id}/cancel:
+    post:
+      operationId: cancelCheckout
+      summary: Cancel or expire with explicit confirmation that no funds were collected
+      security:
+        - nativeDevice: []
+        - ownerWeb: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string, format: uuid }
+        - $ref: '#/components/parameters/CatalogMutationOrigin'
+        - $ref: '#/components/parameters/ApprovalIdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CheckoutCancel'
+      responses:
+        '200':
+          description: Committed result or exact idempotent replay.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CheckoutEnvelope'
+        '400':
+          $ref: '#/components/responses/TicketError'
+        '401':
+          $ref: '#/components/responses/TicketError'
+        '403':
+          $ref: '#/components/responses/TicketError'
+        '404':
+          $ref: '#/components/responses/TicketError'
+        '409':
+          $ref: '#/components/responses/TicketError'
+        '422':
+          $ref: '#/components/responses/TicketError'
+        '503':
+          $ref: '#/components/responses/TicketError'
+  /v1/checkouts/{id}/review:
+    post:
+      operationId: reviewCheckout
+      summary: Hold the ticket for Owner reconciliation when collection is uncertain
+      security:
+        - nativeDevice: []
+        - ownerWeb: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string, format: uuid }
+        - $ref: '#/components/parameters/CatalogMutationOrigin'
+        - $ref: '#/components/parameters/ApprovalIdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CheckoutReview'
+      responses:
+        '200':
+          description: Committed result or exact idempotent replay.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CheckoutEnvelope'
+        '400':
+          $ref: '#/components/responses/TicketError'
+        '401':
+          $ref: '#/components/responses/TicketError'
+        '403':
+          $ref: '#/components/responses/TicketError'
+        '404':
+          $ref: '#/components/responses/TicketError'
+        '409':
+          $ref: '#/components/responses/TicketError'
+        '422':
+          $ref: '#/components/responses/TicketError'
+        '503':
+          $ref: '#/components/responses/TicketError'
+  /v1/checkouts/{id}/commit:
+    post:
+      operationId: commitCheckout
+      summary: Commit exact tenders against the frozen checkout quote
+      security:
+        - nativeDevice: []
+        - ownerWeb: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string, format: uuid }
+        - $ref: '#/components/parameters/CatalogMutationOrigin'
+        - $ref: '#/components/parameters/ApprovalIdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CheckoutCommit'
+      responses:
+        '200':
+          description: Committed result or exact idempotent replay.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CheckoutEnvelope'
+        '400':
+          $ref: '#/components/responses/TicketError'
+        '401':
+          $ref: '#/components/responses/TicketError'
+        '403':
+          $ref: '#/components/responses/TicketError'
+        '404':
+          $ref: '#/components/responses/TicketError'
+        '409':
+          $ref: '#/components/responses/TicketError'
+        '422':
+          $ref: '#/components/responses/TicketError'
+        '503':
+          $ref: '#/components/responses/TicketError'
+  /v1/receipts/{id}:
+    get:
+      operationId: getImmutableReceipt
+      summary: Read an immutable receipt in the current store with receipt.read
+      security:
+        - nativeDevice: []
+        - ownerWeb: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Authorized current result.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CheckoutReceiptEnvelope'
+        '400':
+          $ref: '#/components/responses/TicketError'
+        '401':
+          $ref: '#/components/responses/TicketError'
+        '403':
+          $ref: '#/components/responses/TicketError'
+        '404':
+          $ref: '#/components/responses/TicketError'
+        '409':
+          $ref: '#/components/responses/TicketError'
+        '422':
+          $ref: '#/components/responses/TicketError'
+        '503':
+          $ref: '#/components/responses/TicketError'
   /v1/ticket-name-presets:
     get:
       operationId: listTicketNamePresets
@@ -2289,6 +2985,392 @@ components:
         maximum: 100
         default: 25
   schemas:
+
+    CheckoutLak:
+      type: integer
+      minimum: 0
+      maximum: 9007199254740991
+    CheckoutCreate:
+      type: object
+      additionalProperties: false
+      required: [command_id, checkout_id, expected_version, register_id, shift_id]
+      properties:
+        command_id: { type: string, format: uuid }
+        checkout_id: { type: string, format: uuid }
+        expected_version: { type: integer, minimum: 1, maximum: 9007199254740991 }
+        register_id: { type: string, format: uuid }
+        shift_id: { type: string, format: uuid }
+        discount:
+          $ref: '#/components/schemas/CheckoutDiscount'
+          description: Apply a new, capped fixed or percent discount only to eligible unfrozen units. Requires discount.apply within its amount limit. Cancellation with no funds discards this checkout quote, not historical allocations.
+    CheckoutDiscountPolicy:
+      oneOf:
+        - type: object
+          additionalProperties: false
+          required: [kind, amount_lak]
+          properties:
+            kind: { const: fixed }
+            amount_lak: { $ref: '#/components/schemas/CheckoutLak' }
+        - type: object
+          additionalProperties: false
+          required: [kind, rate_bps, rounding]
+          properties:
+            kind: { const: percent }
+            rate_bps: { type: integer, minimum: 0, maximum: 10000 }
+            rounding: { enum: [half_up, half_even, floor, ceil] }
+    CheckoutDiscount:
+      type: object
+      additionalProperties: false
+      required: [policy, reason]
+      properties:
+        policy:
+          allOf:
+            - $ref: '#/components/schemas/CheckoutDiscountPolicy'
+            - if:
+                properties: {kind: {const: percent}}
+              then:
+                properties: {rounding: {const: half_up, description: Current synthetic server policy.}}
+        reason: { type: string, minLength: 1, maxLength: 240 }
+    AppliedCheckoutDiscount:
+      type: object
+      additionalProperties: false
+      required: [policy, reason, amount_lak]
+      properties:
+        policy: { $ref: '#/components/schemas/CheckoutDiscountPolicy' }
+        reason: { type: string, minLength: 1, maxLength: 240 }
+        amount_lak: { $ref: '#/components/schemas/CheckoutLak' }
+    CheckoutCancel:
+      type: object
+      additionalProperties: false
+      required: [command_id, expected_version, no_funds_collected, reason]
+      properties:
+        command_id: { type: string, format: uuid }
+        expected_version: { type: integer, minimum: 1, maximum: 9007199254740991 }
+        no_funds_collected: { const: true }
+        reason: { type: string, minLength: 1, maxLength: 240 }
+    CheckoutReview:
+      type: object
+      additionalProperties: false
+      required: [command_id, expected_version, reason]
+      properties:
+        command_id: { type: string, format: uuid }
+        expected_version: { type: integer, minimum: 1, maximum: 9007199254740991 }
+        reason: { type: string, minLength: 1, maxLength: 240 }
+    CheckoutCommit:
+      type: object
+      additionalProperties: false
+      required: [command_id, expected_version, confirmed, tenders]
+      properties:
+        command_id: { type: string, format: uuid }
+        expected_version: { type: integer, minimum: 1, maximum: 9007199254740991 }
+        confirmed: { const: true }
+        authorize_zero_total:
+          type: boolean
+          default: false
+          description: Requires recent Owner MFA and an empty tender list.
+        review_resolution:
+          type: [string, 'null']
+          minLength: 1
+          maxLength: 240
+          description: Required for Owner settlement of a REVIEW checkout after reconciling funds already received.
+        tenders:
+          type: array
+          maxItems: 16
+          items:
+            oneOf:
+              - $ref: '#/components/schemas/CheckoutCashTender'
+              - $ref: '#/components/schemas/CheckoutTransferTender'
+    CheckoutCashTender:
+      type: object
+      additionalProperties: false
+      required: [method, tender_id, applied_lak, received_lak]
+      properties:
+        method: { const: CASH }
+        tender_id: { type: string, format: uuid }
+        applied_lak: { $ref: '#/components/schemas/CheckoutLak' }
+        received_lak: { $ref: '#/components/schemas/CheckoutLak' }
+    CheckoutTransferTender:
+      type: object
+      additionalProperties: false
+      required: [method, tender_id, applied_lak, received_lak, verified, reference]
+      properties:
+        method: { const: TRANSFER }
+        tender_id: { type: string, format: uuid }
+        applied_lak: { $ref: '#/components/schemas/CheckoutLak' }
+        received_lak: { $ref: '#/components/schemas/CheckoutLak' }
+        verified: { const: true }
+        reference: { type: string, minLength: 1, maxLength: 240 }
+    CheckoutQuote:
+      type: object
+      required: [currency, active_units, gross_lak, discount_lak, tax_lak, total_due_lak]
+      properties:
+        currency: { const: LAK }
+        active_units:
+          type: array
+          items:
+            type: object
+            required: [unit_id, gross_lak, discount_lak, tax_lak, total_due_lak]
+            properties:
+              unit_id: { type: string, format: uuid }
+              gross_lak: { $ref: '#/components/schemas/CheckoutLak' }
+              discount_lak: { $ref: '#/components/schemas/CheckoutLak' }
+              tax_lak: { $ref: '#/components/schemas/CheckoutLak' }
+              total_due_lak: { $ref: '#/components/schemas/CheckoutLak' }
+        gross_lak: { $ref: '#/components/schemas/CheckoutLak' }
+        discount_lak: { $ref: '#/components/schemas/CheckoutLak' }
+        tax_lak: { $ref: '#/components/schemas/CheckoutLak' }
+        total_due_lak: { $ref: '#/components/schemas/CheckoutLak' }
+    CheckoutEnvelope:
+      type: object
+      required: [request_id, data]
+      properties:
+        request_id: { type: string, format: uuid }
+        data:
+          type: object
+          required: [checkout_id, ticket_id, checkout_version, ticket_version, status, expires_at, register_id, shift_id, quote, payment_id, receipt_id, collection_allowed]
+          properties:
+            checkout_id: { type: string, format: uuid }
+            ticket_id: { type: string, format: uuid }
+            checkout_version: { type: integer, minimum: 1 }
+            ticket_version: { type: integer, minimum: 1 }
+            status: { enum: [ACTIVE, REVIEW, CANCELLED, EXPIRED, COMMITTED] }
+            collection_allowed:
+              type: boolean
+              description: Current server decision; false for expired, review or terminal state. Never collect when false.
+            expires_at: { type: string, format: date-time }
+            register_id: { type: string, format: uuid }
+            shift_id: { type: string, format: uuid }
+            quote: { $ref: '#/components/schemas/CheckoutQuote' }
+            discount: { $ref: '#/components/schemas/AppliedCheckoutDiscount' }
+            payment_id: { type: [string, 'null'], format: uuid }
+            receipt_id: { type: [string, 'null'], format: uuid }
+    CheckoutReceiptEnvelope:
+      type: object
+      required: [request_id, data]
+      properties:
+        request_id: { type: string, format: uuid }
+        data:
+          type: object
+          required: [business_date, lines]
+          properties:
+            business_date: { type: string, format: date }
+            business_timezone: { type: string }
+            business_day_cutoff: { type: string }
+            business_time_version: { type: integer, minimum: 1, maximum: 9007199254740991 }
+            lines:
+              type: array
+              items: { type: object }
+    DeviceRegisterEdit:
+      type: object
+      additionalProperties: false
+      required: [command_id, expected_version, register_id]
+      properties:
+        command_id: { type: string, format: uuid }
+        expected_version: { type: integer, minimum: 1, maximum: 9007199254740991 }
+        register_id: { type: [string, 'null'], format: uuid }
+    DeviceRegisterEnvelope:
+      type: object
+      required: [data, request_id]
+      properties:
+        request_id: { type: string, format: uuid }
+        data:
+          type: object
+          additionalProperties: false
+          required: [device_id, register_id, version]
+          properties:
+            device_id: { type: string, format: uuid }
+            register_id: { type: [string, 'null'], format: uuid }
+            version: { type: integer, minimum: 1, maximum: 9007199254740991 }
+    RegisterCreate:
+      type: object
+      additionalProperties: false
+      required: [command_id, id, name]
+      properties:
+        command_id: { type: string, format: uuid }
+        id: { type: string, format: uuid }
+        name: { type: string, minLength: 1, maxLength: 120 }
+    RegisterEdit:
+      type: object
+      additionalProperties: false
+      required: [command_id, expected_version, name, active]
+      properties:
+        command_id: { type: string, format: uuid }
+        expected_version: { type: integer, minimum: 1, maximum: 9007199254740991 }
+        name: { type: string, minLength: 1, maxLength: 120 }
+        active: { type: boolean }
+    RegisterView:
+      type: object
+      additionalProperties: false
+      required: [id, name, receipt_series_id, active, version]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string, minLength: 1, maxLength: 120 }
+        receipt_series_id: { type: string, format: uuid }
+        active: { type: boolean }
+        version: { type: integer, minimum: 1, maximum: 9007199254740991 }
+    RegisterEnvelope:
+      type: object
+      required: [data, request_id]
+      properties:
+        request_id: { type: string, format: uuid }
+        data: { $ref: '#/components/schemas/RegisterView' }
+    RegisterPageEnvelope:
+      type: object
+      required: [data, request_id]
+      properties:
+        request_id: { type: string, format: uuid }
+        data:
+          type: object
+          required: [items, next_after]
+          properties:
+            items:
+              type: array
+              maxItems: 100
+              items: { $ref: '#/components/schemas/RegisterView' }
+            next_after: { type: [string, 'null'], format: uuid }
+    OwnerInvitationIssue:
+      type: object
+      additionalProperties: false
+      required: [email]
+      properties:
+        email: {type: string, format: email, minLength: 3, maxLength: 254}
+    OwnerInvitationAccept:
+      type: object
+      additionalProperties: false
+      required: [code, display_name]
+      properties:
+        code: {type: string, minLength: 43, maxLength: 43}
+        display_name: {type: string, minLength: 1, maxLength: 120}
+    EmployeeStoreAssignment:
+      type: object
+      additionalProperties: false
+      required: [store_id,store_name,active,version]
+      properties:
+        store_id: {type: string,format: uuid}
+        store_name: {type: string}
+        active: {type: boolean}
+        version: {type: integer,minimum: 0,maximum: 9007199254740991}
+    EmployeeStoreAssignmentEdit:
+      type: object
+      additionalProperties: false
+      required: [command_id,expected_version,active]
+      properties:
+        command_id: {type: string,format: uuid}
+        expected_version: {type: integer,minimum: 0,maximum: 9007199254740990}
+        active: {type: boolean}
+    EmployeePermission:
+      type: object
+      additionalProperties: false
+      required: [permission_key, allowed]
+      properties:
+        permission_key: { type: string, minLength: 1 }
+        allowed: { type: boolean }
+        amount_limit_lak: { type: [integer, 'null'], minimum: 0, maximum: 9007199254740991 }
+    EmployeePermissionOverride:
+      allOf:
+        - $ref: '#/components/schemas/EmployeePermission'
+        - type: object
+          properties:
+            permission_key:
+              enum: [ticket.read_all, ticket.create, ticket.append, ticket.rename, ticket.merge,
+                     ticket.cancel_waiting, ticket.cancel_started, ticket.bill_request, production.serve,
+                     discount.apply, payment.collect, receipt.read, receipt.reprint, shift.open, shift.close,
+                     shift.cash_move, shift.expected_cash.read, catalog.read, catalog.availability.write,
+                     printer.use, report.read, report.export]
+          if:
+            anyOf:
+              - properties: { allowed: { const: false } }
+              - properties:
+                  permission_key:
+                    not:
+                      enum: [ticket.cancel_waiting, ticket.cancel_started, discount.apply, payment.collect, shift.cash_move]
+          then:
+            properties:
+              amount_limit_lak: { type: 'null' }
+    EmployeePermissionsEdit:
+      type: object
+      additionalProperties: false
+      required: [command_id, expected_permission_epoch, overrides]
+      properties:
+        command_id: { type: string, format: uuid }
+        expected_permission_epoch: { type: integer, minimum: 1, maximum: 9007199254740990 }
+        overrides:
+          type: array
+          maxItems: 40
+          items: { $ref: '#/components/schemas/EmployeePermissionOverride' }
+    EmployeePermissionsEnvelope:
+      type: object
+      required: [request_id, data]
+      properties:
+        request_id: { type: string, format: uuid }
+        data:
+          type: object
+          required: [id, permission_epoch, overrides, inherited]
+          properties:
+            id: { type: string, format: uuid }
+            permission_epoch: { type: integer, minimum: 1 }
+            overrides:
+              type: array
+              items: { $ref: '#/components/schemas/EmployeePermission' }
+            inherited:
+              type: array
+              items: { $ref: '#/components/schemas/EmployeePermission' }
+    EmployeeCreate:
+      type: object
+      required: [id, command_id, display_name, role]
+      additionalProperties: false
+      properties:
+        id: { type: string, format: uuid }
+        command_id: { type: string, format: uuid }
+        display_name: { type: string, minLength: 1, maxLength: 120 }
+        role: { enum: [STAFF, KITCHEN] }
+    EmployeeEdit:
+      type: object
+      required: [command_id, expected_version, display_name, status]
+      additionalProperties: false
+      properties:
+        command_id: { type: string, format: uuid }
+        expected_version: { type: integer, minimum: 1, maximum: 9007199254740991 }
+        display_name: { type: string, minLength: 1, maxLength: 120 }
+        status: { enum: [ACTIVE, INACTIVE] }
+        role: { enum: [STAFF, KITCHEN], description: Optional role transition while already inactive and single-store. }
+        affected_store_ids:
+          description: Explicit complete active store assignment set required for global multi-store name/status changes.
+          type: array
+          minItems: 1
+          maxItems: 100
+          uniqueItems: true
+          items: {type: string, format: uuid}
+    EmployeeView:
+      type: object
+      required: [id, display_name, role, status, version]
+      additionalProperties: false
+      properties:
+        id: { type: string, format: uuid }
+        display_name: { type: string }
+        role: { enum: [STAFF, KITCHEN] }
+        status: { enum: [ACTIVE, INACTIVE, REVOKED] }
+        version: { type: integer, minimum: 1, maximum: 9007199254740991 }
+    EmployeeEnvelope:
+      type: object
+      required: [request_id, data]
+      properties:
+        request_id: { type: string, format: uuid }
+        data: { $ref: '#/components/schemas/EmployeeView' }
+    EmployeePageEnvelope:
+      type: object
+      required: [request_id, data]
+      properties:
+        request_id: { type: string, format: uuid }
+        data:
+          type: object
+          required: [items, next_after]
+          properties:
+            items:
+              type: array
+              maxItems: 100
+              items: { $ref: '#/components/schemas/EmployeeView' }
+            next_after: { type: [string, 'null'], format: uuid }
     ProductionEnvelope:
       type: object
       required: [data, request_id]
@@ -3226,6 +4308,71 @@ components:
           format: int32
         archived:
           type: boolean
+    BulkProductUpdate:
+      type: object
+      additionalProperties: false
+      required: [command_id, rows, patch]
+      properties:
+        command_id: {type: string, format: uuid}
+        rows:
+          type: array
+          minItems: 1
+          maxItems: 50
+          items:
+            type: object
+            additionalProperties: false
+            required: [id, expected_version]
+            properties:
+              id: {type: string, format: uuid}
+              expected_version: {type: integer, minimum: 0, maximum: 9007199254740990}
+        patch:
+          type: object
+          additionalProperties: false
+          properties:
+            category_id: {type: [string, 'null'], format: uuid}
+            base_price_lak: {type: [integer, 'null'], minimum: 0, maximum: 9007199254740991}
+            archived: {type: [boolean, 'null']}
+            branch_price: { $ref: '#/components/schemas/BranchPriceDraft' }
+            available: {type: [boolean, 'null']}
+          oneOf:
+            - anyOf:
+                - required: [category_id]
+                  properties: {category_id: {type: string}}
+                - required: [base_price_lak]
+                  properties: {base_price_lak: {type: integer}}
+                - required: [archived]
+                  properties: {archived: {type: boolean}}
+              not:
+                anyOf:
+                  - required: [branch_price]
+                  - required: [available]
+                    properties: {available: {type: boolean}}
+            - anyOf:
+                - required: [branch_price]
+                - required: [available]
+                  properties: {available: {type: boolean}}
+              not:
+                anyOf:
+                  - required: [category_id]
+                    properties: {category_id: {type: string}}
+                  - required: [base_price_lak]
+                    properties: {base_price_lak: {type: integer}}
+                  - required: [archived]
+                    properties: {archived: {type: boolean}}
+      if:
+        properties:
+          patch:
+            not:
+              anyOf:
+                - required: [branch_price]
+                - required: [available]
+                  properties: {available: {type: boolean}}
+      then:
+        properties:
+          rows:
+            items:
+              properties:
+                expected_version: {minimum: 1}
     ProductDraft:
       type: object
       required: [name, sku, category_id, base_price_lak, modifier_group_ids, archived]
@@ -3937,6 +5084,8 @@ components:
       additionalProperties: false
       required: [id, membership_id, name, platform, status]
       properties:
+        register_id: { type: [string, 'null'], format: uuid }
+        register_binding_version: { type: integer, minimum: 1, maximum: 9007199254740991 }
         id:
           type: string
           format: uuid
@@ -4109,6 +5258,8 @@ components:
       additionalProperties: false
       required: [tenant_id, store_id, device_id, membership_id, user_id, role, permission_epoch]
       properties:
+        register_id: { type: [string, 'null'], format: uuid }
+        register_binding_version: { type: integer, minimum: 1, maximum: 9007199254740991 }
         tenant_id:
           type: string
           format: uuid

@@ -16,6 +16,7 @@ use crate::{
 
 pub mod approvals;
 pub mod catalog;
+pub mod registers;
 pub mod tickets;
 
 pub struct StoreActor {
@@ -124,7 +125,12 @@ impl PgAuthorization {
     }
 
     pub async fn begin(&self, actor: StoreActor) -> Result<StoreAuthorization<'_>> {
-        let tx = self.pool.begin().await.map_err(unavailable)?;
+        let mut tx = self.pool.begin().await.map_err(unavailable)?;
+        // A current actor's in-flight command/read cannot cross a branch
+        // assignment removal. Other concurrent work shares this lock.
+        sqlx::query("SELECT pg_advisory_xact_lock_shared(hashtextextended($1::uuid::text||':'||$2::uuid::text,202612310035))")
+            .bind(actor.tenant_id).bind(actor.membership_id)
+            .execute(tx.as_mut()).await.map_err(unavailable)?;
         Self::scope_transaction(tx, actor).await
     }
 

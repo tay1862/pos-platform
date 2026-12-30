@@ -36,6 +36,8 @@ pub struct DeviceIdentity {
     pub tenant_id: Uuid,
     pub store_id: Uuid,
     pub device_id: Uuid,
+    pub register_id: Option<Uuid>,
+    pub register_binding_version: i64,
     pub membership_id: Uuid,
     pub user_id: Uuid,
     pub role: String,
@@ -127,7 +129,7 @@ impl PgDeviceAuth {
         let mut tx = self.pool.begin().await.map_err(unavailable)?;
         let row = sqlx::query(
             "SELECT c.id AS code_id, c.tenant_id, c.store_id, m.id AS membership_id,
-                    m.user_id, m.role, m.auth_version, c.pin_version
+                    m.user_id, m.role, m.auth_version, c.pin_version, NULL::uuid AS register_id, 1::bigint AS register_binding_version
              FROM pos.activation_codes c
              JOIN pos.memberships m ON (m.tenant_id, m.id) = (c.tenant_id, c.membership_id)
              JOIN pos.users u ON u.id = m.user_id
@@ -135,7 +137,7 @@ impl PgDeviceAuth {
              JOIN pos.stores st ON (st.tenant_id, st.id) = (c.tenant_id, c.store_id)
              JOIN pos.store_memberships sm ON (sm.tenant_id, sm.store_id, sm.membership_id) =
                     (c.tenant_id, c.store_id, c.membership_id)
-             WHERE c.token_hash = $1 AND c.used_at IS NULL AND c.expires_at > now()
+             WHERE c.token_hash = $1 AND c.used_at IS NULL AND c.expires_at > clock_timestamp() AND sm.active
              AND u.status = 'ACTIVE' AND t.status = 'ACTIVE' AND st.status = 'ACTIVE'
              AND m.status = 'ACTIVE' AND m.role IN ('STAFF', 'KITCHEN')
              FOR UPDATE OF c",
@@ -423,6 +425,10 @@ fn read_identity(row: &PgRow, device_id: Uuid) -> Result<DeviceIdentity> {
         tenant_id: row.try_get("tenant_id").map_err(unavailable)?,
         store_id: row.try_get("store_id").map_err(unavailable)?,
         device_id,
+        register_id: row.try_get("register_id").map_err(unavailable)?,
+        register_binding_version: row
+            .try_get("register_binding_version")
+            .map_err(unavailable)?,
         membership_id: row.try_get("membership_id").map_err(unavailable)?,
         user_id: row.try_get("user_id").map_err(unavailable)?,
         role: row.try_get("role").map_err(unavailable)?,
@@ -458,7 +464,7 @@ async fn active_session(
 ) -> Result<Session> {
     let row = sqlx::query(
         "SELECT ds.id, ds.family_id, ds.tenant_id, ds.store_id, ds.device_id, ds.membership_id,
-                m.user_id, m.auth_version, m.role, ds.pin_version, ds.rotated_at IS NOT NULL AS rotated,
+                m.user_id, m.auth_version, m.role, ds.pin_version,d.register_id,d.register_binding_version,ds.rotated_at IS NOT NULL AS rotated,
                 COALESCE(ds.access_expires_at > now(), false) AS access_live
          FROM pos.device_sessions ds
          JOIN pos.devices d ON (d.tenant_id, d.store_id, d.id) = (ds.tenant_id, ds.store_id, ds.device_id)
@@ -471,7 +477,7 @@ async fn active_session(
          JOIN pos.store_memberships sm ON (sm.tenant_id, sm.store_id, sm.membership_id) =
             (ds.tenant_id, ds.store_id, ds.membership_id)
          WHERE (($2 AND ds.refresh_token_hash = $1) OR (NOT $2 AND ds.access_token_hash = $1))
-             AND ds.revoked_at IS NULL AND ds.expires_at > now()
+             AND ds.revoked_at IS NULL AND ds.expires_at > now() AND sm.active
              AND ds.issued_auth_version >= m.session_epoch_floor
              AND ($2 OR ds.issued_auth_version = m.auth_version) AND d.status = 'ACTIVE'
              AND u.status = 'ACTIVE' AND t.status = 'ACTIVE' AND st.status = 'ACTIVE'

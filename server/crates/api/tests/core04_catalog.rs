@@ -93,21 +93,40 @@ const OWNER_EMAIL: &str = "catalog-owner@example.test";
 const FIXTURE_PASSWORD: &str = "catalog-local-fixture-password";
 
 async fn owner_session(admin: &PgPool, auth: &PgOwnerAuth) -> String {
+    owner_session_for(
+        admin,
+        auth,
+        fixture(710),
+        OWNER_EMAIL,
+        fixture(701),
+        fixture(703),
+        "192.0.2.68".parse().unwrap(),
+    )
+    .await
+}
+async fn owner_session_for(
+    admin: &PgPool,
+    auth: &PgOwnerAuth,
+    user: Uuid,
+    email: &str,
+    tenant: Uuid,
+    store: Uuid,
+    peer: std::net::IpAddr,
+) -> String {
     let verifier = Argon2::default()
         .hash_password(FIXTURE_PASSWORD.as_bytes())
         .unwrap()
         .to_string();
     sqlx::query("UPDATE pos.owner_credentials SET password_verifier = $2 WHERE user_id = $1")
-        .bind(fixture(710))
+        .bind(user)
         .bind(verifier)
         .execute(admin)
         .await
         .unwrap();
-    let peer = "192.0.2.68".parse().unwrap();
     let origin = Url::parse(OWNER_ORIGIN).unwrap();
     let mut key = SoftPasskey::new(true);
     let LoginStep::Setup { login, code, .. } = auth
-        .login(OWNER_EMAIL, FIXTURE_PASSWORD.to_owned(), peer)
+        .login(email, FIXTURE_PASSWORD.to_owned(), peer)
         .await
         .unwrap()
     else {
@@ -131,7 +150,7 @@ async fn owner_session(admin: &PgPool, auth: &PgOwnerAuth) -> String {
     .await
     .unwrap();
     let LoginStep::SignIn { login, options } = auth
-        .login(OWNER_EMAIL, FIXTURE_PASSWORD.to_owned(), peer)
+        .login(email, FIXTURE_PASSWORD.to_owned(), peer)
         .await
         .unwrap()
     else {
@@ -148,7 +167,7 @@ async fn owner_session(admin: &PgPool, auth: &PgOwnerAuth) -> String {
         .await
         .unwrap();
     let access = grant.access.expose_for_delivery();
-    auth.select_store(&access, fixture(701), fixture(703), Uuid::new_v4())
+    auth.select_store(&access, tenant, store, Uuid::new_v4())
         .await
         .unwrap();
     access.to_string()
@@ -264,7 +283,22 @@ async fn owner_catalog_commands_conflict_replay_scope_and_availability_controls(
     };
     let staff_access = staff.access.expose_for_delivery();
     let staff_session = Session::Native(&staff_access);
-    let app = pos_api::catalog::routes(auth, Some(device.clone()), Some(owner_auth.clone()));
+    let app =
+        pos_api::catalog::routes(auth.clone(), Some(device.clone()), Some(owner_auth.clone()))
+            .merge(pos_api::registers::routes(
+                auth.clone(),
+                Some(device.clone()),
+                Some(owner_auth.clone()),
+            ))
+            .merge(pos_api::tickets::routes(
+                auth.clone(),
+                Some(device.clone()),
+                Some(owner_auth.clone()),
+            ))
+            .merge(pos_api::owner_auth::sessions(
+                Some(device.clone()),
+                Some(owner_auth.clone()),
+            ));
 
     let category = fixture(735);
     let group = fixture(736);
@@ -792,6 +826,1874 @@ async fn owner_catalog_commands_conflict_replay_scope_and_availability_controls(
             .await
             .unwrap();
     assert_eq!(foreign_event_count, 0);
+
+    let register_id = Uuid::new_v4();
+    let command = json!({"id":register_id,"command_id":Uuid::new_v4(),"name":"ຈຸດຊຳລະ QA"});
+    let register_path = "/v1/registers";
+    expect_status(
+        catalog_request(&app, &staff_session, Method::GET, register_path, None).await,
+        StatusCode::FORBIDDEN,
+    );
+    expect_status(
+        catalog_request(
+            &app,
+            &staff_session,
+            Method::POST,
+            register_path,
+            Some(&command),
+        )
+        .await,
+        StatusCode::FORBIDDEN,
+    );
+    expect_status(
+        catalog_request(
+            &app,
+            &no_origin,
+            Method::POST,
+            register_path,
+            Some(&command),
+        )
+        .await,
+        StatusCode::UNAUTHORIZED,
+    );
+    let created = expect_status(
+        catalog_request(&app, &owner, Method::POST, register_path, Some(&command)).await,
+        StatusCode::CREATED,
+    );
+    let saved = created["data"].clone();
+    assert_eq!(saved["id"], json!(register_id));
+    assert_eq!(saved["version"], 1);
+    assert_eq!(saved["active"], true);
+    let series = Uuid::parse_str(saved["receipt_series_id"].as_str().unwrap()).unwrap();
+    let row:(String,i64,i64)=sqlx::query_as("SELECT document_type,next_no,version FROM pos.receipt_series WHERE (tenant_id,store_id,id)=($1,$2,$3)")
+        .bind(tenant).bind(store).bind(series).fetch_one(&admin).await.unwrap();
+    assert_eq!(row, ("RECEIPT".to_owned(), 1, 1));
+    assert_eq!(
+        expect_status(
+            catalog_request(&app, &owner, Method::POST, register_path, Some(&command)).await,
+            StatusCode::CREATED
+        )["data"],
+        saved
+    );
+    let mut changed = command.clone();
+    changed["name"] = json!("Changed replay");
+    expect_status(
+        catalog_request(&app, &owner, Method::POST, register_path, Some(&changed)).await,
+        StatusCode::CONFLICT,
+    );
+    let mut duplicate = command.clone();
+    duplicate["command_id"] = json!(Uuid::new_v4());
+    expect_status(
+        catalog_request(&app, &owner, Method::POST, register_path, Some(&duplicate)).await,
+        StatusCode::CONFLICT,
+    );
+    let series_count: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM pos.receipt_series WHERE (tenant_id,store_id)=($1,$2)",
+    )
+    .bind(tenant)
+    .bind(store)
+    .fetch_one(&admin)
+    .await
+    .unwrap();
+    assert_eq!(series_count, 1);
+    let listed = expect_status(
+        catalog_request(&app, &owner, Method::GET, "/v1/registers?limit=1", None).await,
+        StatusCode::OK,
+    );
+    assert_eq!(listed["data"]["items"], json!([saved]));
+    owner_auth
+        .select_store(&owner_access, tenant, other_store, Uuid::new_v4())
+        .await
+        .unwrap();
+    assert_eq!(
+        expect_status(
+            catalog_request(&app, &owner, Method::GET, register_path, None).await,
+            StatusCode::OK
+        )["data"]["items"],
+        json!([])
+    );
+    let edit_path = format!("/v1/registers/{register_id}");
+    let inactive = json!({"command_id":Uuid::new_v4(),"expected_version":1,"name":"QA inactive","active":false});
+    expect_status(
+        catalog_request(&app, &owner, Method::PATCH, &edit_path, Some(&inactive)).await,
+        StatusCode::NOT_FOUND,
+    );
+    owner_auth
+        .select_store(&owner_access, tenant, store, Uuid::new_v4())
+        .await
+        .unwrap();
+    let shift = Uuid::new_v4();
+    sqlx::query("INSERT INTO pos.shifts (tenant_id,store_id,id,register_id,opened_by,opening_cash) VALUES ($1,$2,$3,$4,$5,0)")
+        .bind(tenant).bind(store).bind(shift).bind(register_id).bind(member).execute(&admin).await.unwrap();
+    let rejected = expect_status(
+        catalog_request(&app, &owner, Method::PATCH, &edit_path, Some(&inactive)).await,
+        StatusCode::CONFLICT,
+    );
+    assert_eq!(rejected["error"]["message_key"], "register.active_shift");
+    sqlx::query("UPDATE pos.shifts SET closed_at=clock_timestamp(),expected_at_close=0,actual_cash=0 WHERE id=$1")
+        .bind(shift).execute(&admin).await.unwrap();
+    let saved_edit = expect_status(
+        catalog_request(&app, &owner, Method::PATCH, &edit_path, Some(&inactive)).await,
+        StatusCode::OK,
+    )["data"]
+        .clone();
+    assert_eq!(saved_edit["version"], 2);
+    assert_eq!(saved_edit["active"], false);
+    assert_eq!(saved_edit["receipt_series_id"], json!(series));
+    let stale =
+        json!({"command_id":Uuid::new_v4(),"expected_version":1,"name":"stale","active":true});
+    expect_status(
+        catalog_request(&app, &owner, Method::PATCH, &edit_path, Some(&stale)).await,
+        StatusCode::CONFLICT,
+    );
+    let first = json!({"command_id":Uuid::new_v4(),"expected_version":2,"name":"QA active A","active":true});
+    let second = json!({"command_id":Uuid::new_v4(),"expected_version":2,"name":"QA active B","active":true});
+    let (one, two) = tokio::join!(
+        catalog_request(&app, &owner, Method::PATCH, &edit_path, Some(&first)),
+        catalog_request(&app, &owner, Method::PATCH, &edit_path, Some(&second))
+    );
+    assert!(matches!(
+        (one.0, two.0),
+        (StatusCode::OK, StatusCode::CONFLICT) | (StatusCode::CONFLICT, StatusCode::OK)
+    ));
+    let counts:(i64,i64)=sqlx::query_as("SELECT
+        (SELECT count(*) FROM pos.audit_events WHERE target_type='register' AND target_id=$1),
+        (SELECT count(*) FROM pos.store_event_stream e JOIN pos.outbox_events o USING(tenant_id,store_id,event_id)
+         WHERE e.aggregate_id=$1 AND e.event_type='register.updated' AND e.audience=jsonb_build_object('roles',jsonb_build_array('OWNER'),'capability','settings.manage'))")
+        .bind(register_id).fetch_one(&admin).await.unwrap();
+    assert_eq!(counts, (3, 3));
+    println!(
+        "PASS MGT-03 Owner register create, series, scoped list, replay, rollback, active-shift guard, concurrent version and audit/outbox"
+    );
+    let device_id = staff.identity.device_id;
+    let bind_path = format!("/v1/devices/{device_id}/register");
+    let bind = json!({"command_id":Uuid::new_v4(),"expected_version":1,"register_id":register_id});
+    expect_status(
+        catalog_request(&app, &staff_session, Method::PATCH, &bind_path, Some(&bind)).await,
+        StatusCode::FORBIDDEN,
+    );
+    // Direct runtime Staff cannot mutate binding even if it reaches the SQL layer.
+    let mut direct = auth
+        .begin(StoreActor::from_device(&staff.identity).unwrap())
+        .await
+        .unwrap();
+    let denied = sqlx::query("UPDATE pos.devices SET register_id=$2 WHERE id=$1")
+        .bind(device_id)
+        .bind(register_id)
+        .execute(direct.connection())
+        .await;
+    assert!(denied.is_err() || denied.unwrap().rows_affected() == 0);
+    drop(direct);
+    owner_auth
+        .select_store(&owner_access, tenant, other_store, Uuid::new_v4())
+        .await
+        .unwrap();
+    expect_status(
+        catalog_request(&app, &owner, Method::PATCH, &bind_path, Some(&bind)).await,
+        StatusCode::NOT_FOUND,
+    );
+    owner_auth
+        .select_store(&owner_access, tenant, store, Uuid::new_v4())
+        .await
+        .unwrap();
+    let missing_target = json!({"command_id":Uuid::new_v4(),"expected_version":1});
+    expect_status(
+        catalog_request(
+            &app,
+            &owner,
+            Method::PATCH,
+            &bind_path,
+            Some(&missing_target),
+        )
+        .await,
+        StatusCode::BAD_REQUEST,
+    );
+    let bound = expect_status(
+        catalog_request(&app, &owner, Method::PATCH, &bind_path, Some(&bind)).await,
+        StatusCode::OK,
+    )["data"]
+        .clone();
+    assert_eq!(
+        bound,
+        json!({"device_id":device_id,"register_id":register_id,"version":2})
+    );
+    assert_eq!(
+        expect_status(
+            catalog_request(&app, &owner, Method::PATCH, &bind_path, Some(&bind)).await,
+            StatusCode::OK
+        )["data"],
+        bound
+    );
+    let stale = json!({"command_id":Uuid::new_v4(),"expected_version":1,"register_id":null});
+    expect_status(
+        catalog_request(&app, &owner, Method::PATCH, &bind_path, Some(&stale)).await,
+        StatusCode::CONFLICT,
+    );
+    assert!(
+        sqlx::query("UPDATE pos.devices SET register_binding_version=1 WHERE id=$1")
+            .bind(device_id)
+            .execute(&admin)
+            .await
+            .is_err()
+    );
+    let identity = expect_status(
+        catalog_request(&app, &staff_session, Method::GET, "/v1/me", None).await,
+        StatusCode::OK,
+    );
+    assert_eq!(identity["data"]["register_id"], json!(register_id));
+    assert_eq!(identity["data"]["register_binding_version"], 2);
+    let managed = expect_status(
+        catalog_request(&app, &owner, Method::GET, "/v1/devices", None).await,
+        StatusCode::OK,
+    );
+    let bound_device = managed["data"]["devices"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["id"] == json!(device_id))
+        .unwrap();
+    assert_eq!(bound_device["register_id"], json!(register_id));
+    assert_eq!(bound_device["register_binding_version"], 2);
+    let checkout = Uuid::new_v4();
+    sqlx::query("INSERT INTO pos.checkout_sessions (tenant_id,store_id,id,ticket_id,ticket_version,total_due,status,actor_id,expires_at,quote_snapshot,funds_review)
+        VALUES ($1,$2,$3,$4,1,1000,'REVIEW',$5,clock_timestamp()+interval '10 minutes','{}',true)")
+        .bind(tenant).bind(store).bind(checkout).bind(fixture(727)).bind(member).execute(&admin).await.unwrap();
+    let unbind = json!({"command_id":Uuid::new_v4(),"expected_version":2,"register_id":null});
+    let blocked = expect_status(
+        catalog_request(&app, &owner, Method::PATCH, &bind_path, Some(&unbind)).await,
+        StatusCode::CONFLICT,
+    );
+    assert_eq!(blocked["error"]["code"], "PAYMENT_REVIEW_REQUIRED");
+    sqlx::query(
+        "UPDATE pos.checkout_sessions SET status='CANCELLED',funds_review=false WHERE id=$1",
+    )
+    .bind(checkout)
+    .execute(&admin)
+    .await
+    .unwrap();
+    let unbound = expect_status(
+        catalog_request(&app, &owner, Method::PATCH, &bind_path, Some(&unbind)).await,
+        StatusCode::OK,
+    )["data"]
+        .clone();
+    assert_eq!(
+        unbound,
+        json!({"device_id":device_id,"register_id":null,"version":3})
+    );
+    let identity = expect_status(
+        catalog_request(&app, &staff_session, Method::GET, "/v1/me", None).await,
+        StatusCode::OK,
+    );
+    assert_eq!(identity["data"]["register_id"], Value::Null);
+    assert_eq!(identity["data"]["register_binding_version"], 3);
+    let binding_events:i64=sqlx::query_scalar("SELECT count(*) FROM pos.store_event_stream e JOIN pos.outbox_events o USING(tenant_id,store_id,event_id)
+        WHERE e.aggregate_id=$1 AND e.event_type='device.register_changed'").bind(device_id).fetch_one(&admin).await.unwrap();
+    assert_eq!(binding_events, 2);
+    println!(
+        "PASS MGT-03 versioned Owner Staff-device binding, scope/RLS direct Staff denial, current /me, unresolved checkout block, and unbind"
+    );
+
+    let employee_id = Uuid::new_v4();
+    let employee_path = "/v1/employees";
+    let employee = json!({"id":employee_id,"command_id":Uuid::new_v4(),"display_name":"QA Employee","role":"STAFF"});
+    expect_status(
+        catalog_request(&app, &staff_session, Method::GET, employee_path, None).await,
+        StatusCode::UNAUTHORIZED,
+    );
+    expect_status(
+        catalog_request(
+            &app,
+            &no_origin,
+            Method::POST,
+            employee_path,
+            Some(&employee),
+        )
+        .await,
+        StatusCode::UNAUTHORIZED,
+    );
+    let users_before: i64 = sqlx::query_scalar("SELECT count(*) FROM pos.users")
+        .fetch_one(&admin)
+        .await
+        .unwrap();
+    let mut invalid = employee.clone();
+    invalid["role"] = json!("OWNER");
+    expect_status(
+        catalog_request(&app, &owner, Method::POST, employee_path, Some(&invalid)).await,
+        StatusCode::BAD_REQUEST,
+    );
+    let created = expect_status(
+        catalog_request(&app, &owner, Method::POST, employee_path, Some(&employee)).await,
+        StatusCode::CREATED,
+    )["data"]
+        .clone();
+    assert_eq!(
+        created,
+        json!({"id":employee_id,"display_name":"QA Employee","role":"STAFF","status":"ACTIVE","version":1})
+    );
+    assert_eq!(
+        expect_status(
+            catalog_request(&app, &owner, Method::POST, employee_path, Some(&employee)).await,
+            StatusCode::CREATED
+        )["data"],
+        created
+    );
+    let mut changed = employee.clone();
+    changed["display_name"] = json!("Changed payload");
+    expect_status(
+        catalog_request(&app, &owner, Method::POST, employee_path, Some(&changed)).await,
+        StatusCode::CONFLICT,
+    );
+    let mut duplicate = employee.clone();
+    duplicate["command_id"] = json!(Uuid::new_v4());
+    expect_status(
+        catalog_request(&app, &owner, Method::POST, employee_path, Some(&duplicate)).await,
+        StatusCode::CONFLICT,
+    );
+    let kitchen_id = Uuid::new_v4();
+    let kitchen_create = json!({"id":kitchen_id,"command_id":Uuid::new_v4(),"display_name":"QA Kitchen","role":"KITCHEN"});
+    expect_status(
+        catalog_request(
+            &app,
+            &owner,
+            Method::POST,
+            employee_path,
+            Some(&kitchen_create),
+        )
+        .await,
+        StatusCode::CREATED,
+    );
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM pos.users")
+            .fetch_one(&admin)
+            .await
+            .unwrap(),
+        users_before + 2
+    );
+    let (no_email, no_owner_credential, assignments):(bool,bool,i64)=sqlx::query_as("SELECT u.normalized_email IS NULL,
+        NOT EXISTS (SELECT 1 FROM pos.owner_credentials c WHERE c.user_id=u.id),
+        (SELECT count(*) FROM pos.store_memberships a WHERE (a.tenant_id,a.membership_id)=(m.tenant_id,m.id))
+        FROM pos.memberships m JOIN pos.users u ON u.id=m.user_id WHERE (m.tenant_id,m.id)=($1,$2)")
+        .bind(tenant).bind(employee_id).fetch_one(&admin).await.unwrap();
+    assert_eq!(
+        (no_email, no_owner_credential, assignments),
+        (true, true, 1)
+    );
+    let owner_db = PgPool::connect(&env::var("CORE04_OWNER_DSN").unwrap())
+        .await
+        .unwrap();
+    assert!(
+        sqlx::query("INSERT INTO pos.users(id,normalized_email,status) VALUES ($1,NULL,'ACTIVE')")
+            .bind(Uuid::new_v4())
+            .execute(&owner_db)
+            .await
+            .is_err()
+    );
+    let page = expect_status(
+        catalog_request(&app, &owner, Method::GET, employee_path, None).await,
+        StatusCode::OK,
+    );
+    assert!(page["data"]["items"].as_array().unwrap().contains(&created));
+    assert!(
+        page["data"]["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|e| e["role"] != "OWNER" && e.get("user_id").is_none())
+    );
+    let edit_path = format!("{employee_path}/{employee_id}");
+    let disabled = json!({"command_id":Uuid::new_v4(),"expected_version":1,"display_name":"QA renamed","status":"INACTIVE"});
+    owner_auth
+        .select_store(&owner_access, tenant, other_store, Uuid::new_v4())
+        .await
+        .unwrap();
+    expect_status(
+        catalog_request(&app, &owner, Method::PATCH, &edit_path, Some(&disabled)).await,
+        StatusCode::NOT_FOUND,
+    );
+    owner_auth
+        .select_store(&owner_access, tenant, store, Uuid::new_v4())
+        .await
+        .unwrap();
+    let multi = json!({"command_id":Uuid::new_v4(),"expected_version":1,"display_name":"QA multi store","status":"INACTIVE"});
+    let denied = expect_status(
+        catalog_request(
+            &app,
+            &owner,
+            Method::PATCH,
+            &format!("{employee_path}/{member}"),
+            Some(&multi),
+        )
+        .await,
+        StatusCode::CONFLICT,
+    );
+    assert_eq!(
+        denied["error"]["message_key"],
+        "employee.multi_store_requires_explicit_scope"
+    );
+    expect_status(
+        catalog_request(
+            &app,
+            &owner,
+            Method::PATCH,
+            &format!("{employee_path}/{}", fixture(711)),
+            Some(&multi),
+        )
+        .await,
+        StatusCode::NOT_FOUND,
+    );
+    let issued = expect_status(
+        catalog_request(
+            &app,
+            &owner,
+            Method::POST,
+            "/v1/activation-codes",
+            Some(&json!({"membership_id":employee_id})),
+        )
+        .await,
+        StatusCode::CREATED,
+    );
+    let native = device
+        .activate(
+            Activation {
+                code: issued["data"]["code"].as_str().unwrap().to_owned(),
+                pin: "516209".to_owned(),
+                name: "QA new staff".to_owned(),
+                platform: "android".to_owned(),
+            },
+            "192.0.2.89".parse().unwrap(),
+            Uuid::new_v4(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(native.identity.membership_id, employee_id);
+    use pos_application::authorization::{Capability, Decision};
+    use pos_infrastructure::authorization::Target;
+    let permission_path = format!("{edit_path}/permissions");
+    // Legacy tenant-wide grants are retained and visible, never silently
+    // erased by a store-specific replacement.
+    sqlx::query(
+        "INSERT INTO pos.employee_permissions
+        (tenant_id,id,membership_id,store_id,permission_key,allowed)
+        VALUES ($1,gen_random_uuid(),$2,NULL,'ticket.rename',false)",
+    )
+    .bind(tenant)
+    .bind(employee_id)
+    .execute(&admin)
+    .await
+    .unwrap();
+    let native = device
+        .refresh(
+            &native.refresh.expose_for_delivery(),
+            "192.0.2.89".parse().unwrap(),
+            Uuid::new_v4(),
+        )
+        .await
+        .unwrap();
+    let first = expect_status(
+        catalog_request(&app, &owner, Method::GET, &permission_path, None).await,
+        StatusCode::OK,
+    )["data"]
+        .clone();
+    assert_eq!(first["overrides"], json!([]));
+    assert_eq!(
+        first["inherited"],
+        json!([{"permission_key":"ticket.rename","allowed":false,"amount_limit_lak":null}])
+    );
+    owner_auth
+        .select_store(&owner_access, tenant, other_store, Uuid::new_v4())
+        .await
+        .unwrap();
+    expect_status(
+        catalog_request(&app, &owner, Method::GET, &permission_path, None).await,
+        StatusCode::NOT_FOUND,
+    );
+    owner_auth
+        .select_store(&owner_access, tenant, store, Uuid::new_v4())
+        .await
+        .unwrap();
+    let multi_path = format!("{employee_path}/{member}/permissions");
+    let no_context: Option<i64> =
+        sqlx::query_scalar("SELECT pos_private.lock_owner_staff_permission_target($1)")
+            .bind(member)
+            .fetch_one(&owner_db)
+            .await
+            .unwrap();
+    assert!(no_context.is_none());
+    let multi_view = expect_status(
+        catalog_request(&app, &owner, Method::GET, &multi_path, None).await,
+        StatusCode::OK,
+    )["data"]
+        .clone();
+    owner_auth
+        .select_store(&owner_access, tenant, other_store, Uuid::new_v4())
+        .await
+        .unwrap();
+    let sibling_before = expect_status(
+        catalog_request(&app, &owner, Method::GET, &multi_path, None).await,
+        StatusCode::OK,
+    )["data"]
+        .clone();
+    owner_auth
+        .select_store(&owner_access, tenant, store, Uuid::new_v4())
+        .await
+        .unwrap();
+    let mut overrides = multi_view["overrides"].as_array().unwrap().clone();
+    overrides
+        .push(json!({"permission_key":"ticket.rename","allowed":false,"amount_limit_lak":null}));
+    let multi_edit = json!({"command_id":Uuid::new_v4(),"expected_permission_epoch":multi_view["permission_epoch"],"overrides":overrides});
+    let multi_changed = expect_status(
+        catalog_request(&app, &owner, Method::PUT, &multi_path, Some(&multi_edit)).await,
+        StatusCode::OK,
+    )["data"]
+        .clone();
+    assert!(
+        multi_changed["permission_epoch"].as_i64().unwrap()
+            > multi_view["permission_epoch"].as_i64().unwrap()
+    );
+    owner_auth
+        .select_store(&owner_access, tenant, other_store, Uuid::new_v4())
+        .await
+        .unwrap();
+    let sibling_after = expect_status(
+        catalog_request(&app, &owner, Method::GET, &multi_path, None).await,
+        StatusCode::OK,
+    )["data"]
+        .clone();
+    assert_eq!(sibling_after["overrides"], sibling_before["overrides"]);
+    assert_eq!(sibling_after["inherited"], sibling_before["inherited"]);
+    assert_eq!(
+        sibling_after["permission_epoch"],
+        multi_changed["permission_epoch"]
+    );
+    owner_auth
+        .select_store(&owner_access, tenant, store, Uuid::new_v4())
+        .await
+        .unwrap();
+    let auth = PgAuthorization::connect(&env::var("CORE04_RUNTIME_DSN").unwrap())
+        .await
+        .unwrap();
+    let mut refreshed_grants = Vec::new();
+    for (grant, decision) in [
+        (&staff, Decision::PermissionDenied),
+        (&sibling, Decision::Allowed),
+    ] {
+        assert!(
+            device
+                .identify(&grant.access.expose_for_delivery())
+                .await
+                .is_err()
+        );
+        let fresh = device
+            .refresh(
+                &grant.refresh.expose_for_delivery(),
+                "192.0.2.89".parse().unwrap(),
+                Uuid::new_v4(),
+            )
+            .await
+            .unwrap();
+        let mut scope = auth
+            .begin(StoreActor::from_device(&fresh.identity).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(
+            scope
+                .check(Capability::TicketRename, Target::Store, None)
+                .await
+                .unwrap(),
+            decision
+        );
+        scope.commit().await.unwrap();
+        refreshed_grants.push(fresh);
+    }
+    let restore = json!({"command_id":Uuid::new_v4(),"expected_permission_epoch":multi_changed["permission_epoch"],"overrides":multi_view["overrides"]});
+    expect_status(
+        catalog_request(&app, &owner, Method::PUT, &multi_path, Some(&restore)).await,
+        StatusCode::OK,
+    );
+    let staff = device
+        .refresh(
+            &refreshed_grants[0].refresh.expose_for_delivery(),
+            "192.0.2.89".parse().unwrap(),
+            Uuid::new_v4(),
+        )
+        .await
+        .unwrap();
+    let sibling = device
+        .refresh(
+            &refreshed_grants[1].refresh.expose_for_delivery(),
+            "192.0.2.89".parse().unwrap(),
+            Uuid::new_v4(),
+        )
+        .await
+        .unwrap();
+    let staff_access = staff.access.expose_for_delivery();
+    let staff_session = Session::Native(&staff_access);
+    println!(
+        "PASS multi-store Staff selected-store override: both access epochs retire, fresh branch policies differ, sibling unchanged"
+    );
+    let mut scoped = auth
+        .begin(StoreActor::from_device(&native.identity).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(
+        scoped
+            .check(Capability::PaymentCollect, Target::Store, Some(1000))
+            .await
+            .unwrap(),
+        Decision::PermissionDenied
+    );
+    scoped.commit().await.unwrap();
+    let override_request = json!({"command_id":Uuid::new_v4(),"expected_permission_epoch":first["permission_epoch"],
+        "overrides":[{"permission_key":"ticket.append","allowed":false,"amount_limit_lak":null},
+                    {"permission_key":"payment.collect","allowed":true,"amount_limit_lak":1000},
+                    {"permission_key":"ticket.cancel_started","allowed":true,"amount_limit_lak":1000}]});
+    let bad = json!({"command_id":Uuid::new_v4(),"expected_permission_epoch":first["permission_epoch"],
+        "overrides":[{"permission_key":"payment.refund","allowed":true,"amount_limit_lak":null}]});
+    expect_status(
+        catalog_request(&app, &owner, Method::PUT, &permission_path, Some(&bad)).await,
+        StatusCode::BAD_REQUEST,
+    );
+    expect_status(
+        catalog_request(
+            &app,
+            &staff_session,
+            Method::PUT,
+            &permission_path,
+            Some(&override_request),
+        )
+        .await,
+        StatusCode::UNAUTHORIZED,
+    );
+    expect_status(
+        catalog_request(
+            &app,
+            &owner,
+            Method::GET,
+            &format!("{employee_path}/{kitchen_id}/permissions"),
+            None,
+        )
+        .await,
+        StatusCode::NOT_FOUND,
+    );
+    let changed = expect_status(
+        catalog_request(
+            &app,
+            &owner,
+            Method::PUT,
+            &permission_path,
+            Some(&override_request),
+        )
+        .await,
+        StatusCode::OK,
+    )["data"]
+        .clone();
+    assert!(
+        changed["permission_epoch"].as_i64().unwrap() > first["permission_epoch"].as_i64().unwrap()
+    );
+    assert_eq!(changed["overrides"][0]["permission_key"], "payment.collect");
+    let mut replay = override_request.clone();
+    replay["overrides"].as_array_mut().unwrap().reverse();
+    assert_eq!(
+        expect_status(
+            catalog_request(&app, &owner, Method::PUT, &permission_path, Some(&replay)).await,
+            StatusCode::OK
+        )["data"],
+        changed
+    );
+    let mut stale = override_request.clone();
+    stale["command_id"] = json!(Uuid::new_v4());
+    expect_status(
+        catalog_request(&app, &owner, Method::PUT, &permission_path, Some(&stale)).await,
+        StatusCode::CONFLICT,
+    );
+    assert!(
+        device
+            .identify(&native.access.expose_for_delivery())
+            .await
+            .is_err()
+    );
+    let native = device
+        .refresh(
+            &native.refresh.expose_for_delivery(),
+            "192.0.2.89".parse().unwrap(),
+            Uuid::new_v4(),
+        )
+        .await
+        .unwrap();
+    let mut scoped = auth
+        .begin(StoreActor::from_device(&native.identity).unwrap())
+        .await
+        .unwrap();
+    for (cap, amount, decision) in [
+        (Capability::PaymentCollect, Some(1000), Decision::Allowed),
+        (
+            Capability::PaymentCollect,
+            Some(1001),
+            Decision::PermissionDenied,
+        ),
+        (Capability::TicketAppend, None, Decision::PermissionDenied),
+        (
+            Capability::TicketCancelStarted,
+            Some(1000),
+            Decision::OwnerApprovalRequired,
+        ),
+        (
+            Capability::PaymentRefund,
+            Some(1000),
+            Decision::PermissionDenied,
+        ),
+    ] {
+        assert_eq!(
+            scoped.check(cap, Target::Store, amount).await.unwrap(),
+            decision
+        );
+    }
+    scoped.commit().await.unwrap();
+
+    // Clearing store overrides restores existing default role policy.
+    let clear = json!({"command_id":Uuid::new_v4(),"expected_permission_epoch":changed["permission_epoch"],"overrides":[]});
+    let cleared = expect_status(
+        catalog_request(&app, &owner, Method::PUT, &permission_path, Some(&clear)).await,
+        StatusCode::OK,
+    )["data"]
+        .clone();
+    assert_eq!(cleared["overrides"], json!([]));
+    assert_eq!(cleared["inherited"], first["inherited"]);
+    assert!(
+        cleared["permission_epoch"].as_i64().unwrap()
+            > changed["permission_epoch"].as_i64().unwrap()
+    );
+    let native = device
+        .refresh(
+            &native.refresh.expose_for_delivery(),
+            "192.0.2.89".parse().unwrap(),
+            Uuid::new_v4(),
+        )
+        .await
+        .unwrap();
+    let mut scoped = auth
+        .begin(StoreActor::from_device(&native.identity).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(
+        scoped
+            .check(Capability::PaymentCollect, Target::Store, Some(1000))
+            .await
+            .unwrap(),
+        Decision::PermissionDenied
+    );
+    assert_eq!(
+        scoped
+            .check(Capability::TicketAppend, Target::Store, None)
+            .await
+            .unwrap(),
+        Decision::Allowed
+    );
+    scoped.commit().await.unwrap();
+    println!(
+        "PASS selected-store Staff permission overrides, current epoch, exact replay, approval and money cap, default restoration"
+    );
+    let inactive = expect_status(
+        catalog_request(&app, &owner, Method::PATCH, &edit_path, Some(&disabled)).await,
+        StatusCode::OK,
+    )["data"]
+        .clone();
+    assert_eq!(inactive["status"], "INACTIVE");
+    assert_eq!(inactive["version"], 2);
+    assert!(
+        device
+            .identify(&native.access.expose_for_delivery())
+            .await
+            .is_err()
+    );
+    assert_eq!(
+        expect_status(
+            catalog_request(&app, &owner, Method::PATCH, &edit_path, Some(&disabled)).await,
+            StatusCode::OK
+        )["data"],
+        inactive
+    );
+    let stale = json!({"command_id":Uuid::new_v4(),"expected_version":1,"display_name":"stale","status":"ACTIVE"});
+    expect_status(
+        catalog_request(&app, &owner, Method::PATCH, &edit_path, Some(&stale)).await,
+        StatusCode::CONFLICT,
+    );
+    let enabled = json!({"command_id":Uuid::new_v4(),"expected_version":2,"display_name":"QA renamed","status":"ACTIVE"});
+    let active = expect_status(
+        catalog_request(&app, &owner, Method::PATCH, &edit_path, Some(&enabled)).await,
+        StatusCode::OK,
+    );
+    assert_eq!(active["data"]["version"], 3);
+    assert!(
+        device
+            .refresh(
+                &native.refresh.expose_for_delivery(),
+                "192.0.2.89".parse().unwrap(),
+                Uuid::new_v4()
+            )
+            .await
+            .is_err()
+    );
+    let count: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM pos.audit_events WHERE target_type='EMPLOYEE' AND target_id=$1",
+    )
+    .bind(employee_id)
+    .fetch_one(&admin)
+    .await
+    .unwrap();
+    assert_eq!(count, 5);
+    // A role transition is deliberately a separate disabled-state action.
+    let candidate_path = format!("{employee_path}/{kitchen_id}");
+    let active_role = json!({"command_id":Uuid::new_v4(),"expected_version":1,"display_name":"QA Kitchen","status":"ACTIVE","role":"STAFF"});
+    expect_status(
+        catalog_request(
+            &app,
+            &owner,
+            Method::PATCH,
+            &candidate_path,
+            Some(&active_role),
+        )
+        .await,
+        StatusCode::UNPROCESSABLE_ENTITY,
+    );
+    let invalid_role = json!({"command_id":Uuid::new_v4(),"expected_version":1,"display_name":"QA Kitchen","status":"INACTIVE","role":"OWNER"});
+    expect_status(
+        catalog_request(
+            &app,
+            &owner,
+            Method::PATCH,
+            &candidate_path,
+            Some(&invalid_role),
+        )
+        .await,
+        StatusCode::BAD_REQUEST,
+    );
+    let code = expect_status(
+        catalog_request(
+            &app,
+            &owner,
+            Method::POST,
+            "/v1/activation-codes",
+            Some(&json!({"membership_id":kitchen_id})),
+        )
+        .await,
+        StatusCode::CREATED,
+    );
+    let kitchen_native = device
+        .activate(
+            Activation {
+                code: code["data"]["code"].as_str().unwrap().to_owned(),
+                pin: "516209".to_owned(),
+                name: "QA role candidate".to_owned(),
+                platform: "android".to_owned(),
+            },
+            "192.0.2.90".parse().unwrap(),
+            Uuid::new_v4(),
+        )
+        .await
+        .unwrap();
+    let station_id = fixture(712);
+    let station_path = format!("/v1/stations/{station_id}/members");
+    let station_version: i64 = sqlx::query_scalar(
+        "SELECT version FROM pos.stations WHERE (tenant_id,store_id,id)=($1,$2,$3)",
+    )
+    .bind(tenant)
+    .bind(store)
+    .bind(station_id)
+    .fetch_one(&admin)
+    .await
+    .unwrap();
+    let station_assign = json!({"command_id":Uuid::new_v4(),"expected_version":station_version,"membership_ids":[kitchen_id]});
+    expect_status(
+        catalog_request(
+            &app,
+            &owner,
+            Method::PUT,
+            &station_path,
+            Some(&station_assign),
+        )
+        .await,
+        StatusCode::OK,
+    );
+    let disable_role = json!({"command_id":Uuid::new_v4(),"expected_version":1,"display_name":"QA Kitchen","status":"INACTIVE"});
+    expect_status(
+        catalog_request(
+            &app,
+            &owner,
+            Method::PATCH,
+            &candidate_path,
+            Some(&disable_role),
+        )
+        .await,
+        StatusCode::OK,
+    );
+    let role = json!({"command_id":Uuid::new_v4(),"expected_version":2,"display_name":"QA Kitchen","status":"INACTIVE","role":"STAFF"});
+    expect_status(
+        catalog_request(&app, &owner, Method::PATCH, &candidate_path, Some(&role)).await,
+        StatusCode::UNPROCESSABLE_ENTITY,
+    );
+    let station_clear = json!({"command_id":Uuid::new_v4(),"expected_version":station_version+1,"membership_ids":[]});
+    expect_status(
+        catalog_request(
+            &app,
+            &owner,
+            Method::PUT,
+            &station_path,
+            Some(&station_clear),
+        )
+        .await,
+        StatusCode::OK,
+    );
+    let changed_role = expect_status(
+        catalog_request(&app, &owner, Method::PATCH, &candidate_path, Some(&role)).await,
+        StatusCode::OK,
+    )["data"]
+        .clone();
+    assert_eq!(changed_role["role"], "STAFF");
+    assert_eq!(changed_role["version"], 3);
+    assert_eq!(
+        expect_status(
+            catalog_request(&app, &owner, Method::PATCH, &candidate_path, Some(&role)).await,
+            StatusCode::OK
+        )["data"],
+        changed_role
+    );
+    let enable_role = json!({"command_id":Uuid::new_v4(),"expected_version":3,"display_name":"QA Kitchen","status":"ACTIVE"});
+    expect_status(
+        catalog_request(
+            &app,
+            &owner,
+            Method::PATCH,
+            &candidate_path,
+            Some(&enable_role),
+        )
+        .await,
+        StatusCode::OK,
+    );
+    assert!(
+        device
+            .refresh(
+                &kitchen_native.refresh.expose_for_delivery(),
+                "192.0.2.90".parse().unwrap(),
+                Uuid::new_v4()
+            )
+            .await
+            .is_err()
+    );
+    let code = expect_status(
+        catalog_request(
+            &app,
+            &owner,
+            Method::POST,
+            "/v1/activation-codes",
+            Some(&json!({"membership_id":kitchen_id})),
+        )
+        .await,
+        StatusCode::CREATED,
+    );
+    let staff_native = device
+        .activate(
+            Activation {
+                code: code["data"]["code"].as_str().unwrap().to_owned(),
+                pin: "516209".to_owned(),
+                name: "QA re-enrolled role".to_owned(),
+                platform: "android".to_owned(),
+            },
+            "192.0.2.90".parse().unwrap(),
+            Uuid::new_v4(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(staff_native.identity.role, "STAFF");
+    let disable_again = json!({"command_id":Uuid::new_v4(),"expected_version":4,"display_name":"QA Kitchen","status":"INACTIVE"});
+    expect_status(
+        catalog_request(
+            &app,
+            &owner,
+            Method::PATCH,
+            &candidate_path,
+            Some(&disable_again),
+        )
+        .await,
+        StatusCode::OK,
+    );
+    let role_back = json!({"command_id":Uuid::new_v4(),"expected_version":5,"display_name":"QA Kitchen","status":"INACTIVE","role":"KITCHEN"});
+    let b = expect_status(
+        catalog_request(
+            &app,
+            &owner,
+            Method::PATCH,
+            &candidate_path,
+            Some(&role_back),
+        )
+        .await,
+        StatusCode::OK,
+    );
+    assert_eq!(b["data"]["role"], "KITCHEN");
+
+    // A retained inherited grant prevents switching Staff into a Kitchen role.
+    let disable_granted = json!({"command_id":Uuid::new_v4(),"expected_version":3,"display_name":"QA renamed","status":"INACTIVE"});
+    expect_status(
+        catalog_request(
+            &app,
+            &owner,
+            Method::PATCH,
+            &edit_path,
+            Some(&disable_granted),
+        )
+        .await,
+        StatusCode::OK,
+    );
+    let role_with_grant = json!({"command_id":Uuid::new_v4(),"expected_version":4,"display_name":"QA renamed","status":"INACTIVE","role":"KITCHEN"});
+    expect_status(
+        catalog_request(
+            &app,
+            &owner,
+            Method::PATCH,
+            &edit_path,
+            Some(&role_with_grant),
+        )
+        .await,
+        StatusCode::UNPROCESSABLE_ENTITY,
+    );
+    assert!(
+        sqlx::query("UPDATE pos.memberships SET role='OWNER' WHERE (tenant_id,id)=($1,$2)")
+            .bind(tenant)
+            .bind(kitchen_id)
+            .execute(&owner_db)
+            .await
+            .is_err()
+    );
+    println!(
+        "PASS disabled Staff/Kitchen role transitions, no Owner or live transition, old native session rejected, inherited grant blocks change"
+    );
+    println!(
+        "PASS MGT-03 scoped employee create Staff/Kitchen, no Owner/user linking, replay/rollback, current activation and disable/re-enable revocation"
+    );
+    let bulk_first_cursor = snapshot(&app, &staff).await.cursor;
+    let bulk_sibling_cursor = snapshot(&app, &sibling).await.cursor;
+    let other_product = fixture(718);
+    let read_products = || async {
+        sqlx::query_as::<_, (Uuid, i64, i64, String, Uuid, Option<Uuid>)>(
+            "SELECT id,version,base_price,name,category_id,tax_profile_id FROM pos.products
+            WHERE tenant_id=$1 AND id=ANY($2) ORDER BY id",
+        )
+        .bind(tenant)
+        .bind(vec![product, other_product])
+        .fetch_all(&admin)
+        .await
+        .unwrap()
+    };
+    let before = read_products().await;
+    assert_eq!(before.len(), 2);
+    let command = Uuid::new_v4();
+    let path = "/v1/products/bulk-update";
+    let mut invalid = json!({"command_id":command,"rows":[
+        {"id":before[0].0,"expected_version":before[0].1},
+        {"id":before[1].0,"expected_version":before[1].1+1},
+        {"id":fixture(722),"expected_version":1}],"patch":{"base_price_lak":12345}});
+    expect_status(
+        catalog_request(&app, &staff_session, Method::POST, path, Some(&invalid)).await,
+        StatusCode::FORBIDDEN,
+    );
+    let rejected = expect_status(
+        catalog_request(&app, &owner, Method::POST, path, Some(&invalid)).await,
+        StatusCode::CONFLICT,
+    );
+    assert_eq!(rejected["error"]["details"].as_array().unwrap().len(), 2);
+    assert_eq!(read_products().await, before);
+    assert!(!sqlx::query_scalar::<_,bool>("SELECT EXISTS(SELECT 1 FROM pos.processed_commands WHERE tenant_id=$1 AND command_id=$2)")
+        .bind(tenant).bind(command).fetch_one(&admin).await.unwrap());
+    invalid["rows"] = json!([{"id":before[0].0,"expected_version":before[0].1},{"id":before[1].0,"expected_version":before[1].1}]);
+    let applied = expect_status(
+        catalog_request(&app, &owner, Method::POST, path, Some(&invalid)).await,
+        StatusCode::OK,
+    )["data"]
+        .clone();
+    assert_eq!(applied.as_array().unwrap().len(), 2);
+    let updated = read_products().await;
+    for (old, new) in before.iter().zip(&updated) {
+        assert_eq!(
+            (new.0, new.1, new.2, &new.3, new.4, new.5),
+            (old.0, old.1 + 1, 12345, &old.3, old.4, old.5)
+        );
+    }
+    invalid["rows"].as_array_mut().unwrap().reverse();
+    assert_eq!(
+        expect_status(
+            catalog_request(&app, &owner, Method::POST, path, Some(&invalid)).await,
+            StatusCode::OK
+        )["data"],
+        applied
+    );
+    assert_eq!(read_products().await, updated);
+    invalid["patch"]["base_price_lak"] = json!(12346);
+    expect_status(
+        catalog_request(&app, &owner, Method::POST, path, Some(&invalid)).await,
+        StatusCode::CONFLICT,
+    );
+    assert_eq!(read_products().await, updated);
+    let first_after = snapshot(&app, &staff).await;
+    let second_after = snapshot(&app, &sibling).await;
+    assert_eq!(first_after.cursor, bulk_first_cursor + 2);
+    assert_eq!(second_after.cursor, bulk_sibling_cursor + 2);
+    let mut race_a = json!({"command_id":Uuid::new_v4(),"rows":[
+        {"id":updated[0].0,"expected_version":updated[0].1},
+        {"id":updated[1].0,"expected_version":updated[1].1}],"patch":{"base_price_lak":14000}});
+    let mut race_b = race_a.clone();
+    race_b["command_id"] = json!(Uuid::new_v4());
+    race_b["patch"]["base_price_lak"] = json!(15000);
+    let (a, b) = tokio::join!(
+        catalog_request(&app, &owner, Method::POST, path, Some(&race_a)),
+        catalog_request(&app, &owner, Method::POST, path, Some(&race_b))
+    );
+    assert!(
+        (a.0 == StatusCode::OK && b.0 == StatusCode::CONFLICT)
+            || (b.0 == StatusCode::OK && a.0 == StatusCode::CONFLICT)
+    );
+    let winner = read_products().await;
+    assert_eq!(winner[0].2, winner[1].2);
+    assert_eq!(winner[0].1, updated[0].1 + 1);
+    assert_eq!(winner[1].1, updated[1].1 + 1);
+    let read_branch = |branch| {
+        let admin = &admin;
+        async move {
+            sqlx::query_as::<_,(Uuid,i64,Option<i64>,bool)>("SELECT p.id,COALESCE(s.version,0),s.price_override,COALESCE(s.availability,true)
+            FROM pos.products p LEFT JOIN pos.store_products s ON (s.tenant_id,s.product_id,s.store_id)=(p.tenant_id,p.id,$3)
+            WHERE p.tenant_id=$1 AND p.id=ANY($2) ORDER BY p.id").bind(tenant).bind(vec![fixture(718),fixture(719)]).bind(branch)
+            .fetch_all(admin).await.unwrap()
+        }
+    };
+    let branch_before = read_branch(store).await;
+    let other_before = read_branch(other_store).await;
+    let branch_cursor = snapshot(&app, &staff).await.cursor;
+    let other_cursor = snapshot(&app, &sibling).await.cursor;
+    let branch_cmd = json!({"command_id":Uuid::new_v4(),"rows":[
+        {"id":branch_before[0].0,"expected_version":branch_before[0].1},
+        {"id":branch_before[1].0,"expected_version":branch_before[1].1}],
+        "patch":{"branch_price":{"kind":"override","price_lak":16000},"available":false}});
+    let mut stale_branch = branch_cmd.clone();
+    stale_branch["rows"][1]["expected_version"] = json!(branch_before[1].1 + 1);
+    expect_status(
+        catalog_request(&app, &owner, Method::POST, path, Some(&stale_branch)).await,
+        StatusCode::CONFLICT,
+    );
+    assert_eq!(read_branch(store).await, branch_before);
+    expect_status(
+        catalog_request(&app, &owner, Method::POST, path, Some(&branch_cmd)).await,
+        StatusCode::OK,
+    );
+    let branch_after = read_branch(store).await;
+    assert!(
+        branch_after
+            .iter()
+            .zip(&branch_before)
+            .all(|(after, before)| after.1 == before.1 + 1 && after.2 == Some(16000) && !after.3)
+    );
+    assert_eq!(read_branch(other_store).await, other_before);
+    assert_eq!(read_products().await, winner);
+    assert_eq!(snapshot(&app, &staff).await.cursor, branch_cursor + 2);
+    assert_eq!(snapshot(&app, &sibling).await.cursor, other_cursor);
+    let clear = json!({"command_id":Uuid::new_v4(),"rows":[
+        {"id":branch_after[0].0,"expected_version":branch_after[0].1},
+        {"id":branch_after[1].0,"expected_version":branch_after[1].1}],
+        "patch":{"branch_price":{"kind":"base"}}});
+    expect_status(
+        catalog_request(&app, &owner, Method::POST, path, Some(&clear)).await,
+        StatusCode::OK,
+    );
+    assert!(
+        read_branch(store)
+            .await
+            .iter()
+            .all(|r| r.2.is_none() && !r.3)
+    );
+    let no_override = fixture(720);
+    let new_branch = json!({"command_id":Uuid::new_v4(),"rows":[{"id":no_override,"expected_version":0}],
+        "patch":{"available":false}});
+    let created = expect_status(
+        catalog_request(&app, &owner, Method::POST, path, Some(&new_branch)).await,
+        StatusCode::OK,
+    );
+    assert_eq!(created["data"][0]["version"], 1);
+    let inserted: (i64, Option<i64>, bool) = sqlx::query_as(
+        "SELECT version,price_override,availability FROM pos.store_products
+        WHERE (tenant_id,store_id,product_id)=($1,$2,$3)",
+    )
+    .bind(tenant)
+    .bind(store)
+    .bind(no_override)
+    .fetch_one(&admin)
+    .await
+    .unwrap();
+    assert_eq!(inserted, (1, None, false));
+    race_a["command_id"] = json!(Uuid::new_v4());
+    race_a["rows"] = json!([{"id":winner[0].0,"expected_version":winner[0].1},
+        {"id":winner[1].0,"expected_version":winner[1].1}]);
+    race_a["patch"] = json!({"category_id":category,"archived":true});
+    expect_status(
+        catalog_request(&app, &owner, Method::POST, path, Some(&race_a)).await,
+        StatusCode::OK,
+    );
+    assert_eq!(sqlx::query_scalar::<_,i64>("SELECT count(*) FROM pos.products WHERE tenant_id=$1 AND id=ANY($2) AND category_id=$3 AND archived_at IS NOT NULL")
+        .bind(tenant).bind(vec![product,other_product]).bind(category).fetch_one(&admin).await.unwrap(),2);
+    println!(
+        "PASS MGT01 atomic product bulk edit, all-row rejection, no orphan command, canonical replay and branch fanout"
+    );
+
+    let branch_member = Uuid::new_v4();
+    let create_branch = json!({"id":branch_member,"command_id":Uuid::new_v4(),"display_name":"QA branch employee","role":"STAFF"});
+    expect_status(
+        catalog_request(
+            &app,
+            &owner,
+            Method::POST,
+            employee_path,
+            Some(&create_branch),
+        )
+        .await,
+        StatusCode::CREATED,
+    );
+    let store_path = format!("{employee_path}/{branch_member}/stores");
+    let listed = expect_status(
+        catalog_request(&app, &owner, Method::GET, &store_path, None).await,
+        StatusCode::OK,
+    )["data"]["items"]
+        .clone();
+    assert_eq!(listed.as_array().unwrap().len(), 2);
+    assert!(
+        listed
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|r| r["store_id"] == json!(other_store)
+                && r["version"] == 0
+                && r["active"] == false)
+    );
+    let page = expect_status(
+        catalog_request(
+            &app,
+            &owner,
+            Method::GET,
+            &format!("{store_path}?limit=1"),
+            None,
+        )
+        .await,
+        StatusCode::OK,
+    );
+    assert_eq!(page["data"]["items"].as_array().unwrap().len(), 1);
+    let cursor = page["data"]["next_after"].as_str().unwrap();
+    let second_page = expect_status(
+        catalog_request(
+            &app,
+            &owner,
+            Method::GET,
+            &format!("{store_path}?limit=1&after={cursor}"),
+            None,
+        )
+        .await,
+        StatusCode::OK,
+    );
+    assert_eq!(second_page["data"]["items"].as_array().unwrap().len(), 1);
+    assert!(second_page["data"]["next_after"].is_null());
+    let target_path = format!("{store_path}/{other_store}");
+    let add = json!({"command_id":Uuid::new_v4(),"expected_version":0,"active":true});
+    expect_status(
+        catalog_request(
+            &app,
+            &owner,
+            Method::PUT,
+            &format!("{store_path}/{}", fixture(705)),
+            Some(&add),
+        )
+        .await,
+        StatusCode::NOT_FOUND,
+    );
+    let attached = expect_status(
+        catalog_request(&app, &owner, Method::PUT, &target_path, Some(&add)).await,
+        StatusCode::OK,
+    )["data"]
+        .clone();
+    assert_eq!(attached["version"], 1);
+    assert_eq!(
+        expect_status(
+            catalog_request(&app, &owner, Method::PUT, &target_path, Some(&add)).await,
+            StatusCode::OK
+        )["data"],
+        attached
+    );
+    // Replayed assignment results obey the same current visibility gate as
+    // other reads. Temporarily change only the synthetic target branch.
+    for status in ["INACTIVE", "ACTIVE"] {
+        sqlx::query("UPDATE pos.stores SET status=$1 WHERE (tenant_id,id)=($2,$3)")
+            .bind(status)
+            .bind(tenant)
+            .bind(other_store)
+            .execute(&admin)
+            .await
+            .unwrap();
+        let reply = catalog_request(&app, &owner, Method::PUT, &target_path, Some(&add)).await;
+        if status == "INACTIVE" {
+            expect_status(reply, StatusCode::NOT_FOUND);
+        } else {
+            assert_eq!(expect_status(reply, StatusCode::OK)["data"], attached);
+        }
+    }
+
+    let primary_code = expect_status(
+        catalog_request(
+            &app,
+            &owner,
+            Method::POST,
+            "/v1/activation-codes",
+            Some(&json!({"membership_id":branch_member})),
+        )
+        .await,
+        StatusCode::CREATED,
+    );
+    let primary = device
+        .activate(
+            Activation {
+                code: primary_code["data"]["code"].as_str().unwrap().to_owned(),
+                pin: "516209".to_owned(),
+                name: "QA primary branch".to_owned(),
+                platform: "android".to_owned(),
+            },
+            "192.0.2.93".parse().unwrap(),
+            Uuid::new_v4(),
+        )
+        .await
+        .unwrap();
+    owner_auth
+        .select_store(&owner_access, tenant, other_store, Uuid::new_v4())
+        .await
+        .unwrap();
+    let target_code = expect_status(
+        catalog_request(
+            &app,
+            &owner,
+            Method::POST,
+            "/v1/activation-codes",
+            Some(&json!({"membership_id":branch_member})),
+        )
+        .await,
+        StatusCode::CREATED,
+    );
+    let target = device
+        .activate(
+            Activation {
+                code: target_code["data"]["code"].as_str().unwrap().to_owned(),
+                pin: "516209".to_owned(),
+                name: "QA target branch".to_owned(),
+                platform: "android".to_owned(),
+            },
+            "192.0.2.94".parse().unwrap(),
+            Uuid::new_v4(),
+        )
+        .await
+        .unwrap();
+    let unused = expect_status(
+        catalog_request(
+            &app,
+            &owner,
+            Method::POST,
+            "/v1/activation-codes",
+            Some(&json!({"membership_id":branch_member})),
+        )
+        .await,
+        StatusCode::CREATED,
+    )["data"]["code"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let perm_path = format!("{employee_path}/{branch_member}/permissions");
+    let permissions = expect_status(
+        catalog_request(&app, &owner, Method::GET, &perm_path, None).await,
+        StatusCode::OK,
+    );
+    let assign_grant = json!({"command_id":Uuid::new_v4(),"expected_permission_epoch":permissions["data"]["permission_epoch"],
+        "overrides":[{"permission_key":"receipt.read","allowed":true}]});
+    let grant_saved = expect_status(
+        catalog_request(&app, &owner, Method::PUT, &perm_path, Some(&assign_grant)).await,
+        StatusCode::OK,
+    );
+    owner_auth
+        .select_store(&owner_access, tenant, store, Uuid::new_v4())
+        .await
+        .unwrap();
+    let remove = json!({"command_id":Uuid::new_v4(),"expected_version":1,"active":false});
+    expect_status(
+        catalog_request(&app, &owner, Method::PUT, &target_path, Some(&remove)).await,
+        StatusCode::UNPROCESSABLE_ENTITY,
+    );
+    owner_auth
+        .select_store(&owner_access, tenant, other_store, Uuid::new_v4())
+        .await
+        .unwrap();
+    let clear_grant = json!({"command_id":Uuid::new_v4(),"expected_permission_epoch":grant_saved["data"]["permission_epoch"],"overrides":[]});
+    expect_status(
+        catalog_request(&app, &owner, Method::PUT, &perm_path, Some(&clear_grant)).await,
+        StatusCode::OK,
+    );
+    owner_auth
+        .select_store(&owner_access, tenant, store, Uuid::new_v4())
+        .await
+        .unwrap();
+
+    let fixture_ticket = Uuid::new_v4();
+    sqlx::query(
+        "INSERT INTO pos.tickets(tenant_id,store_id,id,name,normalized_name,opened_by)
+        VALUES($1,$2,$3,'QA assignment checkout','qa assignment checkout',$4)",
+    )
+    .bind(tenant)
+    .bind(other_store)
+    .bind(fixture_ticket)
+    .bind(branch_member)
+    .execute(&admin)
+    .await
+    .unwrap();
+    let fixture_checkout = Uuid::new_v4();
+    sqlx::query("INSERT INTO pos.checkout_sessions(tenant_id,store_id,id,ticket_id,ticket_version,total_due,status,actor_id,expires_at,quote_snapshot,funds_review)
+        VALUES($1,$2,$3,$4,1,1000,'REVIEW',$5,clock_timestamp()+interval '10 minutes','{}',true)")
+        .bind(tenant).bind(other_store).bind(fixture_checkout).bind(fixture_ticket).bind(branch_member).execute(&admin).await.unwrap();
+    expect_status(
+        catalog_request(&app, &owner, Method::PUT, &target_path, Some(&remove)).await,
+        StatusCode::UNPROCESSABLE_ENTITY,
+    );
+    sqlx::query(
+        "UPDATE pos.checkout_sessions SET status='CANCELLED',funds_review=false WHERE id=$1",
+    )
+    .bind(fixture_checkout)
+    .execute(&admin)
+    .await
+    .unwrap();
+
+    let primary = device
+        .refresh(
+            &primary.refresh.expose_for_delivery(),
+            "192.0.2.93".parse().unwrap(),
+            Uuid::new_v4(),
+        )
+        .await
+        .unwrap();
+    let target = device
+        .refresh(
+            &target.refresh.expose_for_delivery(),
+            "192.0.2.94".parse().unwrap(),
+            Uuid::new_v4(),
+        )
+        .await
+        .unwrap();
+    let locked = auth
+        .begin(StoreActor::from_device(&target.identity).unwrap())
+        .await
+        .unwrap();
+    let (removed, ()) = tokio::join!(
+        catalog_request(&app, &owner, Method::PUT, &target_path, Some(&remove)),
+        async {
+            wait_for_catalog_lock(&admin, "SELECT pos_private.change_employee_assignment").await;
+            locked.commit().await.unwrap();
+        }
+    );
+    let removed = expect_status(removed, StatusCode::OK)["data"].clone();
+    assert_eq!(removed["active"], false);
+    assert_eq!(removed["version"], 2);
+    assert!(
+        device
+            .identify(&target.access.expose_for_delivery())
+            .await
+            .is_err()
+    );
+    assert!(
+        device
+            .refresh(
+                &target.refresh.expose_for_delivery(),
+                "192.0.2.94".parse().unwrap(),
+                Uuid::new_v4()
+            )
+            .await
+            .is_err()
+    );
+    assert!(
+        device
+            .identify(&primary.access.expose_for_delivery())
+            .await
+            .is_err()
+    );
+    let primary = device
+        .refresh(
+            &primary.refresh.expose_for_delivery(),
+            "192.0.2.93".parse().unwrap(),
+            Uuid::new_v4(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(primary.identity.store_id, store);
+    let reactivate = json!({"command_id":Uuid::new_v4(),"expected_version":2,"active":true});
+    let active = expect_status(
+        catalog_request(&app, &owner, Method::PUT, &target_path, Some(&reactivate)).await,
+        StatusCode::OK,
+    )["data"]
+        .clone();
+    assert_eq!(active["version"], 3);
+    assert!(
+        device
+            .activate(
+                Activation {
+                    code: unused,
+                    pin: "516209".to_owned(),
+                    name: "Expired activation".to_owned(),
+                    platform: "android".to_owned()
+                },
+                "192.0.2.94".parse().unwrap(),
+                Uuid::new_v4()
+            )
+            .await
+            .is_err()
+    );
+    assert!(
+        device
+            .refresh(
+                &target.refresh.expose_for_delivery(),
+                "192.0.2.94".parse().unwrap(),
+                Uuid::new_v4()
+            )
+            .await
+            .is_err()
+    );
+    owner_auth
+        .select_store(&owner_access, tenant, other_store, Uuid::new_v4())
+        .await
+        .unwrap();
+    let fresh_code = expect_status(
+        catalog_request(
+            &app,
+            &owner,
+            Method::POST,
+            "/v1/activation-codes",
+            Some(&json!({"membership_id":branch_member})),
+        )
+        .await,
+        StatusCode::CREATED,
+    );
+    let fresh = device
+        .activate(
+            Activation {
+                code: fresh_code["data"]["code"].as_str().unwrap().to_owned(),
+                pin: "516209".to_owned(),
+                name: "QA new branch device".to_owned(),
+                platform: "android".to_owned(),
+            },
+            "192.0.2.94".parse().unwrap(),
+            Uuid::new_v4(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(fresh.identity.store_id, other_store);
+    owner_auth
+        .select_store(&owner_access, tenant, store, Uuid::new_v4())
+        .await
+        .unwrap();
+    println!(
+        "PASS branch assignment add, grant/checkout guard, in-flight lock, device/code revocation, preserved sibling session and explicit reactivation"
+    );
+    let branch_edit_path = format!("{employee_path}/{branch_member}");
+    let no_explicit = json!({"command_id":Uuid::new_v4(),"expected_version":1,"display_name":"QA branch employee","status":"INACTIVE"});
+    expect_status(
+        catalog_request(
+            &app,
+            &owner,
+            Method::PATCH,
+            &branch_edit_path,
+            Some(&no_explicit),
+        )
+        .await,
+        StatusCode::CONFLICT,
+    );
+    let mut incomplete = no_explicit.clone();
+    incomplete["affected_store_ids"] = json!([store]);
+    expect_status(
+        catalog_request(
+            &app,
+            &owner,
+            Method::PATCH,
+            &branch_edit_path,
+            Some(&incomplete),
+        )
+        .await,
+        StatusCode::CONFLICT,
+    );
+    let unused_primary = expect_status(
+        catalog_request(
+            &app,
+            &owner,
+            Method::POST,
+            "/v1/activation-codes",
+            Some(&json!({"membership_id":branch_member})),
+        )
+        .await,
+        StatusCode::CREATED,
+    )["data"]["code"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    owner_auth
+        .select_store(&owner_access, tenant, other_store, Uuid::new_v4())
+        .await
+        .unwrap();
+    let unused_sibling = expect_status(
+        catalog_request(
+            &app,
+            &owner,
+            Method::POST,
+            "/v1/activation-codes",
+            Some(&json!({"membership_id":branch_member})),
+        )
+        .await,
+        StatusCode::CREATED,
+    )["data"]["code"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    owner_auth
+        .select_store(&owner_access, tenant, store, Uuid::new_v4())
+        .await
+        .unwrap();
+    let full = json!({"command_id":Uuid::new_v4(),"expected_version":1,"display_name":"QA global disabled","status":"INACTIVE","affected_store_ids":[other_store,store]});
+    let closed = expect_status(
+        catalog_request(&app, &owner, Method::PATCH, &branch_edit_path, Some(&full)).await,
+        StatusCode::OK,
+    )["data"]
+        .clone();
+    assert_eq!(closed["version"], 2);
+    let mut replay_full = full.clone();
+    replay_full["affected_store_ids"] = json!([store, other_store]);
+    assert_eq!(
+        expect_status(
+            catalog_request(
+                &app,
+                &owner,
+                Method::PATCH,
+                &branch_edit_path,
+                Some(&replay_full)
+            )
+            .await,
+            StatusCode::OK
+        )["data"],
+        closed
+    );
+    let restore_global = json!({"command_id":Uuid::new_v4(),"expected_version":2,"display_name":"QA global disabled","status":"ACTIVE","affected_store_ids":[store,other_store]});
+    let restored = expect_status(
+        catalog_request(
+            &app,
+            &owner,
+            Method::PATCH,
+            &branch_edit_path,
+            Some(&restore_global),
+        )
+        .await,
+        StatusCode::OK,
+    );
+    assert_eq!(restored["data"]["version"], 3);
+    for grant in [&primary, &fresh] {
+        assert!(
+            device
+                .refresh(
+                    &grant.refresh.expose_for_delivery(),
+                    "192.0.2.93".parse().unwrap(),
+                    Uuid::new_v4()
+                )
+                .await
+                .is_err()
+        );
+    }
+    for code in [unused_primary, unused_sibling] {
+        assert!(
+            device
+                .activate(
+                    Activation {
+                        code,
+                        pin: "516209".to_owned(),
+                        name: "Revoked global activation".to_owned(),
+                        platform: "android".to_owned()
+                    },
+                    "192.0.2.93".parse().unwrap(),
+                    Uuid::new_v4()
+                )
+                .await
+                .is_err()
+        );
+    }
+    println!(
+        "PASS explicit full active-store global edit, incomplete scope rejected, canonical replay, old sessions and unused codes revoked"
+    );
+    let recipient_access = owner_session_for(
+        &admin,
+        &owner_auth,
+        fixture(610),
+        "catalog-read@example.test",
+        fixture(601),
+        fixture(603),
+        "192.0.2.91".parse().unwrap(),
+    )
+    .await;
+    let recipient = Session::Owner {
+        access: &recipient_access,
+        origin: true,
+    };
+    let request = json!({"email":"catalog-read@example.test"});
+    let invite_path = "/v1/owner-invitations";
+    let accept_path = "/v1/owner-invitations/accept";
+    expect_status(
+        catalog_request(
+            &app,
+            &staff_session,
+            Method::POST,
+            invite_path,
+            Some(&request),
+        )
+        .await,
+        StatusCode::UNAUTHORIZED,
+    );
+    let own = json!({"email":OWNER_EMAIL});
+    expect_status(
+        catalog_request(&app, &owner, Method::POST, invite_path, Some(&own)).await,
+        StatusCode::BAD_REQUEST,
+    );
+    let issued = expect_status(
+        catalog_request(&app, &owner, Method::POST, invite_path, Some(&request)).await,
+        StatusCode::CREATED,
+    )["data"]
+        .clone();
+    let accept = json!({"code":issued["code"],"display_name":"QA Co-owner"});
+    expect_status(
+        catalog_request(&app, &owner, Method::POST, accept_path, Some(&accept)).await,
+        StatusCode::FORBIDDEN,
+    );
+    let revoke_path = format!(
+        "{invite_path}/{}/revoke",
+        issued["invitation_id"].as_str().unwrap()
+    );
+    expect_status(
+        catalog_request(&app, &owner, Method::POST, &revoke_path, None).await,
+        StatusCode::OK,
+    );
+    expect_status(
+        catalog_request(&app, &recipient, Method::POST, accept_path, Some(&accept)).await,
+        StatusCode::FORBIDDEN,
+    );
+    let expired = expect_status(
+        catalog_request(&app, &owner, Method::POST, invite_path, Some(&request)).await,
+        StatusCode::CREATED,
+    )["data"]
+        .clone();
+    let expired_id = Uuid::parse_str(expired["invitation_id"].as_str().unwrap()).unwrap();
+    sqlx::query("UPDATE pos_private.owner_invitations SET expires_at=clock_timestamp()-interval '1 sec' WHERE id=$1")
+        .bind(expired_id).execute(&admin).await.unwrap();
+    let expired_accept = json!({"code":expired["code"],"display_name":"QA Co-owner"});
+    expect_status(
+        catalog_request(
+            &app,
+            &recipient,
+            Method::POST,
+            accept_path,
+            Some(&expired_accept),
+        )
+        .await,
+        StatusCode::FORBIDDEN,
+    );
+    assert!(
+        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM pos_private.owner_invitations")
+            .fetch_one(&owner_db)
+            .await
+            .is_err()
+    );
+    let issued = expect_status(
+        catalog_request(&app, &owner, Method::POST, invite_path, Some(&request)).await,
+        StatusCode::CREATED,
+    )["data"]
+        .clone();
+    let accept = json!({"code":issued["code"],"display_name":"QA Co-owner"});
+    let (one, two) = tokio::join!(
+        catalog_request(&app, &recipient, Method::POST, accept_path, Some(&accept)),
+        catalog_request(&app, &recipient, Method::POST, accept_path, Some(&accept))
+    );
+    let (ok, replay) = if one.0 == StatusCode::CREATED {
+        (one, two)
+    } else {
+        (two, one)
+    };
+    let accepted = expect_status(ok, StatusCode::CREATED)["data"].clone();
+    expect_status(replay, StatusCode::FORBIDDEN);
+    assert_eq!(accepted["tenant_id"], json!(tenant));
+    assert_eq!(accepted["store_id"], json!(store));
+    let added = Uuid::parse_str(accepted["membership_id"].as_str().unwrap()).unwrap();
+    let row:(Uuid,String,i64)=sqlx::query_as("SELECT user_id,role,(SELECT count(*) FROM pos.store_memberships a WHERE (a.tenant_id,a.membership_id)=(m.tenant_id,m.id))
+        FROM pos.memberships m WHERE (tenant_id,id)=($1,$2)").bind(tenant).bind(added).fetch_one(&admin).await.unwrap();
+    assert_eq!(row, (fixture(610), "OWNER".to_owned(), 1));
+    expect_status(
+        catalog_request(&app, &recipient, Method::POST, accept_path, Some(&accept)).await,
+        StatusCode::FORBIDDEN,
+    );
+    owner_auth
+        .select_store(&recipient_access, tenant, store, Uuid::new_v4())
+        .await
+        .unwrap();
+    expect_status(
+        catalog_request(&app, &recipient, Method::GET, employee_path, None).await,
+        StatusCode::OK,
+    );
+    assert!(
+        owner_auth
+            .select_store(&recipient_access, tenant, other_store, Uuid::new_v4())
+            .await
+            .is_err()
+    );
+    let partial_scope = json!({"command_id":Uuid::new_v4(),"expected_version":3,"display_name":"Unauthorized global rename",
+        "status":"ACTIVE","affected_store_ids":[store,other_store]});
+    expect_status(
+        catalog_request(
+            &app,
+            &recipient,
+            Method::PATCH,
+            &branch_edit_path,
+            Some(&partial_scope),
+        )
+        .await,
+        StatusCode::CONFLICT,
+    );
+    let issued_again = expect_status(
+        catalog_request(&app, &owner, Method::POST, invite_path, Some(&request)).await,
+        StatusCode::CREATED,
+    )["data"]
+        .clone();
+    let again = json!({"code":issued_again["code"],"display_name":"QA duplicate"});
+    expect_status(
+        catalog_request(&app, &recipient, Method::POST, accept_path, Some(&again)).await,
+        StatusCode::CONFLICT,
+    );
+    // There are now two Owners, so the fixture can disable the issuer without
+    // violating the last-owner guard. Acceptance must fail, not silently add
+    // authority after the issuer lost it.
+    sqlx::query("UPDATE pos.memberships SET status='INACTIVE' WHERE (tenant_id,id)=($1,$2)")
+        .bind(tenant)
+        .bind(fixture(711))
+        .execute(&admin)
+        .await
+        .unwrap();
+    expect_status(
+        catalog_request(&app, &recipient, Method::POST, accept_path, Some(&again)).await,
+        StatusCode::FORBIDDEN,
+    );
+    sqlx::query("UPDATE pos.memberships SET status='ACTIVE' WHERE (tenant_id,id)=($1,$2)")
+        .bind(tenant)
+        .bind(fixture(711))
+        .execute(&admin)
+        .await
+        .unwrap();
+    println!(
+        "PASS second Owner verified recipient, wrong account denied, expiry/revoke, single-use accept, scoped branch, duplicate and retired issuer denied"
+    );
 }
 
 #[tokio::test]
