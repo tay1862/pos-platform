@@ -29,4 +29,6 @@ The [CORE-03 authorization decision](core-03-authorization.md) records role enfo
 
 The [CORE-04 catalog decision](core-04-catalog.md) records branch versions, effective sale facts, scoped configuration and the transactional catalog event.
 
+The [Backend-First, Multi-Frontend, and Google Cloud decision](backend-first-gcp-multi-frontend.md) records the Owner's 2026-12-29 sequencing choice (finish and cross-test the Rust/Axum + PostgreSQL backend in GitHub before one-step deployment to Cloud Run, Cloud SQL for PostgreSQL 17, Cloud Storage, and Secret Manager) and the four required enhancements for multi-origin web/native clients and Cloud Run/Cloud SQL operation.
+
 For any approved architecture change, record the ADR, update the Master Blueprint with the owner-approved change, and review task, contract and deployment impact together.
