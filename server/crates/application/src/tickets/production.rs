@@ -96,3 +96,22 @@ impl StationInput {
         Ok(self)
     }
 }
+
+/// Per-operation bound, not a commercial station or employee quota.
+pub const MAX_EMPLOYEE_STATION_SET: usize = 100;
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct EmployeeStationVersion {
+    pub station_id: Uuid,
+    pub expected_version: i64,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct EmployeeStationEdit {
+    pub command_id: Uuid,
+    pub expected_permission_epoch: i64,
+    pub station_ids: Vec<Uuid>,
+    pub station_versions: Vec<EmployeeStationVersion>,
+}

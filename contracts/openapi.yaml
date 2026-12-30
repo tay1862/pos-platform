@@ -1486,6 +1486,45 @@ paths:
         '409': { $ref: '#/components/responses/CatalogError' }
         '422': { $ref: '#/components/responses/CatalogError' }
         '503': { $ref: '#/components/responses/CatalogError' }
+  /v1/employees/{id}/stations:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: {type: string, format: uuid}
+    get:
+      operationId: getEmployeeStationAssignments
+      summary: Read the selected-store active Kitchen employee station assignments
+      security:
+        - ownerWeb: []
+      responses:
+        '200':
+          description: Exact current assignments with station versions and permission epoch
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/EmployeeStationSetEnvelope'}
+        default: {$ref: '#/components/responses/TicketError'}
+    put:
+      operationId: replaceEmployeeStationAssignments
+      summary: Recent-MFA Owner atomically replaces one active Kitchen member's station assignments in the selected store
+      description: Explicit expected versions must cover the exact union of current and desired stations; limits are per-command bounds, not plan quotas. Other members and stores are unchanged.
+      security:
+        - ownerWeb: []
+      parameters:
+        - $ref: '#/components/parameters/CatalogMutationOrigin'
+        - $ref: '#/components/parameters/ApprovalIdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/EmployeeStationEdit'}
+      responses:
+        '200':
+          description: Committed assignments or exact command replay
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/EmployeeStationSetEnvelope'}
+        default: {$ref: '#/components/responses/TicketError'}
   /v1/employees/{id}/stores:
     get:
       operationId: listEmployeeStoreAssignments
@@ -3548,6 +3587,53 @@ components:
               maxItems: 100
               items: { $ref: '#/components/schemas/RegisterView' }
             next_after: { type: [string, 'null'], format: uuid }
+    EmployeeStationEdit:
+      type: object
+      additionalProperties: false
+      required: [command_id, expected_permission_epoch, station_ids, station_versions]
+      properties:
+        command_id: {type: string, format: uuid}
+        expected_permission_epoch: {type: integer, minimum: 1, maximum: 9007199254740990}
+        station_ids:
+          type: array
+          maxItems: 100
+          uniqueItems: true
+          items: {type: string, format: uuid}
+        station_versions:
+          type: array
+          maxItems: 200
+          uniqueItems: true
+          items:
+            type: object
+            additionalProperties: false
+            required: [station_id, expected_version]
+            properties:
+              station_id: {type: string, format: uuid}
+              expected_version: {type: integer, minimum: 1, maximum: 9007199254740990}
+    EmployeeStationSetEnvelope:
+      type: object
+      additionalProperties: false
+      required: [request_id, data]
+      properties:
+        request_id: {type: string, format: uuid}
+        data:
+          type: object
+          additionalProperties: false
+          required: [membership_id, permission_epoch, stations]
+          properties:
+            membership_id: {type: string, format: uuid}
+            permission_epoch: {type: integer, minimum: 1, maximum: 9007199254740991}
+            stations:
+              type: array
+              maxItems: 200
+              items:
+                type: object
+                additionalProperties: false
+                required: [station_id, version, active]
+                properties:
+                  station_id: {type: string, format: uuid}
+                  version: {type: integer, minimum: 1, maximum: 9007199254740991}
+                  active: {type: boolean}
     OwnerAuditPageEnvelope:
       type: object
       additionalProperties: false

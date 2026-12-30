@@ -12,20 +12,24 @@ use axum::{
 };
 use pos_application::{
     authentication::AuthError,
-    tickets::production::{JobAction, JobVersion, StationInput},
+    tickets::production::{EmployeeStationEdit, JobAction, JobVersion, StationInput},
 };
-use pos_infrastructure::authorization::StoreAuthorization;
+use pos_infrastructure::authorization::{StoreActor, StoreAuthorization};
 use serde::Deserialize;
 use uuid::Uuid;
 
 use super::{Failure, OwnerCommand, Routes, success};
-use crate::owner_auth::check_command_id;
+use crate::owner_auth::{SESSION_COOKIE, check_command_id, check_origin, cookie};
 
 pub(super) fn routes() -> Router<Routes> {
     Router::new()
         .route("/v1/stations", get(stations).post(create_station))
         .route("/v1/stations/{id}", patch(update_station))
         .route("/v1/stations/{id}/members", put(assign_members))
+        .route(
+            "/v1/employees/{id}/stations",
+            get(employee_stations).put(edit_employee_stations),
+        )
         .route("/v1/stations/{id}/jobs", get(station_jobs))
         .route("/v1/jobs/{id}/{action}", post(transition_one))
         .route("/v1/jobs/batch-transition", post(transition_batch))
@@ -246,6 +250,41 @@ async fn assign_members(
         .await?;
     commit_command(scope, owner).await?;
     Ok(success(StatusCode::OK, request_id, assigned))
+}
+
+async fn employee_stations(
+    State(state): State<Routes>,
+    headers: HeaderMap,
+    path: Result<Path<Uuid>, PathRejection>,
+) -> Result<Response, Failure> {
+    let actor = state.read_actor(&headers).await?;
+    let Path(id) = path.map_err(|_| AuthError::InvalidRequest)?;
+    let mut scope = state.auth.begin_read_snapshot(actor).await?;
+    let saved = scope.list_employee_stations(id).await?;
+    scope.commit().await?;
+    Ok(success(StatusCode::OK, Uuid::new_v4(), saved))
+}
+async fn edit_employee_stations(
+    State(state): State<Routes>,
+    headers: HeaderMap,
+    path: Result<Path<Uuid>, PathRejection>,
+    input: Result<Json<EmployeeStationEdit>, JsonRejection>,
+) -> Result<Response, Failure> {
+    let Path(id) = path.map_err(|_| AuthError::InvalidRequest)?;
+    let Json(input) = input.map_err(|_| AuthError::InvalidRequest)?;
+    let actor = if let Some(access) = cookie(&headers, SESSION_COOKIE)? {
+        let owner = state.owner.as_ref().ok_or(AuthError::Rejected)?;
+        check_origin(&headers, owner, true)?;
+        StoreActor::from_recent_owner(owner.recent_store_owner(access).await?)?
+    } else {
+        state.read_actor(&headers).await?
+    };
+    check_command_id(&headers, input.command_id)?;
+    let request = Uuid::new_v4();
+    let mut scope = state.auth.begin(actor).await?;
+    let saved = scope.replace_employee_stations(id, input, request).await?;
+    scope.commit().await?;
+    Ok(success(StatusCode::OK, request, saved))
 }
 
 async fn commit_command(

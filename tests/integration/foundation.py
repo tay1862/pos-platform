@@ -175,6 +175,18 @@ def check_contracts(openapi):
     assert not audit.is_valid(page({**audit_row,"action":""}))
     print("PASS selected-store audit metadata response and 4 invalid variants",flush=True)
 
+    employee_stations = Draft202012Validator({"$ref":"#/components/schemas/EmployeeStationEdit",
+        "components":openapi["components"]},format_checker=FormatChecker())
+    station_edit={"command_id":reg["command_id"],"expected_permission_epoch":1,"station_ids":[reg["id"]],
+                  "station_versions":[{"station_id":reg["id"],"expected_version":1}]}
+    employee_stations.validate(station_edit)
+    assert not employee_stations.is_valid({**station_edit,"store_id":reg["id"]})
+    assert not employee_stations.is_valid({**station_edit,"expected_permission_epoch":0})
+    assert not employee_stations.is_valid({**station_edit,"station_ids":[reg["id"],reg["id"]]})
+    assert not employee_stations.is_valid({**station_edit,"station_versions":[{"station_id":reg["id"],"expected_version":0}]})
+    print("PASS employee station assignment contract and 4 invalid variants",flush=True)
+
+
     receipts = Draft202012Validator({"$ref":"#/components/schemas/ReceiptPageEnvelope",
         "components":openapi["components"]},format_checker=FormatChecker())
     receipt_row={"receipt_id":reg["id"],"series_id":reg["id"],"receipt_no":1,

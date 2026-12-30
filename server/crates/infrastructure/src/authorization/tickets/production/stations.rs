@@ -2,11 +2,13 @@
 
 use pos_application::{
     authentication::AuthError,
-    authorization::{Capability, Role},
+    authorization::{Capability, Decision, Role},
     catalog::MAX_LAK,
     tickets::{
         TicketError, TicketResult,
-        production::{MAX_STATION_MEMBERS, StationInput},
+        production::{
+            EmployeeStationEdit, MAX_EMPLOYEE_STATION_SET, MAX_STATION_MEMBERS, StationInput,
+        },
     },
 };
 use serde::{Deserialize, Serialize};
@@ -44,6 +46,20 @@ pub struct StationAssignments {
     pub station_id: Uuid,
     pub membership_ids: Vec<Uuid>,
     pub version: i64,
+}
+
+#[derive(Clone, Deserialize, Serialize)]
+pub struct EmployeeStationRef {
+    pub station_id: Uuid,
+    pub version: i64,
+    pub active: bool,
+}
+
+#[derive(Deserialize, Serialize)]
+pub struct EmployeeStationSet {
+    pub membership_id: Uuid,
+    pub permission_epoch: i64,
+    pub stations: Vec<EmployeeStationRef>,
 }
 
 fn station_event(station_id: Uuid, version: i64, change: &'static str) -> StreamEvent {
@@ -312,6 +328,242 @@ impl StoreAuthorization<'_> {
         self.require_production(Capability::StationManage, Target::Store)
             .await?;
         Ok(assignment)
+    }
+
+    async fn employee_station_state(&mut self, member: Uuid) -> TicketResult<EmployeeStationSet> {
+        let epoch: Option<i64> = sqlx::query_scalar(
+            "SELECT m.auth_version FROM pos.memberships m JOIN pos.store_memberships sm
+              ON (sm.tenant_id,sm.membership_id)=(m.tenant_id,m.id)
+             WHERE (m.tenant_id,sm.store_id,m.id)=($1,$2,$3)
+               AND m.role='KITCHEN' AND m.status='ACTIVE' AND sm.active",
+        )
+        .bind(self.actor.tenant_id)
+        .bind(self.actor.store_id)
+        .bind(member)
+        .fetch_optional(self.tx.as_mut())
+        .await
+        .map_err(unavailable)?;
+        let permission_epoch = epoch.ok_or(TicketError::NotFound)?;
+        if !(1..=MAX_LAK).contains(&permission_epoch) {
+            return Err(AuthError::Unavailable.into());
+        }
+        let rows: Vec<(Uuid, i64, bool)> = sqlx::query_as(
+            "SELECT s.id,s.version,s.active FROM pos.station_members a JOIN pos.stations s
+               ON (s.tenant_id,s.store_id,s.id)=(a.tenant_id,a.store_id,a.station_id)
+             WHERE (a.tenant_id,a.store_id,a.membership_id)=($1,$2,$3) ORDER BY s.id LIMIT $4",
+        )
+        .bind(self.actor.tenant_id)
+        .bind(self.actor.store_id)
+        .bind(member)
+        .bind((2 * MAX_EMPLOYEE_STATION_SET + 1) as i64)
+        .fetch_all(self.tx.as_mut())
+        .await
+        .map_err(unavailable)?;
+        if rows.len() > 2 * MAX_EMPLOYEE_STATION_SET
+            || rows.iter().any(|(_, v, _)| !(1..=MAX_LAK).contains(v))
+        {
+            return Err(TicketError::BusinessRuleViolation);
+        }
+        Ok(EmployeeStationSet {
+            membership_id: member,
+            permission_epoch,
+            stations: rows
+                .into_iter()
+                .map(|(station_id, version, active)| EmployeeStationRef {
+                    station_id,
+                    version,
+                    active,
+                })
+                .collect(),
+        })
+    }
+
+    pub async fn list_employee_stations(
+        &mut self,
+        member: Uuid,
+    ) -> TicketResult<EmployeeStationSet> {
+        if self.actor.role != Role::Owner
+            || self
+                .check(Capability::StationManage, Target::Store, None)
+                .await?
+                != Decision::Allowed
+        {
+            return Err(AuthError::Forbidden.into());
+        }
+        if member.is_nil() {
+            return Err(AuthError::InvalidRequest.into());
+        }
+        self.employee_station_state(member).await
+    }
+
+    pub async fn replace_employee_stations(
+        &mut self,
+        member: Uuid,
+        mut input: EmployeeStationEdit,
+        request_id: Uuid,
+    ) -> TicketResult<EmployeeStationSet> {
+        use std::collections::BTreeSet;
+        self.require_production(Capability::StationManage, Target::Store)
+            .await?;
+        if self.actor.role != Role::Owner || member == self.actor.membership_id {
+            return Err(AuthError::Forbidden.into());
+        }
+        if member.is_nil()
+            || input.command_id.is_nil()
+            || !(1..MAX_LAK).contains(&input.expected_permission_epoch)
+            || input.station_ids.len() > MAX_EMPLOYEE_STATION_SET
+            || input.station_versions.len() > 2 * MAX_EMPLOYEE_STATION_SET
+            || input.station_ids.iter().any(Uuid::is_nil)
+            || input
+                .station_versions
+                .iter()
+                .any(|v| v.station_id.is_nil() || !(1..MAX_LAK).contains(&v.expected_version))
+        {
+            return Err(AuthError::InvalidRequest.into());
+        }
+        input.station_ids.sort_unstable();
+        input
+            .station_versions
+            .sort_unstable_by_key(|v| v.station_id);
+        if input.station_ids.windows(2).any(|v| v[0] == v[1])
+            || input
+                .station_versions
+                .windows(2)
+                .any(|v| v[0].station_id == v[1].station_id)
+        {
+            return Err(AuthError::InvalidRequest.into());
+        }
+        // Match employee lifecycle's Owner-family -> target lock order.
+        // Verified older ticket/station paths may take domain locks before
+        // their Owner guard; bound *every* domain lock wait in this new path
+        // and fail closed rather than create a cyclic cross-path wait.
+        self.require_recent_owner_for_ticket().await?;
+        sqlx::query("SET LOCAL lock_timeout = '750ms'")
+            .execute(self.tx.as_mut())
+            .await
+            .map_err(unavailable)?;
+        let action = "employee.stations_updated";
+        let hash = request_hash(&(member, &input))?;
+        if let Some(prior) = self
+            .lock_and_replay::<EmployeeStationSet>(input.command_id, action, &hash)
+            .await?
+        {
+            self.employee_station_state(member).await?;
+            self.require_recent_owner_for_ticket().await?;
+            self.require_production(Capability::StationManage, Target::Store)
+                .await?;
+            return Ok(prior);
+        }
+        // Immediate retryable contention, rather than waiting for an old
+        // station/employee path that may itself be waiting for this Owner.
+        let global: bool = sqlx::query_scalar(
+            "SELECT pg_try_advisory_xact_lock(hashtextextended($1::uuid::text,2026123003))",
+        )
+        .bind(self.actor.tenant_id)
+        .fetch_one(self.tx.as_mut())
+        .await
+        .map_err(unavailable)?;
+        if !global {
+            return Err(AuthError::Unavailable.into());
+        }
+        let target:bool=sqlx::query_scalar("SELECT pg_try_advisory_xact_lock(hashtextextended($1::uuid::text||':'||$2::uuid::text,202612310035))")
+            .bind(self.actor.tenant_id).bind(member).fetch_one(self.tx.as_mut()).await.map_err(unavailable)?;
+        if !target {
+            return Err(AuthError::Unavailable.into());
+        }
+        let before = self.employee_station_state(member).await?;
+        if before.permission_epoch != input.expected_permission_epoch {
+            return Err(TicketError::VersionConflict);
+        }
+        let old: BTreeSet<_> = before.stations.iter().map(|v| v.station_id).collect();
+        let desired: BTreeSet<_> = input.station_ids.iter().copied().collect();
+        let affected: Vec<_> = old.union(&desired).copied().collect();
+        if affected
+            != input
+                .station_versions
+                .iter()
+                .map(|v| v.station_id)
+                .collect::<Vec<_>>()
+        {
+            return Err(TicketError::VersionConflict);
+        }
+        for v in &input.station_versions {
+            self.lock_station_version(v.station_id, v.expected_version)
+                .await?;
+            if desired.contains(&v.station_id) {
+                let active: bool = sqlx::query_scalar(
+                    "SELECT active FROM pos.stations WHERE (tenant_id,store_id,id)=($1,$2,$3)",
+                )
+                .bind(self.actor.tenant_id)
+                .bind(self.actor.store_id)
+                .bind(v.station_id)
+                .fetch_one(self.tx.as_mut())
+                .await
+                .map_err(unavailable)?;
+                if !active {
+                    return Err(TicketError::BusinessRuleViolation);
+                }
+            }
+            if desired.contains(&v.station_id) && !old.contains(&v.station_id) {
+                let count:i64=sqlx::query_scalar("SELECT count(*) FROM pos.station_members WHERE (tenant_id,store_id,station_id)=($1,$2,$3)")
+                    .bind(self.actor.tenant_id).bind(self.actor.store_id).bind(v.station_id)
+                    .fetch_one(self.tx.as_mut()).await.map_err(unavailable)?;
+                if count >= MAX_STATION_MEMBERS as i64 {
+                    return Err(TicketError::BusinessRuleViolation);
+                }
+            }
+        }
+        self.require_recent_owner_for_ticket().await?;
+        let mut events = Vec::new();
+        for v in &input.station_versions {
+            let had = old.contains(&v.station_id);
+            let wants = desired.contains(&v.station_id);
+            if had == wants {
+                continue;
+            }
+            let rows = if wants {
+                sqlx::query("INSERT INTO pos.station_members (tenant_id,store_id,station_id,membership_id) VALUES ($1,$2,$3,$4)")
+                    .bind(self.actor.tenant_id).bind(self.actor.store_id).bind(v.station_id).bind(member)
+                    .execute(self.tx.as_mut()).await.map_err(unavailable)?.rows_affected()
+            } else {
+                sqlx::query("DELETE FROM pos.station_members WHERE (tenant_id,store_id,station_id,membership_id)=($1,$2,$3,$4)")
+                    .bind(self.actor.tenant_id).bind(self.actor.store_id).bind(v.station_id).bind(member)
+                    .execute(self.tx.as_mut()).await.map_err(unavailable)?.rows_affected()
+            };
+            if rows != 1 {
+                return Err(TicketError::VersionConflict);
+            }
+            let version:i64=sqlx::query_scalar("UPDATE pos.stations SET version=version+1 WHERE (tenant_id,store_id,id,version)=($1,$2,$3,$4) RETURNING version")
+                .bind(self.actor.tenant_id).bind(self.actor.store_id).bind(v.station_id).bind(v.expected_version)
+                .fetch_one(self.tx.as_mut()).await.map_err(unavailable)?;
+            events.push(station_event(v.station_id, version, "members_updated"));
+        }
+        let saved = self.employee_station_state(member).await?;
+        if saved
+            .stations
+            .iter()
+            .map(|v| v.station_id)
+            .collect::<Vec<_>>()
+            != input.station_ids
+        {
+            return Err(AuthError::Unavailable.into());
+        }
+        self.insert_audit(
+            action,
+            "employee",
+            Some(member),
+            request_id,
+            Some(json!(before)),
+            json!(saved),
+        )
+        .await?;
+        self.append_station_stream(&events).await?;
+        self.record_command(input.command_id, action, &hash, &saved)
+            .await?;
+        self.require_recent_owner_for_ticket().await?;
+        self.require_production(Capability::StationManage, Target::Store)
+            .await?;
+        Ok(saved)
     }
 
     async fn lock_station_version(&mut self, id: Uuid, expected: i64) -> TicketResult<()> {
