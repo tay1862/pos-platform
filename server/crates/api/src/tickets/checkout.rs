@@ -57,9 +57,12 @@ async fn change<T: DeserializeOwned + Into<CheckoutChange> + Send>(
     check_command_id(&headers, change.identity().0)?;
     let request = Uuid::new_v4();
     let mut scope = state.auth.begin(actor).await?;
-    let view = scope.change_checkout(id, change, request).await?;
+    let result = scope.change_checkout(id, change, request).await?;
     scope.commit().await?;
-    Ok(success(StatusCode::OK, request, view))
+    if result.transfer_reference_conflict {
+        return Err(TicketError::PaymentReviewRequired.into());
+    }
+    Ok(success(StatusCode::OK, request, result.view))
 }
 
 async fn read(

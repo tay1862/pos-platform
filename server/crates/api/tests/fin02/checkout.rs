@@ -651,18 +651,25 @@ impl CheckoutContext<'_> {
             .execute(self.admin)
             .await
             .unwrap();
-        let valid = post(
-            self.app,
-            self.staff,
-            &path,
-            &self.request(id, 1),
-            StatusCode::OK,
-        )
-        .await;
+        let start = self.request(id, 1);
+        let valid = post(self.app, self.staff, &path, &start, StatusCode::OK).await;
         assert_eq!(valid["data"]["collection_allowed"], true);
+        let next_number = || async {
+            sqlx::query_scalar::<_, i64>(
+                "SELECT s.next_no FROM pos.receipt_series s JOIN pos.registers r
+                    ON (s.tenant_id,s.store_id,s.id)=(r.tenant_id,r.store_id,r.receipt_series_id)
+                    WHERE r.id=$1",
+            )
+            .bind(self.register)
+            .fetch_one(self.admin)
+            .await
+            .unwrap()
+        };
+        let before_number = next_number().await;
         let duplicate = json!({"command_id":Uuid::new_v4(),"expected_version":1,"confirmed":true,
-          "tenders":[{"method":"TRANSFER","tender_id":Uuid::new_v4(),"applied_lak":10_000,"received_lak":10_000,
-            "verified":true,"reference":"  qa BANK reference  "}]});
+          "tenders":[{"method":"CASH","tender_id":Uuid::new_v4(),"applied_lak":5_000,"received_lak":5_000},
+                     {"method":"TRANSFER","tender_id":Uuid::new_v4(),"applied_lak":5_000,"received_lak":5_000,
+                      "verified":true,"reference":"  qa BANK reference  "}]});
         let rejected = post(
             self.app,
             self.staff,
@@ -680,12 +687,69 @@ impl CheckoutContext<'_> {
                 .unwrap(),
             0
         );
-        // Synthetic duplicate did not collect funds; record explicit safe cancellation.
-        post(self.app,self.staff,&format!("/v1/checkouts/{id}/cancel"),
-            &json!({"command_id":Uuid::new_v4(),"expected_version":1,"no_funds_collected":true,"reason":"Synthetic duplicate attempt had no funds collected"}),
-            StatusCode::OK).await;
+        let checkout = format!("/v1/checkouts/{id}");
+        let recovered = get(self.app, self.staff, &checkout, StatusCode::OK).await;
+        assert_eq!(
+            recovered["data"]["status"], "REVIEW",
+            "duplicate response can be lost before a separate review request"
+        );
+        assert_eq!(recovered["data"]["collection_allowed"], false);
+        assert_eq!(recovered["data"]["quote"], valid["data"]["quote"]);
+        assert!(recovered["data"]["payment_id"].is_null());
+        assert!(recovered["data"]["receipt_id"].is_null());
+        assert_eq!(next_number().await, before_number);
+        assert_eq!(
+            post(self.app, self.staff, &path, &start, StatusCode::OK).await["data"],
+            recovered["data"]
+        );
+        let retry = post(
+            self.app,
+            self.staff,
+            &format!("{checkout}/commit"),
+            &duplicate,
+            StatusCode::CONFLICT,
+        )
+        .await;
+        assert_eq!(retry["error"]["code"], "PAYMENT_REVIEW_REQUIRED");
+        let attempts: Vec<(String,)> =
+            sqlx::query_as("SELECT outcome FROM pos.payment_attempts WHERE checkout_id=$1")
+                .bind(id)
+                .fetch_all(self.admin)
+                .await
+                .unwrap();
+        assert_eq!(attempts, vec![("TRANSFER_REFERENCE_CONFLICT".to_owned(),)]);
+        let mut recollect = duplicate.clone();
+        recollect["command_id"] = json!(Uuid::new_v4());
+        recollect["expected_version"] = recovered["data"]["checkout_version"].clone();
+        recollect["tenders"][1]["reference"] = json!("Another QA reference");
+        post(
+            self.app,
+            self.staff,
+            &format!("{checkout}/commit"),
+            &recollect,
+            StatusCode::CONFLICT,
+        )
+        .await;
+        let cancel = json!({"command_id":Uuid::new_v4(),"expected_version":recovered["data"]["checkout_version"],
+            "no_funds_collected":true,"reason":"Synthetic duplicate attempt had no funds collected"});
+        post(
+            self.app,
+            self.staff,
+            &format!("{checkout}/cancel"),
+            &cancel,
+            StatusCode::FORBIDDEN,
+        )
+        .await;
+        post(
+            self.app,
+            self.owner,
+            &format!("{checkout}/cancel"),
+            &cancel,
+            StatusCode::OK,
+        )
+        .await;
         println!(
-            "PASS FIN02 server rounding, timezone precollection validation and durable manual transfer duplicate review"
+            "PASS FIN-02 server rounding, timezone validation, durable duplicate transfer REVIEW, safe replay and Owner resolution"
         );
     }
 
