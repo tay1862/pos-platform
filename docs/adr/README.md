@@ -31,4 +31,6 @@ The [CORE-04 catalog decision](core-04-catalog.md) records branch versions, effe
 
 The [OPS-01 ticket decision](ops-01-tickets.md) records short IDs, duplicate-name advisory guards, atomic round limits, safe stale-version appends, and Kitchen audience exclusion.
 
+The [FIN-01 money decision](fin-01-money.md) records JSON-safe integer LAK bounds, pure `u128` ratio rounding, largest-remainder + ascending-UUID allocations, exclusive/inclusive tax identities, and kip-conserving split/merge/settlement invariants.
+
 For any approved architecture change, record the ADR, update the Master Blueprint with the owner-approved change, and review task, contract and deployment impact together.

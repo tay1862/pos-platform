@@ -1933,6 +1933,7 @@ dependencies = [
  "base64 0.22.1",
  "email_address",
  "getrandom 0.4.4",
+ "pos-domain",
  "serde",
  "sha2",
  "tokio",
@@ -1944,6 +1945,11 @@ dependencies = [
 [[package]]
 name = "pos-domain"
 version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "uuid",
+]
 
 [[package]]
 name = "pos-infrastructure"
