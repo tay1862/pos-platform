@@ -234,3 +234,114 @@ fn optional_text(value: &mut Option<String>, maximum: usize) -> CatalogResult<()
     }
     Ok(())
 }
+
+/// Bounded atomic shared-product patch. Fields omitted are retained.
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct BulkProductPatch {
+    pub category_id: Option<Uuid>,
+    pub base_price_lak: Option<i64>,
+    pub archived: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branch_price: Option<BranchPrice>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub available: Option<bool>,
+}
+impl BulkProductPatch {
+    pub fn is_branch(&self) -> bool {
+        self.branch_price.is_some() || self.available.is_some()
+    }
+    fn is_shared(&self) -> bool {
+        self.category_id.is_some() || self.base_price_lak.is_some() || self.archived.is_some()
+    }
+}
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct BulkProductRow {
+    pub id: Uuid,
+    pub expected_version: i64,
+}
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct BulkProductUpdate {
+    pub command_id: Uuid,
+    pub rows: Vec<BulkProductRow>,
+    pub patch: BulkProductPatch,
+}
+impl BulkProductUpdate {
+    pub fn normalize(&mut self) -> CatalogResult<()> {
+        if self.command_id.is_nil()
+            || !(1..=50).contains(&self.rows.len())
+            || !distinct_ids(self.rows.iter().map(|row| row.id))
+            || self.rows.iter().any(|r| {
+                !((if self.patch.is_branch() { 0 } else { 1 })..MAX_LAK)
+                    .contains(&r.expected_version)
+            })
+            || self.patch.category_id.is_some_and(|id| id.is_nil())
+            || self
+                .patch
+                .base_price_lak
+                .is_some_and(|p| !(0..=MAX_LAK).contains(&p))
+            || self
+                .patch
+                .branch_price
+                .as_ref()
+                .and_then(BranchPrice::value)
+                .is_some_and(|p| !(0..=MAX_LAK).contains(&p))
+            || self.patch.is_branch() == self.patch.is_shared()
+        {
+            return Err(AuthError::InvalidRequest.into());
+        }
+        self.rows.sort_by_key(|row| row.id);
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod bulk_tests {
+    use super::*;
+    fn input(ids: Vec<Uuid>) -> BulkProductUpdate {
+        BulkProductUpdate {
+            command_id: Uuid::new_v4(),
+            rows: ids
+                .into_iter()
+                .map(|id| BulkProductRow {
+                    id,
+                    expected_version: 1,
+                })
+                .collect(),
+            patch: BulkProductPatch {
+                category_id: None,
+                base_price_lak: Some(1000),
+                archived: None,
+                branch_price: None,
+                available: None,
+            },
+        }
+    }
+    #[test]
+    fn bulk_selection_is_bounded_nonempty_unique_and_canonical() {
+        let first = Uuid::from_u128(1);
+        let second = Uuid::from_u128(2);
+        let mut valid = input(vec![second, first]);
+        valid.normalize().unwrap();
+        assert_eq!(valid.rows[0].id, first);
+        assert!(input(vec![first, first]).normalize().is_err());
+        assert!(input(vec![]).normalize().is_err());
+        assert!(input(vec![Uuid::nil()]).normalize().is_err());
+        assert!(
+            input((1..=51).map(Uuid::from_u128).collect())
+                .normalize()
+                .is_err()
+        );
+        valid.rows[0].expected_version = MAX_LAK;
+        assert!(valid.normalize().is_err());
+        let mut branch = input(vec![first]);
+        branch.patch.base_price_lak = None;
+        branch.patch.available = Some(false);
+        branch.rows[0].expected_version = 0;
+        assert!(branch.normalize().is_ok());
+        branch.patch.base_price_lak = Some(10);
+        assert!(branch.normalize().is_err());
+    }
+}
