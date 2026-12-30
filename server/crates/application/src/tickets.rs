@@ -249,6 +249,35 @@ pub struct BillRequestReceipt {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+pub struct VoidTicketInput {
+    pub command_id: Uuid,
+    pub expected_version: i64,
+    pub confirmed: bool,
+    pub reason: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct VoidTicketReceipt {
+    pub status: String,
+    pub ticket_id: Uuid,
+    pub ticket_status: String,
+    pub ticket_version: i64,
+    pub voided_unit_count: u64,
+    pub cancelled_job_count: usize,
+    pub event_cursor: i64,
+}
+
+/// Required explicit business reason; keep the same 400-character limit as approvals.
+pub fn normalize_void_reason(raw: &str) -> Result<String, AuthError> {
+    let value = raw.trim();
+    if !(1..=400).contains(&value.chars().count()) || value.chars().any(char::is_control) {
+        return Err(AuthError::InvalidRequest);
+    }
+    Ok(value.to_owned())
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct CreatePresetInput {
     pub command_id: Uuid,
     pub id: Uuid,

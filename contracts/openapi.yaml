@@ -1768,6 +1768,41 @@ paths:
           $ref: '#/components/responses/TicketError'
         '503':
           $ref: '#/components/responses/TicketError'
+  /v1/tickets/{id}/void:
+    post:
+      operationId: voidTicket
+      summary: Owner full void of unpaid OPEN ticket; explicit confirmation, reason, recent MFA
+      security:
+        - ownerWeb: []
+      parameters:
+        - $ref: '#/components/parameters/CatalogResourceId'
+        - $ref: '#/components/parameters/CatalogMutationOrigin'
+        - $ref: '#/components/parameters/ApprovalIdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/VoidTicketRequest'
+      responses:
+        '200':
+          description: Committed void receipt (or matching idempotent replay).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VoidTicketReceiptEnvelope'
+        '400':
+          $ref: '#/components/responses/TicketError'
+        '401':
+          $ref: '#/components/responses/TicketError'
+        '403':
+          $ref: '#/components/responses/TicketError'
+        '404':
+          $ref: '#/components/responses/TicketError'
+        '409':
+          $ref: '#/components/responses/TicketError'
+        '503':
+          $ref: '#/components/responses/TicketError'
   /v1/ticket-name-presets:
     get:
       operationId: listTicketNamePresets
@@ -2314,6 +2349,23 @@ components:
           maxItems: 50
           items:
             $ref: '#/components/schemas/OrderItemInput'
+    VoidTicketRequest:
+      type: object
+      additionalProperties: false
+      required: [command_id, expected_version, confirmed, reason]
+      properties:
+        command_id:
+          type: string
+          format: uuid
+        expected_version:
+          type: integer
+          minimum: 1
+        confirmed:
+          const: true
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 400
     BillRequest:
       type: object
       additionalProperties: false
@@ -2496,6 +2548,30 @@ components:
           type: integer
           minimum: 0
           maximum: 200
+        event_cursor:
+          type: integer
+          minimum: 1
+    VoidTicketReceipt:
+      type: object
+      additionalProperties: false
+      required: [status, ticket_id, ticket_status, ticket_version, voided_unit_count, cancelled_job_count, event_cursor]
+      properties:
+        status:
+          const: committed
+        ticket_id:
+          type: string
+          format: uuid
+        ticket_status:
+          const: VOIDED
+        ticket_version:
+          type: integer
+          minimum: 2
+        voided_unit_count:
+          type: integer
+          minimum: 0
+        cancelled_job_count:
+          type: integer
+          minimum: 0
         event_cursor:
           type: integer
           minimum: 1
@@ -2770,6 +2846,15 @@ components:
           format: uuid
         data:
           $ref: '#/components/schemas/TicketRoundReceipt'
+    VoidTicketReceiptEnvelope:
+      type: object
+      required: [data, request_id]
+      properties:
+        request_id:
+          type: string
+          format: uuid
+        data:
+          $ref: '#/components/schemas/VoidTicketReceipt'
     BillRequestReceiptEnvelope:
       type: object
       required: [data, request_id]

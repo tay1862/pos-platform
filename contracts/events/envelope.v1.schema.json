@@ -39,7 +39,7 @@
         "order_unit_id": { "type": "string", "format": "uuid" },
         "ticket_id": { "type": "string", "format": "uuid" },
         "station_id": { "type": "string", "format": "uuid" },
-        "status": { "enum": ["WAITING", "PREPARING", "READY", "SERVED"] }
+        "status": { "enum": ["WAITING", "PREPARING", "READY", "SERVED", "CANCELLED"] }
       }
     }
   },
@@ -187,8 +187,36 @@
       }
     },
     {
+      "if": { "properties": { "type": { "const": "ticket.voided" } }, "required": ["type"] },
+      "then": {
+        "properties": {
+          "audience": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["roles", "capability"],
+            "properties": {
+              "roles": { "const": ["OWNER", "STAFF"] },
+              "capability": { "const": "ticket.read_all" }
+            }
+          },
+          "payload": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["ticket_id", "short_id", "status", "voided_unit_count", "bill_requested"],
+            "properties": {
+              "ticket_id": { "type": "string", "format": "uuid" },
+              "short_id": { "type": "string", "pattern": "^#[0-9A-F]{4}$" },
+              "status": { "const": "VOIDED" },
+              "voided_unit_count": { "type": "integer", "minimum": 0 },
+              "bill_requested": { "const": false }
+            }
+          }
+        }
+      }
+    },
+    {
       "if": {
-        "properties": { "type": { "enum": ["production.created", "production.started", "production.ready", "production.served", "production.recalled"] } },
+        "properties": { "type": { "enum": ["production.created", "production.started", "production.ready", "production.served", "production.recalled", "production.cancelled"] } },
         "required": ["type"]
       },
       "then": {
@@ -200,7 +228,8 @@
           { "properties": { "type": { "const": "production.created" }, "payload": { "properties": { "status": { "const": "WAITING" } } } } },
           { "properties": { "type": { "enum": ["production.started", "production.recalled"] }, "payload": { "properties": { "status": { "const": "PREPARING" } } } } },
           { "properties": { "type": { "const": "production.ready" }, "payload": { "properties": { "status": { "const": "READY" } } } } },
-          { "properties": { "type": { "const": "production.served" }, "payload": { "properties": { "status": { "const": "SERVED" } } } } }
+          { "properties": { "type": { "const": "production.served" }, "payload": { "properties": { "status": { "const": "SERVED" } } } } },
+          { "properties": { "type": { "const": "production.cancelled" }, "payload": { "properties": { "status": { "const": "CANCELLED" } } } } }
         ]
       }
     },

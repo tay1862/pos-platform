@@ -1454,10 +1454,27 @@ async fn named_tickets_atomic_rounds_concurrency_rename_replay_and_scope() {
 
     // TKT-09: actual bill request, exact retry, role/store fences, conflicting
     // concurrent requests, and subsequent append invalidation.
+    // OPS-03 revokes the earlier Kitchen membership epoch. Use a fresh valid
+    // Kitchen session to prove the role denial rather than a stale-session 401.
+    let current_kitchen = Session::Native(
+        activate(&admin, &device, tenant, store_a, kitchen_member)
+            .await
+            .access
+            .expose_for_delivery()
+            .to_string(),
+    );
     let bill_path = format!("/v1/tickets/{colliding_id}/bill-request");
     let bill = json!({"command_id": Uuid::new_v4(), "expected_version": 1});
     expect_status(
-        send(&app, &kitchen, Method::POST, &bill_path, Some(&bill), None).await,
+        send(
+            &app,
+            &current_kitchen,
+            Method::POST,
+            &bill_path,
+            Some(&bill),
+            None,
+        )
+        .await,
         StatusCode::FORBIDDEN,
     );
     expect_status(
@@ -1617,6 +1634,154 @@ async fn named_tickets_atomic_rounds_concurrency_rename_replay_and_scope() {
     assert_eq!(current["data"]["version"], 3);
     println!(
         "PASS TKT-09 bill flag, same-version race, exact replay, audience, append invalidation"
+    );
+    // TKT-08: Owner full void preserves served job history and cancels outstanding jobs.
+    let void_id = Uuid::new_v4();
+    let create = json!({
+        "command_id": Uuid::new_v4(), "ticket_id": void_id,
+        "name": "Synthetic void flow", "catalog_version": catalog["data"]["catalog_version"],
+        "items": [
+            {"product_id": wings, "quantity": 3, "expected_unit_price_lak": 42000,
+             "expected_route_version": catalog["data"]["routing_version"], "modifier_option_ids": [mod_extra]},
+            {"product_id": counter, "quantity": 1, "expected_unit_price_lak": 10000,
+             "expected_route_version": catalog["data"]["routing_version"], "modifier_option_ids": []}
+        ]
+    });
+    expect_status(
+        send(
+            &app,
+            &staff_a,
+            Method::POST,
+            "/v1/tickets",
+            Some(&create),
+            None,
+        )
+        .await,
+        StatusCode::CREATED,
+    );
+    let job_ids: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT j.id FROM pos.production_jobs j JOIN pos.order_units u
+         ON (u.tenant_id,u.store_id,u.id)=(j.tenant_id,j.store_id,j.order_unit_id)
+         WHERE (u.tenant_id,u.store_id,u.current_ticket_id)=($1,$2,$3) ORDER BY j.id",
+    )
+    .bind(tenant)
+    .bind(store_a)
+    .bind(void_id)
+    .fetch_all(&admin)
+    .await
+    .unwrap();
+    assert_eq!(job_ids.len(), 3);
+    for (job, version, action) in [
+        (job_ids[0], 1, "start"),
+        (job_ids[0], 2, "ready"),
+        (job_ids[0], 3, "served"),
+        (job_ids[1], 1, "start"),
+    ] {
+        let job_command = json!({"command_id": Uuid::new_v4(), "expected_version": version});
+        expect_status(
+            send(
+                &app,
+                &owner,
+                Method::POST,
+                &format!("/v1/jobs/{job}/{action}"),
+                Some(&job_command),
+                None,
+            )
+            .await,
+            StatusCode::OK,
+        );
+    }
+    let path = format!("/v1/tickets/{void_id}/void");
+    let payload = json!({"command_id": Uuid::new_v4(), "expected_version": 1, "confirmed": true, "reason": " ຍົກເລີກ QA "});
+    expect_status(
+        send(&app, &staff_a, Method::POST, &path, Some(&payload), None).await,
+        StatusCode::FORBIDDEN,
+    );
+    expect_status(
+        send(
+            &app,
+            &owner_no_origin,
+            Method::POST,
+            &path,
+            Some(&payload),
+            None,
+        )
+        .await,
+        StatusCode::UNAUTHORIZED,
+    );
+    let unconfirmed = json!({"command_id": Uuid::new_v4(), "expected_version": 1, "confirmed": false, "reason": "QA"});
+    expect_status(
+        send(&app, &owner, Method::POST, &path, Some(&unconfirmed), None).await,
+        StatusCode::BAD_REQUEST,
+    );
+    let stale = json!({"command_id": Uuid::new_v4(), "expected_version": 2, "confirmed": true, "reason": "QA"});
+    expect_status(
+        send(&app, &owner, Method::POST, &path, Some(&stale), None).await,
+        StatusCode::CONFLICT,
+    );
+    let voided = expect_status(
+        send(&app, &owner, Method::POST, &path, Some(&payload), None).await,
+        StatusCode::OK,
+    );
+    assert_eq!(voided["data"]["ticket_status"], "VOIDED");
+    assert_eq!(voided["data"]["voided_unit_count"], 4);
+    assert_eq!(voided["data"]["cancelled_job_count"], 2);
+    let replayed = expect_status(
+        send(&app, &owner, Method::POST, &path, Some(&payload), None).await,
+        StatusCode::OK,
+    );
+    assert_eq!(replayed["data"], voided["data"]);
+    let states: Vec<(Uuid, String, i64)> = sqlx::query_as(
+        "SELECT id,status,version FROM pos.production_jobs WHERE id=ANY($1) ORDER BY id",
+    )
+    .bind(&job_ids)
+    .fetch_all(&admin)
+    .await
+    .unwrap();
+    assert_eq!(
+        states,
+        vec![
+            (job_ids[0], "SERVED".to_owned(), 4),
+            (job_ids[1], "CANCELLED".to_owned(), 3),
+            (job_ids[2], "CANCELLED".to_owned(), 2)
+        ]
+    );
+    let units: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM pos.order_units WHERE (tenant_id,store_id,current_ticket_id)=($1,$2,$3)
+         AND voided_at IS NOT NULL AND void_reason='ຍົກເລີກ QA'"
+    ).bind(tenant).bind(store_a).bind(void_id).fetch_one(&admin).await.unwrap();
+    assert_eq!(units, 4);
+    let payments: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM pos.payments WHERE (tenant_id,store_id,ticket_id)=($1,$2,$3)",
+    )
+    .bind(tenant)
+    .bind(store_a)
+    .bind(void_id)
+    .fetch_one(&admin)
+    .await
+    .unwrap();
+    assert_eq!(payments, 0);
+    let cancellation_events: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM pos.production_events WHERE job_id=ANY($1) AND to_status='CANCELLED' AND reason='ຍົກເລີກ QA'"
+    ).bind(&job_ids).fetch_one(&admin).await.unwrap();
+    assert_eq!(cancellation_events, 2);
+    let detail = expect_status(
+        send(
+            &app,
+            &owner,
+            Method::GET,
+            &format!("/v1/tickets/{void_id}"),
+            None,
+            None,
+        )
+        .await,
+        StatusCode::OK,
+    );
+    assert_eq!(detail["data"]["status"], "VOIDED");
+    assert_eq!(detail["data"]["active_unit_count"], 0);
+    assert_eq!(detail["data"]["gross_total_lak"], 0);
+    println!(
+        "PASS TKT-08 confirmed Owner void, retained served history, two cancelled jobs, stable units, no money"
     );
 }
 

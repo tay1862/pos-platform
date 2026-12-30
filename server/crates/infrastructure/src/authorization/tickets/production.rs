@@ -317,6 +317,64 @@ impl StoreAuthorization<'_> {
         Ok(receipt)
     }
 
+    /// Lock the ticket's job rows in the same order as production transitions.
+    /// Served and cancelled jobs remain immutable operational history.
+    pub(super) async fn cancel_ticket_jobs(
+        &mut self,
+        ticket_id: Uuid,
+        reason: &str,
+    ) -> TicketResult<Vec<StreamEvent>> {
+        let locked: Vec<(Uuid, String, i64)> = sqlx::query_as(
+            "SELECT j.id,j.status,j.version
+             FROM pos.production_jobs j
+             JOIN pos.order_units u ON (u.tenant_id,u.store_id,u.id) = (j.tenant_id,j.store_id,j.order_unit_id)
+             WHERE (u.tenant_id,u.store_id,u.current_ticket_id) = ($1,$2,$3)
+             ORDER BY j.id FOR UPDATE OF j",
+        )
+        .bind(self.actor.tenant_id).bind(self.actor.store_id).bind(ticket_id)
+        .fetch_all(self.tx.as_mut()).await.map_err(unavailable)?;
+        let mut ids = Vec::new();
+        for (id, status, version) in locked {
+            if matches!(status.as_str(), "WAITING" | "PREPARING" | "READY") {
+                if !(1..super::MAX_LAK).contains(&version) {
+                    return Err(AuthError::InvalidRequest.into());
+                }
+                ids.push(id);
+            }
+        }
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let changed: Vec<JobRow> = sqlx::query_as(
+            "WITH previous AS MATERIALIZED (
+                SELECT id,status FROM pos.production_jobs
+                WHERE (tenant_id,store_id) = ($1,$2) AND id = ANY($3::uuid[])
+             ), changed AS (
+                UPDATE pos.production_jobs j SET status = 'CANCELLED', version = j.version + 1
+                FROM previous p WHERE (j.tenant_id,j.store_id,j.id) = ($1,$2,p.id)
+                RETURNING j.id,j.order_unit_id,j.station_id,j.status,j.version,p.status AS from_status
+             ), recorded AS (
+                INSERT INTO pos.production_events
+                  (tenant_id,store_id,id,job_id,from_status,to_status,actor_id,reason)
+                SELECT $1,$2,gen_random_uuid(),id,from_status,status,$4,$5 FROM changed
+             )
+             SELECT c.id,c.order_unit_id,c.station_id,c.status,c.version,u.current_ticket_id
+             FROM changed c JOIN pos.order_units u ON (u.tenant_id,u.store_id,u.id) = ($1,$2,c.order_unit_id)
+             ORDER BY c.id",
+        )
+        .bind(self.actor.tenant_id).bind(self.actor.store_id).bind(&ids)
+        .bind(self.actor.membership_id).bind(reason)
+        .fetch_all(self.tx.as_mut()).await.map_err(unavailable)?;
+        if changed.len() != ids.len() {
+            return Err(AuthError::Unavailable.into());
+        }
+        Ok(changed
+            .into_iter()
+            .map(changed_job)
+            .map(|(job, ticket)| job.stream_event("production.cancelled", ticket))
+            .collect())
+    }
+
     pub(super) async fn notify_production_label(
         &mut self,
         ticket_id: Uuid,

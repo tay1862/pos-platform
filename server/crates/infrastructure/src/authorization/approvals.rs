@@ -340,6 +340,18 @@ impl StoreAuthorization<'_> {
         Ok(can_start && can_wait)
     }
 
+    pub(super) async fn require_recent_owner_for_ticket(
+        &mut self,
+    ) -> std::result::Result<(), AuthError> {
+        self.lock_current_owner()
+            .await
+            .map(|_| ())
+            .map_err(|error| match error {
+                ApprovalError::Auth(auth) => auth,
+                _ => AuthError::Unavailable,
+            })
+    }
+
     async fn lock_current_owner(&mut self) -> Result<(i64, i64)> {
         if self.owner_guard.is_none() {
             let authority = self

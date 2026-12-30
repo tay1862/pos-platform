@@ -125,6 +125,17 @@ def check_contracts(openapi):
             "name": "VIP",
         },
     }
+    ticket_voided = {
+        **ticket_renamed,
+        "type": "ticket.voided",
+        "payload": {
+            "ticket_id": ticket_created["payload"]["ticket_id"],
+            "short_id": "#A3FC",
+            "status": "VOIDED",
+            "voided_unit_count": 2,
+            "bill_requested": False,
+        },
+    }
     station_id = "39f2b60f-8aae-4d72-8406-47595b6b57a8"
     station_audience = {
         "roles": ["OWNER", "STAFF", "KITCHEN"],
@@ -145,6 +156,11 @@ def check_contracts(openapi):
             "status": "READY",
         },
     }
+    production_cancelled = {
+        **production,
+        "type": "production.cancelled",
+        "payload": {**production["payload"], "status": "CANCELLED"},
+    }
     label = {
         **ticket_renamed,
         "type": "production.ticket_label_changed",
@@ -158,7 +174,7 @@ def check_contracts(openapi):
         "audience": station_audience,
         "payload": {"station_id": station_id, "change": "members_updated"},
     }
-    fixtures = (ticket_created, ticket_updated, ticket_renamed, bill_requested, production, label, station)
+    fixtures = (ticket_created, ticket_updated, ticket_renamed, bill_requested, production, label, station, ticket_voided, production_cancelled)
     for valid in fixtures:
         validator.validate(valid)
     invalid_fixtures = (
@@ -177,6 +193,10 @@ def check_contracts(openapi):
         {**bill_requested, "audience": {"roles": ["KITCHEN"], "capability": "ticket.read_all"}},
         {**ticket_renamed, "audience": {"roles": ["OWNER", "KITCHEN"], "capability": "ticket.read_all"}},
         {**ticket_renamed, "payload": {**ticket_renamed["payload"], "ticket_total_lak": 90000}},
+        {**ticket_voided, "payload": {**ticket_voided["payload"], "status": "CLOSED"}},
+        {**ticket_voided, "audience": station_audience},
+        {**production_cancelled, "payload": {**production_cancelled["payload"], "status": "SERVED"}},
+        {**production_cancelled, "payload": {**production_cancelled["payload"], "reason": "financial note"}},
         {**production, "audience": ticket_audience},
         {**production, "payload": {**production["payload"], "status": "WAITING"}},
         {**production, "payload": {**production["payload"], "price_lak": 1000}},

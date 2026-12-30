@@ -16,7 +16,7 @@ use pos_application::{
     tickets::{
         AppendRoundInput, BillRequestInput, CreatePresetInput, CreateTicketInput,
         DuplicateTicketConflict, RenameTicketInput, TicketError, TicketStatusFilter,
-        UpdatePresetInput,
+        UpdatePresetInput, VoidTicketInput,
     },
 };
 use pos_infrastructure::{
@@ -66,6 +66,7 @@ pub fn routes(
         .route("/v1/tickets/{id}/rounds", post(append_round))
         .route("/v1/tickets/{id}/rename", post(rename_ticket))
         .route("/v1/tickets/{id}/bill-request", post(request_bill))
+        .route("/v1/tickets/{id}/void", post(void_ticket))
         .route(
             "/v1/ticket-name-presets",
             get(list_presets).post(create_preset),
@@ -244,6 +245,31 @@ async fn request_bill(
         Some(owner) => Some(owner.lock().await?),
         None => None,
     };
+    scope.commit().await?;
+    Ok(success(StatusCode::OK, request_id, receipt))
+}
+
+async fn void_ticket(
+    State(state): State<Routes>,
+    headers: HeaderMap,
+    path: Result<Path<Uuid>, PathRejection>,
+    input: Result<Json<VoidTicketInput>, JsonRejection>,
+) -> Result<Response, Failure> {
+    // Native Staff and Kitchen have no authority for a full void.
+    let actor = if let Some(access) = cookie(&headers, SESSION_COOKIE)? {
+        let owner = state.owner.as_ref().ok_or(AuthError::Rejected)?;
+        check_origin(&headers, owner, true)?;
+        StoreActor::from_recent_owner(owner.recent_store_owner(access).await?)?
+    } else {
+        state.read_actor(&headers).await?;
+        return Err(AuthError::Forbidden.into());
+    };
+    let Path(ticket_id) = path.map_err(|_| AuthError::InvalidRequest)?;
+    let Json(input) = input.map_err(|_| AuthError::InvalidRequest)?;
+    check_command_id(&headers, input.command_id)?;
+    let request_id = Uuid::new_v4();
+    let mut scope = state.auth.begin(actor).await?;
+    let receipt = scope.void_ticket(ticket_id, input, request_id).await?;
     scope.commit().await?;
     Ok(success(StatusCode::OK, request_id, receipt))
 }
