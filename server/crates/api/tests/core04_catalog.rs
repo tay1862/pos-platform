@@ -345,8 +345,32 @@ async fn owner_catalog_commands_conflict_replay_scope_and_availability_controls(
         "options":[{"id":option,"name":"Extra ice","price_delta_lak":1500,"active":true}]
     });
     let tax_data = json!({
-        "name":"Synthetic tax V2", "rate_bps":700, "inclusive":false, "rounding_policy":"fixture_policy"
+        "name":"Synthetic tax V2", "rate_bps":700, "inclusive":false, "rounding_policy":"group_half_up"
     });
+    // Catalog and the reviewed FIN-01 representation must agree before
+    // creating any configuration or committed future sales snapshot.
+    for (rate, policy) in [
+        (-1, "half_up"),
+        (10001, "half_up"),
+        (700, "unapproved_custom_policy"),
+    ] {
+        let invalid = create(
+            Uuid::new_v4(),
+            json!({"name":"Rejected synthetic tax","rate_bps":rate,
+            "inclusive":false,"rounding_policy":policy}),
+        );
+        expect_status(
+            catalog_request(
+                &app,
+                &owner,
+                Method::POST,
+                "/v1/tax-profiles",
+                Some(&invalid),
+            )
+            .await,
+            StatusCode::UNPROCESSABLE_ENTITY,
+        );
+    }
     let product_data = json!({
         "name":"Synthetic drink","sku":"  QA-DRINK  ","category_id":category,
         "barcode":null,"image_key":null,"base_price_lak":19000,"tax_profile_id":tax,
@@ -618,7 +642,7 @@ async fn owner_catalog_commands_conflict_replay_scope_and_availability_controls(
     let revised_tax = edit(
         1,
         json!({
-            "name":"Synthetic revised tax","rate_bps":800,"inclusive":true,"rounding_policy":"fixture_new"
+            "name":"Synthetic revised tax","rate_bps":800,"inclusive":true,"rounding_policy":"unit_half_even"
         }),
     );
     expect_status(
@@ -873,6 +897,31 @@ async fn authorized_sales_catalog_and_historical_price_snapshot() {
     assert_eq!(line.modifiers[0].option.price_delta_lak, 2_000);
     assert_eq!(line.tax_profile.as_ref().unwrap().rate_bps, 700);
     assert_eq!(line.tax_profile.as_ref().unwrap().version, 1);
+    // Historical unsupported catalog profiles cannot produce new order snapshots.
+    // The read model remains inspectable for explicit owner remediation.
+    let mut retained: SalesCatalog =
+        serde_json::from_value(serde_json::to_value(&a).unwrap()).unwrap();
+    let profile = retained
+        .tax_profiles
+        .iter_mut()
+        .find(|profile| profile.id == fixture(617))
+        .unwrap();
+    profile.rounding_policy = "unsupported_legacy".to_owned();
+    assert!(matches!(
+        retained.resolve(retained.catalog_version, &item),
+        Err(CatalogError::CatalogRuleViolation)
+    ));
+    let profile = retained
+        .tax_profiles
+        .iter_mut()
+        .find(|profile| profile.id == fixture(617))
+        .unwrap();
+    profile.rounding_policy = "group_half_up".to_owned();
+    profile.rate_bps = 10001;
+    assert!(matches!(
+        retained.resolve(retained.catalog_version, &item),
+        Err(CatalogError::CatalogRuleViolation)
+    ));
     item.modifier_option_ids = vec![];
     assert!(matches!(
         scope.resolve_sale_item(a.catalog_version, &item).await,

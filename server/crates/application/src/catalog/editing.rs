@@ -5,7 +5,11 @@ use std::collections::HashSet;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::{authentication::AuthError, authorization::Capability};
+use crate::{
+    authentication::AuthError,
+    authorization::Capability,
+    finance::{BasisPoints, parse_rounding_policy},
+};
 
 use super::{CatalogError, CatalogResult, MAX_LAK};
 
@@ -157,7 +161,9 @@ impl CatalogChange {
             Self::Tax(tax) => {
                 text(&mut tax.name, 120)?;
                 text(&mut tax.rounding_policy, 80)?;
-                if tax.rate_bps < 0 {
+                if BasisPoints::try_from_i32(tax.rate_bps).is_err()
+                    || parse_rounding_policy(&tax.rounding_policy).is_err()
+                {
                     return Err(CatalogError::CatalogRuleViolation);
                 }
             }

@@ -173,6 +173,22 @@ impl StoreAuthorization<'_> {
         expected: i64,
         data: ProductInput,
     ) -> CatalogResult<i64> {
+        if let Some(profile) = data.tax_profile_id {
+            let row: Option<(i64, i32, bool, String)> = sqlx::query_as(
+                "SELECT version,rate_bps,inclusive,rounding_policy FROM pos.tax_profiles
+                 WHERE (tenant_id,id)=($1,$2) FOR SHARE",
+            )
+            .bind(self.actor.tenant_id)
+            .bind(profile)
+            .fetch_optional(self.tx.as_mut())
+            .await
+            .map_err(unavailable)?;
+            let (version, rate, inclusive, rounding) = row.ok_or(CatalogError::NotFound)?;
+            pos_application::finance::TaxPolicySnapshot::from_catalog_fields(
+                profile, version, rate, inclusive, &rounding,
+            )
+            .map_err(|_| CatalogError::CatalogRuleViolation)?;
+        }
         let version: Option<i64> = sqlx::query_scalar(
             "WITH created AS (
                  INSERT INTO pos.products (tenant_id,id,category_id,name,normalized_sku,barcode,

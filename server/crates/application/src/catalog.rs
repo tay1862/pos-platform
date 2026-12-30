@@ -208,6 +208,13 @@ impl SalesCatalog {
                     .ok_or(AuthError::Unavailable)
             })
             .transpose()?;
+        // A historical or legacy profile that FIN-01 cannot interpret must never
+        // become another committed order snapshot. The owner can fix current
+        // catalog configuration without rewriting immutable prior order lines.
+        if let Some(profile) = &tax_profile {
+            crate::finance::tax_policy_from_profile(profile)
+                .map_err(|_| CatalogError::CatalogRuleViolation)?;
+        }
         Ok(CatalogLine {
             product_id: product.id,
             product_name: product.name.clone(),
