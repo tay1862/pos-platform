@@ -2393,12 +2393,21 @@ async fn named_tickets_atomic_rounds_concurrency_rename_replay_and_scope() {
     } else {
         &two.1
     };
+    // OPS-03 invalidated the original Kitchen session. A fresh activation
+    // demonstrates FIN-02 finance denial for a current Kitchen identity.
+    let checkout_kitchen = Session::Native(
+        activate(&admin, &device, tenant, store_a, kitchen_member)
+            .await
+            .access
+            .expose_for_delivery()
+            .to_string(),
+    );
     checkout::exercise(checkout::Fixture {
         app: &app,
         admin: &admin,
         device: &device,
         owner: &owner,
-        kitchen: &kitchen,
+        kitchen: &checkout_kitchen,
         ticket: source_id,
         split: &split_winner["data"],
         append: &append,

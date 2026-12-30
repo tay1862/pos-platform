@@ -16,3 +16,9 @@ Migration 027 adds scoped register/shift and checkout version fields, freezes th
 ## Validation
 
 Pending final locally executed and hosted evidence.
+
+### Local actual validation — author checkpoint plus fixture corrections
+
+Pinned Rust 1.101.0: format, strict workspace Clippy all targets and locked ordinary tests passed (36 ordinary, 14 service-dependent ignored in ordinary run). Original checkpoint c5a3de8ad3af5de3b98705b8939d29da5b383713 failed the native operations driver and hosted server job: test passed an already revoked Kitchen token and expected 403 rather than the actual 401. Fresh Kitchen activation exercises real current-role denial. Next run passed mixed settlement/rollback and hit the fixture's expected HTTP 200 on create-ticket, whose existing contract returns 201; corrected the assertion, not the product API.
+
+On a separate fresh pinned PostgreSQL 17.12 cluster with SQLx CLI 0.9.1, `python3 tests/integration/ops01_tickets_postgres.py` passed 1/1, including previous OPS01/02/03, FIN-02 conserved quote, scope, exact review and replay, atomic rollback, mixed tender ledger and receipt, print failure isolation, concurrent append/checkout, safe explicit expiry, insufficient tender rejection, exact cash and unrouted receipt intent, and explicitly Owner-authorized zero total without fake tender. These fixture corrections do not change runtime code. Exact-head hosted CI and independent review remain required. No live data, payments or deployment.

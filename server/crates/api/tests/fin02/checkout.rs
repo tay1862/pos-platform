@@ -342,7 +342,14 @@ impl CheckoutContext<'_> {
         let mut input = self.counter_round(price).await;
         input["ticket_id"] = json!(id);
         input["name"] = json!(name);
-        post(self.app, self.staff, "/v1/tickets", &input, StatusCode::OK).await;
+        post(
+            self.app,
+            self.staff,
+            "/v1/tickets",
+            &input,
+            StatusCode::CREATED,
+        )
+        .await;
         id
     }
 
