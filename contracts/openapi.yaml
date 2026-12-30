@@ -2557,7 +2557,13 @@ components:
       additionalProperties: false
       required: [policy, reason]
       properties:
-        policy: { $ref: '#/components/schemas/CheckoutDiscountPolicy' }
+        policy:
+          allOf:
+            - $ref: '#/components/schemas/CheckoutDiscountPolicy'
+            - if:
+                properties: {kind: {const: percent}}
+              then:
+                properties: {rounding: {const: half_up, description: Current synthetic server policy.}}
         reason: { type: string, minLength: 1, maxLength: 240 }
     AppliedCheckoutDiscount:
       type: object
@@ -2655,13 +2661,16 @@ components:
         request_id: { type: string, format: uuid }
         data:
           type: object
-          required: [checkout_id, ticket_id, checkout_version, ticket_version, status, expires_at, register_id, shift_id, quote, payment_id, receipt_id]
+          required: [checkout_id, ticket_id, checkout_version, ticket_version, status, expires_at, register_id, shift_id, quote, payment_id, receipt_id, collection_allowed]
           properties:
             checkout_id: { type: string, format: uuid }
             ticket_id: { type: string, format: uuid }
             checkout_version: { type: integer, minimum: 1 }
             ticket_version: { type: integer, minimum: 1 }
             status: { enum: [ACTIVE, REVIEW, CANCELLED, EXPIRED, COMMITTED] }
+            collection_allowed:
+              type: boolean
+              description: Current server decision; false for expired, review or terminal state. Never collect when false.
             expires_at: { type: string, format: date-time }
             register_id: { type: string, format: uuid }
             shift_id: { type: string, format: uuid }

@@ -286,6 +286,11 @@ pub(super) async fn exercise(f: Fixture<'_>) {
     let receipt = get(app, &staff, &receipt_path, StatusCode::OK).await;
     get(app, &other, &receipt_path, StatusCode::NOT_FOUND).await;
     assert_eq!(receipt["data"]["quote"], frozen["data"]["quote"]);
+    let replay_create = post(app, &staff, &start_path, &start, StatusCode::OK).await;
+    assert_eq!(replay_create["data"]["status"], "COMMITTED");
+    assert_eq!(replay_create["data"]["collection_allowed"], false);
+    assert_eq!(replay_create["data"]["receipt_id"], json!(receipt_id));
+
     assert_eq!(receipt["data"]["settlement"]["change_lak"], 100);
     assert_eq!(receipt["data"]["settlement"]["transfer_applied_lak"], 1000);
     let amounts: (i64,i64,i64,i64,i64) = sqlx::query_as(
@@ -365,6 +370,7 @@ pub(super) async fn exercise(f: Fixture<'_>) {
     context.expire_cancel_and_pay().await;
     context.capped_discount_cancel().await;
     context.discounted_sales().await;
+    context.precollection_guards().await;
     context.authorize_free_sale().await;
     context.staff_discount_limit().await;
 }
@@ -380,6 +386,98 @@ struct CheckoutContext<'a> {
 }
 
 impl CheckoutContext<'_> {
+    async fn precollection_guards(&self) {
+        sqlx::query("UPDATE pos.products SET base_price=10000,version=version+1 WHERE (tenant_id,id)=($1,$2)")
+            .bind(fixture(901)).bind(fixture(920)).execute(self.admin).await.unwrap();
+        let ticket = self.ticket("QA guarded payment", 10_000).await;
+        let path = format!("/v1/tickets/{ticket}/checkout");
+        let id = Uuid::new_v4();
+        let mut invalid = self.request(id, 1);
+        invalid["discount"] = json!({"policy":{"kind":"percent","rate_bps":1000,"rounding":"floor"},"reason":"Synthetic unsupported policy"});
+        post(
+            self.app,
+            self.owner,
+            &path,
+            &invalid,
+            StatusCode::UNPROCESSABLE_ENTITY,
+        )
+        .await;
+        // Configuration guard rejects invalid values; defense-in-depth quote
+        // check also rejects a retained invalid fixture before collection.
+        assert!(
+            sqlx::query("UPDATE pos.stores SET timezone='Invalid/QA' WHERE (tenant_id,id)=($1,$2)")
+                .bind(fixture(901))
+                .bind(fixture(903))
+                .execute(self.admin)
+                .await
+                .is_err()
+        );
+        sqlx::query("ALTER TABLE pos.stores DISABLE TRIGGER store_business_timezone_guard")
+            .execute(self.admin)
+            .await
+            .unwrap();
+        sqlx::query("UPDATE pos.stores SET timezone='Invalid/QA' WHERE (tenant_id,id)=($1,$2)")
+            .bind(fixture(901))
+            .bind(fixture(903))
+            .execute(self.admin)
+            .await
+            .unwrap();
+        post(
+            self.app,
+            self.staff,
+            &path,
+            &self.request(id, 1),
+            StatusCode::UNPROCESSABLE_ENTITY,
+        )
+        .await;
+        sqlx::query("UPDATE pos.stores SET timezone='Asia/Vientiane' WHERE (tenant_id,id)=($1,$2)")
+            .bind(fixture(901))
+            .bind(fixture(903))
+            .execute(self.admin)
+            .await
+            .unwrap();
+        sqlx::query("ALTER TABLE pos.stores ENABLE TRIGGER store_business_timezone_guard")
+            .execute(self.admin)
+            .await
+            .unwrap();
+        let valid = post(
+            self.app,
+            self.staff,
+            &path,
+            &self.request(id, 1),
+            StatusCode::OK,
+        )
+        .await;
+        assert_eq!(valid["data"]["collection_allowed"], true);
+        let duplicate = json!({"command_id":Uuid::new_v4(),"expected_version":1,"confirmed":true,
+          "tenders":[{"method":"TRANSFER","tender_id":Uuid::new_v4(),"applied_lak":10_000,"received_lak":10_000,
+            "verified":true,"reference":"  qa BANK reference  "}]});
+        let rejected = post(
+            self.app,
+            self.staff,
+            &format!("/v1/checkouts/{id}/commit"),
+            &duplicate,
+            StatusCode::CONFLICT,
+        )
+        .await;
+        assert_eq!(rejected["error"]["code"], "PAYMENT_REVIEW_REQUIRED");
+        assert_eq!(
+            sqlx::query_scalar::<_, i64>("SELECT count(*) FROM pos.payments WHERE checkout_id=$1")
+                .bind(id)
+                .fetch_one(self.admin)
+                .await
+                .unwrap(),
+            0
+        );
+        // Synthetic duplicate did not collect funds; record explicit safe cancellation.
+        post(self.app,self.staff,&format!("/v1/checkouts/{id}/cancel"),
+            &json!({"command_id":Uuid::new_v4(),"expected_version":1,"no_funds_collected":true,"reason":"Synthetic duplicate attempt had no funds collected"}),
+            StatusCode::OK).await;
+        println!(
+            "PASS FIN02 server rounding, timezone precollection validation and durable manual transfer duplicate review"
+        );
+    }
+
     async fn counter_round(&self, price: i64) -> Value {
         let catalog = get(self.app, self.staff, "/v1/catalog/snapshot", StatusCode::OK).await;
         json!({"command_id":Uuid::new_v4(),"catalog_version":catalog["data"]["catalog_version"],

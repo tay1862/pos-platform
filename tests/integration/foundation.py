@@ -73,11 +73,12 @@ def check_contracts(openapi):
         {**fixed, "policy": {"kind": "fixed", "amount_lak": -1}},
         {**percent, "policy": {"kind": "percent", "rate_bps": 10001, "rounding": "half_up"}},
         {**percent, "policy": {"kind": "percent", "rate_bps": 1000}},
+        {**percent, "policy": {"kind": "percent", "rate_bps": 1000, "rounding": "floor"}},
         {**fixed, "reason": ""},
     ):
         if create.is_valid({**base, "discount": invalid}):
             raise AssertionError("The checkout contract accepted an invalid discount")
-    print("PASS FIN-02 OpenAPI fixed/percent checkout discount and 4 invalid variants", flush=True)
+    print("PASS FIN-02 OpenAPI fixed/percent checkout discount and 5 invalid variants", flush=True)
 
     schema = json.loads(EVENT_FILE.read_text())
     Draft202012Validator.check_schema(schema)

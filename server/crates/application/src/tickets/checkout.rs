@@ -152,6 +152,9 @@ pub struct CheckoutView {
     pub ticket_version: i64,
     pub status: String,
     pub expires_at: String,
+    /// Current server decision; old persisted command views fail closed.
+    #[serde(default)]
+    pub collection_allowed: bool,
     pub register_id: Uuid,
     pub shift_id: Uuid,
     pub quote: TicketFinancialQuote,
