@@ -111,6 +111,54 @@ def verify_catalog_amount_bounds(migrations):
     print("PASS retained unsafe catalog price blocks migration without altering data and all catalog money columns reject unsafe values", flush=True)
 
 
+def verify_product_scope_equivalence(db, unchanged_write_check):
+    # Compare actual scoped runtime read results with the original verified
+    # predicate on the same disposable rows and normal fixture role contexts.
+    # This does not grant access, change a role, or use any real data.
+    core.value(db, """SELECT with_check FROM pg_policies
+        WHERE schemaname='pos' AND tablename='products' AND policyname='scoped_access';""",
+        unchanged_write_check)
+    aggregate = """SELECT coalesce(string_agg(tenant_id::text||':'||id::text,
+        ',' ORDER BY tenant_id,id),'') FROM pos.products"""
+
+    # A normal retained inactive Staff fixture has a store assignment but
+    # no current authority. Preserve it as synthetic data for this regression.
+    inactive_user, inactive_member = map(core.id_, (679, 680))
+    core.sql(db, f"""INSERT INTO pos.users(id,status) VALUES({inactive_user},'ACTIVE');
+        INSERT INTO pos.memberships(tenant_id,id,user_id,role,display_name,status)
+          VALUES({core.id_(601)},{inactive_member},{inactive_user},'STAFF','QA inactive','INACTIVE');
+        INSERT INTO pos.store_memberships(tenant_id,store_id,membership_id)
+          VALUES({core.id_(601)},{core.id_(603)},{inactive_member});""")
+    def compare(context, expect_empty=False):
+        original = core.scoped(db, aggregate +
+            " WHERE pos_private.can_access(tenant_id,NULL::uuid,false)",
+            user=core.ADMIN, context=context)
+        actual = core.scoped(db, aggregate, user=core.APP, context=context)
+        assert actual == original, "Current product policy differs from original scope predicate"
+        if expect_empty:
+            assert actual == "", "Inactive or absent context should not return products"
+    compare("BEGIN;", expect_empty=True)
+    for tenant, store, member, user in (
+        (601, 603, 611, 610),  # Owner selected first store
+        (601, 604, 611, 610),  # Owner selected second store
+        (601, 603, 607, 606),  # Staff
+        (601, 604, 607, 606),  # Staff's assigned second store
+        (601, 603, 609, 608),  # Kitchen
+        (601, None, 611, 610), # Owner before a branch is selected
+        (601, None, 607, 606), # Staff before selection
+        (601, 603, 680, 679),  # Inactive retained Staff assignment
+    ):
+        selected = core.id_(store) if store is not None else "''"
+        context = (f"BEGIN; SET LOCAL app.tenant_id={core.id_(tenant)};"
+                   f"SET LOCAL app.store_id={selected};"
+                   f"SET LOCAL app.membership_id={core.id_(member)};"
+                   f"SET LOCAL app.user_id={core.id_(user)};")
+        compare(context, expect_empty=(member in (680,) or (store is None and member==607)))
+    print("PASS current product read policy equals original verified scope "
+          "predicate across normal synthetic role/store/absent/inactive contexts; write check unchanged",
+          flush=True)
+
+
 def verify_current_schema_restore(source, restored, migrations, media_audit):
     # All contents are synthetic. Keep the logical dump only in memory in
     # this dedicated cluster and restore into the separately created empty DB.
@@ -176,6 +224,8 @@ def main():
         setup_catalog(core.UPGRADE, 601, "catalog-read@example.test")
         core.migrate(core.CLEAN, Path(old))
         setup_catalog(core.CLEAN, 801, "catalog-amounts@example.test")
+    original_product_write_check=core.sql(core.UPGRADE,"""SELECT with_check FROM pg_policies
+        WHERE schemaname='pos' AND tablename='products' AND policyname='scoped_access';""")
     # Retained legacy configuration is intentionally incompatible. It remains
     # visible after migration, and new invalid writes fail until repaired explicitly.
     legacy_tenant, legacy_id = core.id_(801), core.id_(890)
@@ -233,6 +283,8 @@ def main():
     print("PASS release audit fails closed for direct restricted login, including caller without ON_ERROR_STOP", flush=True)
     print("PASS read-only tax readiness audit flags retained incomplete historical tax snapshot without modifying it", flush=True)
     core.migrate(core.UPGRADE, migrations)
+    verify_product_scope_equivalence(core.UPGRADE, original_product_write_check)
+
     core.value(core.CLEAN, f"""SELECT enabled::text || ':' || limits::text FROM pos.tenant_modules
         WHERE tenant_id={legacy_tenant} AND module_key='CATALOG';""", 'false:{"review_required": true}')
     core.value(core.CLEAN, f"""SELECT count(*) FROM pos.tenant_modules WHERE tenant_id={legacy_tenant};""", 10)
