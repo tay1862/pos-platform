@@ -175,6 +175,13 @@ class _OwnerProductsState extends State<OwnerProducts> {
         : null;
   }
 
+  OwnerBulkBranchPriceWriter? get _bulkPriceWriter {
+    final reader = widget.reader;
+    return widget.scope != null && reader is OwnerBulkBranchPriceWriter
+        ? reader as OwnerBulkBranchPriceWriter
+        : null;
+  }
+
   bool _canSelect(ProductRow row) =>
       _bulkWriter != null &&
       !_editingLocked &&
@@ -258,23 +265,154 @@ class _OwnerProductsState extends State<OwnerProducts> {
         rows: rows,
         available: available,
       );
-      bool ok;
-      try {
-        await writer.saveAvailability(command);
-        ok = true;
-      } catch (_) {
-        ok = false;
+      await _executeBatch(() => writer.saveAvailability(command));
+    } finally {
+      if (mounted) {
+        setState(() {
+          _saving = false;
+          _confirming = false;
+        });
       }
-      if (!mounted) return;
-      setState(() {
-        _lastSaveConfirmed = ok;
-        _cursors
-          ..clear()
-          ..add(null);
-      });
-      // Do not automatically retry an unconfirmed mutation with a new ID.
-      // Always reload actual states and versions before permitting a new selection.
-      await _load();
+    }
+  }
+
+  Future<void> _executeBatch(Future<void> Function() submit) async {
+    bool ok;
+    try {
+      await submit();
+      ok = true;
+    } catch (_) {
+      ok = false;
+    }
+    if (!mounted) return;
+    setState(() {
+      _lastSaveConfirmed = ok;
+      _cursors
+        ..clear()
+        ..add(null);
+    });
+    // No automatic new command on an unconfirmed result. Reload actual state.
+    await _load();
+  }
+
+  Future<void> _bulkPrice({required bool resetToBase}) async {
+    final writer = _bulkPriceWriter;
+    final scope = widget.scope;
+    if (writer == null ||
+        scope == null ||
+        _selected.isEmpty ||
+        _editingLocked) {
+      return;
+    }
+    final rows = List<ProductRow>.of(_selected.values);
+    var branch = widget.branchLabel ?? scope.storeId;
+    int? amount;
+    var invalid = false;
+    setState(() => _confirming = true);
+    try {
+      if (widget.branchLabel == null &&
+          widget.reader is OwnerStoreProfileReader) {
+        try {
+          branch = await (widget.reader as OwnerStoreProfileReader)
+              .readSelectedStoreName(scope);
+        } catch (_) {
+          // The confirmed branch ID is the unambiguous fallback.
+        }
+      }
+      if (!mounted || widget.scope != scope) return;
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (dialog) => StatefulBuilder(
+          builder: (dialog, update) => AlertDialog(
+            scrollable: true,
+            title: Text(
+              resetToBase
+                  ? dialog.tr(
+                      'ໃຊ້ລາຄາພື້ນຖານ',
+                      'Use shared base price',
+                      'ใช้ราคาพื้นฐาน',
+                    )
+                  : dialog.tr(
+                      'ຕັ້ງລາຄາສາຂາ',
+                      'Set branch price',
+                      'ตั้งราคาสาขา',
+                    ),
+            ),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  dialog.tr(
+                    'ປ່ຽນ ${rows.length} ລາຍການ ສະເພາະສາຂາ $branch. ລາຄາພື້ນຖານແລະສະຖານະຄົງເດີມ.',
+                    'Change ${rows.length} products only for branch $branch. Shared prices and availability stay unchanged.',
+                    'เปลี่ยน ${rows.length} รายการเฉพาะสาขา $branch ราคาพื้นฐานและสถานะไม่เปลี่ยน',
+                  ),
+                ),
+                if (resetToBase)
+                  Text(
+                    dialog.tr(
+                      'ລຶບລາຄາສະເພາະສາຂາ ແລະໃຊ້ລາຄາກາງ.',
+                      'Remove branch overrides and use shared base prices.',
+                      'ล้างราคาสาขาและใช้ราคาพื้นฐาน',
+                    ),
+                  )
+                else ...[
+                  const SizedBox(height: PosSpace.sm),
+                  TextField(
+                    autofocus: true,
+                    keyboardType: TextInputType.number,
+                    decoration: InputDecoration(
+                      labelText: dialog.tr(
+                        'ລາຄາໃໝ່ (ກີບ)',
+                        'New price (LAK)',
+                        'ราคาใหม่ (กีบ)',
+                      ),
+                      errorText: invalid
+                          ? dialog.tr(
+                              'ກະລຸນາໃສ່ຈຳນວນກີບເຕັມທີ່ຖືກຕ້ອງ',
+                              'Enter a valid whole kip amount',
+                              'กรอกจำนวนกีบเต็มที่ถูกต้อง',
+                            )
+                          : null,
+                    ),
+                    onChanged: (text) => update(() {
+                      amount = parseBranchPriceLak(text);
+                      invalid = text.isNotEmpty && amount == null;
+                    }),
+                  ),
+                  if (amount != null) Text(dialog.lak(amount!)),
+                ],
+              ],
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(dialog).pop(false),
+                child: Text(dialog.tr('ຍົກເລີກ', 'Cancel', 'ยกเลิก')),
+              ),
+              FilledButton(
+                onPressed: resetToBase || amount != null
+                    ? () => Navigator.of(dialog).pop(true)
+                    : null,
+                child: Text(dialog.tr('ຢືນຢັນ', 'Confirm', 'ยืนยัน')),
+              ),
+            ],
+          ),
+        ),
+      );
+      if (!mounted ||
+          widget.scope != scope ||
+          confirmed != true ||
+          (!resetToBase && amount == null)) {
+        return;
+      }
+      setState(() => _saving = true);
+      final command = BulkBranchPriceCommand(
+        commandId: newCatalogCommandId(),
+        scope: scope,
+        rows: rows,
+        priceLak: resetToBase ? null : amount,
+      );
+      await _executeBatch(() => writer.saveBranchPrice(command));
     } finally {
       if (mounted) {
         setState(() {
@@ -310,6 +448,22 @@ class _OwnerProductsState extends State<OwnerProducts> {
             ? null
             : () => unawaited(_bulkSave(false)),
       ),
+      if (_bulkPriceWriter != null) ...[
+        PosButton(
+          context.tr('ຕັ້ງລາຄາສາຂາ', 'Set branch price', 'ตั้งราคาสาขา'),
+          kind: PosButtonKind.secondary,
+          onPressed: _editingLocked || _selected.isEmpty
+              ? null
+              : () => unawaited(_bulkPrice(resetToBase: false)),
+        ),
+        PosButton(
+          context.tr('ໃຊ້ລາຄາກາງ', 'Use base price', 'ใช้ราคาพื้นฐาน'),
+          kind: PosButtonKind.secondary,
+          onPressed: _editingLocked || _selected.isEmpty
+              ? null
+              : () => unawaited(_bulkPrice(resetToBase: true)),
+        ),
+      ],
       if (_saving) const CircularProgressIndicator(),
     ],
   );
