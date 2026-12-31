@@ -6,6 +6,7 @@ import 'package:web/web.dart' as browser;
 
 import 'owner_business_catalog.dart';
 import '../products/owner_product_catalog.dart';
+import '../products/owner_product_detail.dart';
 import 'owner_gateway.dart';
 
 @JS('PublicKeyCredential.parseCreationOptionsFromJSON')
@@ -29,7 +30,11 @@ OwnerGateway? createOwnerGateway() =>
     : null;
 
 final class _BrowserOwnerGateway
-    implements OwnerGateway, OwnerProductReader, OwnerStoreProfileReader {
+    implements
+        OwnerGateway,
+        OwnerProductReader,
+        OwnerStoreProfileReader,
+        OwnerProductDetailReader {
   static const _signOutIntent = 'pos.owner.sign-out-pending.v1';
 
   @override
@@ -154,6 +159,18 @@ final class _BrowserOwnerGateway
   @override
   Future<ProductCategoryPage> readProductCategories({String? after}) =>
       OwnerProductCatalog(_request).readProductCategories(after: after);
+
+  @override
+  Future<ProductSettings> readProductDetail(String id) =>
+      OwnerProductDetail(_request).readProductDetail(id);
+
+  @override
+  Future<String> readProductCategoryName(String id) =>
+      OwnerProductDetail(_request).readProductCategoryName(id);
+
+  @override
+  Future<String> readModifierGroupName(String id) =>
+      OwnerProductDetail(_request).readModifierGroupName(id);
 
   Future<Map<String, Object?>> _request(
     String path, {
