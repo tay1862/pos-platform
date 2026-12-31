@@ -231,10 +231,13 @@ async function api(path, expected, payload, method = 'POST') {
   };
   const response = await evaluate(`(async () => {
     const response = await fetch(${JSON.stringify(path)}, ${JSON.stringify(options)});
-    return { status: response.status, body: await response.json() };
+    // Retain status on non-JSON responses (for example, a missing fixture route).
+    // Never expose the response body when parsing fails.
+    const body = await response.json().catch(() => null);
+    return { status: response.status, body };
   })()`);
   assert.equal(response.status, expected, path);
-  assert(typeof response.body.request_id === 'string', path);
+  assert(typeof response.body?.request_id === 'string', `${method} ${path} returned no JSON request ID`);
   return response.body.data;
 }
 
