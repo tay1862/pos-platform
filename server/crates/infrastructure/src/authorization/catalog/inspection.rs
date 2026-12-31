@@ -5,7 +5,7 @@ use pos_application::{
     authorization::{Capability, Decision},
     catalog::{
         CatalogError, CatalogResult,
-        editing::{MAX_PRODUCT_SEARCH_CHARS, ProductListQuery},
+        editing::{MAX_PRODUCT_SEARCH_CHARS, ProductListQuery, ProductOrder, ProductSort},
     },
 };
 use serde::Serialize;
@@ -180,6 +180,25 @@ impl StoreAuthorization<'_> {
         // values. This lets PostgreSQL plan the category/cursor index and
         // avoids generic optional-OR predicates; existing RLS and current
         // Owner capability remain unchanged.
+        let sort = query.sort.unwrap_or_default();
+        let (direction, comparison) = match query.order.unwrap_or_default() {
+            ProductOrder::Asc => (" ASC", " > "),
+            ProductOrder::Desc => (" DESC", " < "),
+        };
+        // Fixed expressions only; user input never selects a raw SQL fragment.
+        // Text keys use lowercased byte ordering (not a locale dictionary).
+        let (sort_key, anchor_key) = match sort {
+            ProductSort::Id => ("p.id", "a.id"),
+            ProductSort::Name => ("lower(p.name) COLLATE \"C\"", "lower(a.name) COLLATE \"C\""),
+            ProductSort::Sku => (
+                "p.normalized_sku COLLATE \"C\"",
+                "a.normalized_sku COLLATE \"C\"",
+            ),
+            ProductSort::Price => (
+                "COALESCE(sp.price_override,p.base_price)",
+                "COALESCE(asp.price_override,a.base_price)",
+            ),
+        };
         let mut statement=QueryBuilder::<Postgres>::new(
             "SELECT p.id, jsonb_build_object('id',p.id,'name',p.name,'sku',p.normalized_sku,
                     'category_id',p.category_id,'barcode',p.barcode,'image_key',p.image_key,
@@ -198,7 +217,24 @@ impl StoreAuthorization<'_> {
         );
         statement.push_bind(self.actor.tenant_id);
         if let Some(after) = query.after {
-            statement.push(" AND p.id > ").push_bind(after);
+            if sort == ProductSort::Id {
+                statement
+                    .push(" AND p.id")
+                    .push(comparison)
+                    .push_bind(after);
+            } else {
+                // Resolve the existing UUID cursor within the same scoped
+                // tenant/store and SQL statement snapshot. A missing anchor
+                // yields an empty page, rather than changing ordering.
+                statement.push(" AND ROW(").push(sort_key).push(",p.id)")
+                    .push(comparison)
+                    .push("(SELECT ").push(anchor_key).push(",a.id FROM pos.products a
+                        LEFT JOIN pos.store_products asp ON (asp.tenant_id,asp.product_id)=(a.tenant_id,a.id)
+                          AND asp.store_id=current_setting('app.store_id')::uuid
+                        WHERE a.tenant_id=")
+                    .push_bind(self.actor.tenant_id)
+                    .push(" AND a.id=").push_bind(after).push(")");
+            }
         }
         if let Some(id) = only {
             statement.push(" AND p.id = ").push_bind(id);
@@ -226,7 +262,11 @@ impl StoreAuthorization<'_> {
                 .push(" AND COALESCE(sp.availability,true) = ")
                 .push_bind(available);
         }
-        statement.push(" ORDER BY p.id LIMIT ").push_bind(limit);
+        statement.push(" ORDER BY ").push(sort_key).push(direction);
+        if sort != ProductSort::Id {
+            statement.push(",p.id").push(direction);
+        }
+        statement.push(" LIMIT ").push_bind(limit);
         statement
             .build_query_as::<(Uuid, Value)>()
             .fetch_all(self.tx.as_mut())

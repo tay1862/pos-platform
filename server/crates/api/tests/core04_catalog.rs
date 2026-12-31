@@ -669,8 +669,24 @@ async fn benchmark_owner_product_filters(
         assert_eq!(found.len(), 1);
         assert_eq!(found[0]["sku"], "qa-bench-00042");
         assert!(selected["next"].is_null());
-        for (label, params, expected_count) in [("broad", &broad, 25), ("selective", &selective, 1)]
-        {
+        let name_sorted = format!("{broad}&sort=name");
+        let price_sorted = format!("{broad}&sort=price&order=desc");
+        for params in [&name_sorted, &price_sorted] {
+            let first = product_page(app, owner, params).await;
+            let first_ids = product_ids(&first);
+            assert_eq!(first_ids.len(), 25);
+            let next = first["next"].as_str().expect("more sorted products");
+            let second = product_page(app, owner, &format!("{params}&after={next}")).await;
+            let second_ids = product_ids(&second);
+            assert_eq!(second_ids.len(), 25);
+            assert!(first_ids.iter().all(|id| !second_ids.contains(id)));
+        }
+        for (label, params, expected_count) in [
+            ("broad", &broad, 25),
+            ("selective", &selective, 1),
+            ("name_sorted", &name_sorted, 25),
+            ("price_sorted", &price_sorted, 25),
+        ] {
             for _ in 0..5 {
                 let warm = product_page(app, owner, params).await;
                 assert_eq!(warm["items"].as_array().unwrap().len(), expected_count);
@@ -808,6 +824,71 @@ async fn assert_owner_product_filters(
     assert_eq!(product_ids(&second), vec![json!(archived)]);
     assert!(second["next"].is_null());
 
+    // Explicit sortable pages retain the same UUID cursor and filters. The
+    // two synthetic products share the same base price; one selected branch
+    // has a price override to verify effective, not shared, price ordering.
+    sqlx::query(
+        "INSERT INTO pos.store_products(tenant_id,store_id,product_id,price_override,availability)
+        VALUES ($1,$2,$3,2000,true)",
+    )
+    .bind(fixture(701))
+    .bind(fixture(703))
+    .bind(thai)
+    .execute(admin)
+    .await
+    .unwrap();
+    assert_eq!(
+        product_page(app, owner, "").await,
+        product_page(app, owner, "?sort=id&order=asc").await
+    );
+    for (sort, asc) in [
+        ("id", [thai, archived]),
+        ("name", [archived, thai]),
+        ("sku", [archived, thai]),
+        ("price", [archived, thai]),
+    ] {
+        for (order, expected) in [("asc", asc), ("desc", [asc[1], asc[0]])] {
+            let args = format!("?query=mgt-filter&sort={sort}&order={order}&limit=1");
+            let first = product_page(app, owner, &args).await;
+            assert_eq!(product_ids(&first), vec![json!(expected[0])]);
+            assert_eq!(first["next"], json!(expected[0]));
+            let second = product_page(app, owner, &format!("{args}&after={}", expected[0])).await;
+            assert_eq!(product_ids(&second), vec![json!(expected[1])]);
+            assert!(second["next"].is_null());
+        }
+    }
+    // Equal lowercased names still have deterministic UUID tie-breaking.
+    let name_tie = fixture(762);
+    sqlx::query("INSERT INTO pos.products(tenant_id,id,category_id,name,normalized_sku,base_price,archived_at)
+        VALUES ($1,$2,$3,'ARCHIVED DEMO TEA','mgt-sort-name-tie',1000,clock_timestamp())")
+        .bind(fixture(701)).bind(name_tie).bind(category)
+        .execute(admin).await.unwrap();
+    for (order, expected) in [
+        ("asc", [archived, name_tie]),
+        ("desc", [name_tie, archived]),
+    ] {
+        let args = format!("?query=Archived%20demo%20tea&sort=name&order={order}&limit=1");
+        let first = product_page(app, owner, &args).await;
+        assert_eq!(product_ids(&first), vec![json!(expected[0])]);
+        assert_eq!(first["next"], json!(expected[0]));
+        let second = product_page(app, owner, &format!("{args}&after={}", expected[0])).await;
+        assert_eq!(product_ids(&second), vec![json!(expected[1])]);
+        assert!(second["next"].is_null());
+    }
+
+    // An unavailable cursor should return an empty sorted page.
+    assert!(
+        product_ids(
+            &product_page(
+                app,
+                owner,
+                &format!("?query=mgt-filter&sort=name&after={}", Uuid::new_v4())
+            )
+            .await
+        )
+        .is_empty()
+    );
+
     let branch_filter = "?query=Juice&archived=false&available=false";
     assert_eq!(
         product_ids(&product_page(app, owner, branch_filter).await),
@@ -818,6 +899,16 @@ async fn assert_owner_product_filters(
         .await
         .unwrap();
     assert!(product_ids(&product_page(app, owner, branch_filter).await).is_empty());
+    // No override at the second branch: equal effective price ties are
+    // ordered by UUID in the same direction, including across pages.
+    for (order, expected) in [("asc", [thai, archived]), ("desc", [archived, thai])] {
+        let args = format!("?query=mgt-filter&sort=price&order={order}&limit=1");
+        let first = product_page(app, owner, &args).await;
+        assert_eq!(product_ids(&first), vec![json!(expected[0])]);
+        let next = product_page(app, owner, &format!("{args}&after={}", expected[0])).await;
+        assert_eq!(product_ids(&next), vec![json!(expected[1])]);
+        assert!(next["next"].is_null());
+    }
     let other = product_page(app, owner, "?query=Juice&archived=false&available=true").await;
     assert_eq!(product_ids(&other), vec![json!(fixture(719))]);
     assert_eq!(
@@ -839,6 +930,8 @@ async fn assert_owner_product_filters(
         ),
         "?archived=some".to_owned(),
         "?available=1".to_owned(),
+        "?sort=unsupported".to_owned(),
+        "?order=unsupported".to_owned(),
         format!("?category_id={}", Uuid::nil()),
         "?limit=0".to_owned(),
     ] {
@@ -855,7 +948,7 @@ async fn assert_owner_product_filters(
         );
     }
     println!(
-        "PASS MGT-01 Owner product list literal search, independent archive/category/branch filters, bounds and stable filtered UUID pagination"
+        "PASS MGT-01 Owner product list literal search, independent archive/category/branch filters, bounds and stable filtered/sorted UUID pagination"
     );
 }
 

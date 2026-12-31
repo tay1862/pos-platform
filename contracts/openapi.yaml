@@ -1755,7 +1755,7 @@ paths:
     get:
       operationId: listProductSettings
       summary: List products for the authorized Owner
-      description: Supply the same filters when following a page cursor. Omitting all filters includes active and archived products and both availability values in the selected store.
+      description: Supply the same filters, sort, order and selected branch when following a page cursor. Omitting filters includes active and archived products and both availability values. Default UUID ascending. Sorted page cursors use the anchor product's current sort value; restart paging after edits or changing branch/filters/order. Unavailable sorted anchor yields an empty page.
       security:
         - ownerWeb: []
       parameters:
@@ -1777,6 +1777,14 @@ paths:
           in: query
           description: Filters the selected branch's availability flag. A product with no branch override is available by default. This flag is independent of archive state and does not assert sellability.
           schema: { type: boolean }
+        - name: sort
+          in: query
+          description: Product UUID, lowercased name (deterministic byte order), normalized SKU (byte order), or selected-branch effective price (override or base). Non-UUID keys are tied by product UUID.
+          schema: { type: string, enum: [id, name, sku, price], default: id }
+        - name: order
+          in: query
+          description: Direction of the primary sort and UUID tie-break.
+          schema: { type: string, enum: [asc, desc], default: asc }
       responses:
         '200':
           description: The requested catalog configuration.
