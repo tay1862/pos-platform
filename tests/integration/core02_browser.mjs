@@ -379,7 +379,10 @@ try {
     await clickVisibleSemantics('ກັບຫາລາຍການ', 'button');
     await poll(async () => {
       const tree = await cdp('Accessibility.getFullAXTree');
-      return tree.nodes.some(node => !node.ignored && node.role?.value === 'checkbox' && node.name?.value === 'Synthetic Product A');
+      const visible = tree.nodes.filter(node => !node.ignored);
+      return visible.some(node => node.role?.value === 'checkbox' && node.name?.value?.includes('Synthetic Product A'))
+        && visible.some(node => node.role?.value === 'button' && node.name?.value === 'Synthetic Product A')
+        && !visible.some(node => node.name?.value === 'ລາຍລະອຽດສິນຄ້າ');
     }, 'Combined detail did not return to the product list', 400);
     assert(!events.slice(detailStart).some(event => ['POST','PATCH','PUT','DELETE'].includes(event.method)), 'Read-only detail made no catalog write');
     console.log('PASS combined B03 read-only product detail, real category/modifier reads and back to B02 list');
