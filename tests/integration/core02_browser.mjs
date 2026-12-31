@@ -305,7 +305,8 @@ try {
       const url = new URL(event.path, origin);
       return url.pathname === '/v1/stores' && url.searchParams.get('tenant_id') === fixture.tenant_id && event.status === 200;
     }), 'Compiled Owner web did not retrieve the selected business branches', 400);
-    await clickVisibleSemantics('Synthetic Browser Branch');
+    // The actual Flutter ListTile accessible name combines title and subtitle.
+    await clickVisibleSemantics('Synthetic Browser Branch Synthetic Browser Business');
     await poll(() => events.slice(start).some(event => event.path === '/v1/auth/select-store' && event.status === 200),
       'Compiled Owner web did not submit the selected branch', 400);
     const selected = await api('/v1/me', 200);
