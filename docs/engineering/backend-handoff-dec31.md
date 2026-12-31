@@ -3,6 +3,13 @@
 Approved architecture and source of truth: [POS_Master_Blueprint_v1.0.md](../blueprint/POS_Master_Blueprint_v1.0.md), SHA-256 de8a31e415beffbbb9543bcf308c2e4b67f3a6749ef50c4f26db2e03336faa12. Follow [AGENTS.md](../../AGENTS.md), [backlog](../backlog.md), and [AI coordination Issue #13](https://github.com/tay1862/pos-platform/issues/13). Do not switch hosting architecture, allow real funds, merge main, self-approve or deploy production. The approved stack remains Rust/Axum/Tokio/SQLx/PostgreSQL and Flutter, Linux VPS/Docker Compose/Caddy. Provider and commercial/fiscal policies remain unapproved. This is a documentation snapshot, not a new acceptance decision.
 
 
+## Superseding checkpoint — 07:10 Laos
+
+- Latest published integrated draft PR61 `d32fc9da1984057c15cca8b647f2c969a69301d9` / `0d8e74fca2c2e5f5118bdfcac260ffba5145bf2c`: current DB media readiness aggregate test-only on PR60 employee audit (Rust52 and fresh native CORE04/configured process smoke passed). PR61 preserves source data, no storage cleanup. Hosted CI pending.
+- PR56 exact hosted5/5, PR58 exact hosted5/5 and PR59 exact hosted5/5. PR57 ordinary actual staging executable QA exact hosted4/4 plus independent Codex native CORE04 3/3, all 30 synthetic notifications processed and both subprocesses stopped. [Independent evidence](https://github.com/tay1862/pos-platform/issues/13#issuecomment-8238801192).
+- PR58 typed audit detail, PR59 single typed CATALOG current policy hint, PR60 typed employee state and PR61 aggregate media readiness are additional MGT01/03 slices; no full MGT or UI/physical completion claim. FIN03 separate review corrections remain unresolved. Codex ordinary product inspection search/filter task isolated from exact PR59; Dot continues eligible normal management and regression work.
+- 11/32 VERIFIED on reviewed source, 4 REVIEW, 2 IN_PROGRESS, 15 TODO; main2. All release gates open, no actual deploy, no real-money operation or physical printer/device acceptance.
+
 ## Superseding checkpoint — 06:47 Laos
 
 - PR50 FIN-02 was independently accepted on exact head `22add1f9b07b4eebb847753c0a20dee4bac8a4d3`, native PG OPS1/1 and hosted 5/5; [acceptance](https://github.com/tay1862/pos-platform/issues/13#issuecomment-8237813640).
