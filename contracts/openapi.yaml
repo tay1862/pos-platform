@@ -1245,6 +1245,20 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/OwnerModulePageEnvelope'}
         default: {$ref: '#/components/responses/OwnerAuthError'}
+  /v1/modules/catalog-policy:
+    get:
+      operationId: getOwnerCatalogPolicy
+      summary: Current Owner CATALOG configuration entitlement hint
+      description: Based on the same exact tenant metadata as prospective configuration writes. This is not an authorization token, not a paid tier, and does not describe other modules. All commands still check current authority, resource/version and applicable step-up. Operational availability retains its normal capability; exact authorized replay is not a new configuration operation.
+      security:
+        - ownerWeb: []
+      responses:
+        '200':
+          description: Read-only current selected Owner policy.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/OwnerCatalogPolicyEnvelope'}
+        default: {$ref: '#/components/responses/OwnerAuthError'}
   /v1/audit-events:
     get:
       operationId: listOwnerAuditMetadata
@@ -3723,6 +3737,32 @@ components:
                     after_version: {type: integer, minimum: 1, maximum: 9007199254740991}
                     before_active: {type: [boolean, 'null']}
                     after_active: {type: boolean}
+    OwnerCatalogPolicyEnvelope:
+      type: object
+      additionalProperties: false
+      required: [request_id, data]
+      properties:
+        request_id: {type: string, format: uuid}
+        data:
+          type: object
+          additionalProperties: false
+          required: [state, new_configuration_allowed, availability_requires_catalog_entitlement, media_requires_recent_mfa, exact_replay_requires_current_authority]
+          properties:
+            state: {enum: [READY, MISSING, DISABLED, UNREVIEWED_LIMITS]}
+            new_configuration_allowed: {type: boolean}
+            availability_requires_catalog_entitlement: {const: false}
+            media_requires_recent_mfa: {const: true}
+            exact_replay_requires_current_authority: {const: true}
+          allOf:
+            - if:
+                properties:
+                  state: {const: READY}
+              then:
+                properties:
+                  new_configuration_allowed: {const: true}
+              else:
+                properties:
+                  new_configuration_allowed: {const: false}
     OwnerModulePageEnvelope:
       type: object
       additionalProperties: false

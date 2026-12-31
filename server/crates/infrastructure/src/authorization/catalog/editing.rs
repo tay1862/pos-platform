@@ -681,21 +681,11 @@ impl StoreAuthorization<'_> {
     }
 
     async fn require_catalog_write_entitlement(&mut self) -> CatalogResult<()> {
-        use pos_application::entitlements::V1Module;
-        // No commercial limit policy exists yet. Only explicitly initialized,
-        // enabled baseline CATALOG with empty (unconfigured) limits qualifies
-        // for a new configuration change/upload. Current authorized reads and
-        // exact committed command recovery are separate.
-        let allowed: Option<bool> = sqlx::query_scalar(
-            "SELECT enabled AND limits='{}'::jsonb FROM pos.tenant_modules
-             WHERE tenant_id=$1 AND module_key=$2",
-        )
-        .bind(self.actor.tenant_id)
-        .bind(V1Module::Catalog.key())
-        .fetch_optional(self.tx.as_mut())
-        .await
-        .map_err(unavailable)?;
-        if allowed != Some(true) {
+        if !self
+            .catalog_baseline_state()
+            .await?
+            .permits_new_configuration()
+        {
             return Err(AuthError::Forbidden.into());
         }
         Ok(())

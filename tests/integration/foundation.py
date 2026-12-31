@@ -162,6 +162,23 @@ def check_contracts(openapi):
     assert not modules.is_valid(page({**module_row,"limits":[]}))
     assert not modules.is_valid(page({**module_row,"module_key":""}))
     print("PASS read-only module metadata response and 4 invalid variants",flush=True)
+    policy = Draft202012Validator({"$ref":"#/components/schemas/OwnerCatalogPolicyEnvelope",
+        "components":openapi["components"]},format_checker=FormatChecker())
+    hint={"state":"READY","new_configuration_allowed":True,
+          "availability_requires_catalog_entitlement":False,
+          "media_requires_recent_mfa":True,"exact_replay_requires_current_authority":True}
+    def policy_response(row):
+        return {"request_id":reg["command_id"],"data":row}
+    policy.validate(policy_response(hint))
+    for state in ("MISSING","DISABLED","UNREVIEWED_LIMITS"):
+        policy.validate(policy_response({**hint,"state":state,"new_configuration_allowed":False}))
+    assert not policy.is_valid(policy_response({**hint,"state":"DISABLED"}))
+    assert not policy.is_valid(policy_response({**hint,"new_configuration_allowed":False}))
+    assert not policy.is_valid(policy_response({**hint,"state":"PREMIUM"}))
+    assert not policy.is_valid(policy_response({**hint,"availability_requires_catalog_entitlement":True}))
+    assert not policy.is_valid(policy_response({**hint,"media_requires_recent_mfa":False}))
+    print("PASS owner catalog policy hint and 5 invalid variants",flush=True)
+
 
     audit = Draft202012Validator({"$ref":"#/components/schemas/OwnerAuditPageEnvelope",
         "components":openapi["components"]},format_checker=FormatChecker())

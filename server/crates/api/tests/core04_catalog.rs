@@ -574,6 +574,24 @@ async fn owner_catalog_commands_conflict_replay_scope_and_availability_controls(
         .unwrap();
     // Module metadata is selected-tenant Owner-only, not inferred permission.
     let modules_path = "/v1/modules";
+    let catalog_policy_path = "/v1/modules/catalog-policy";
+    let policy_hint = |state: &str, allowed: bool| {
+        json!({"state":state,"new_configuration_allowed":allowed,
+        "availability_requires_catalog_entitlement":false,"media_requires_recent_mfa":true,
+        "exact_replay_requires_current_authority":true})
+    };
+    assert_eq!(
+        expect_status(
+            catalog_request(&app, &owner, Method::GET, catalog_policy_path, None).await,
+            StatusCode::OK
+        )["data"],
+        policy_hint("READY", true)
+    );
+    expect_status(
+        catalog_request(&app, &staff_session, Method::GET, catalog_policy_path, None).await,
+        StatusCode::UNAUTHORIZED,
+    );
+
     let baseline = expect_status(
         catalog_request(&app, &owner, Method::GET, modules_path, None).await,
         StatusCode::OK,
@@ -1216,6 +1234,13 @@ async fn owner_catalog_commands_conflict_replay_scope_and_availability_controls(
         image_upload(&app, &owner, &new_upload, png.clone()).await,
         StatusCode::FORBIDDEN,
     );
+    assert_eq!(
+        expect_status(
+            catalog_request(&app, &owner, Method::GET, catalog_policy_path, None).await,
+            StatusCode::OK
+        )["data"],
+        policy_hint("DISABLED", false)
+    );
     // Current role and scope still apply; a new config command denied by
     // entitlement must leave no command receipt and be retryable unchanged.
     let prospective_id = Uuid::new_v4();
@@ -1304,6 +1329,13 @@ async fn owner_catalog_commands_conflict_replay_scope_and_availability_controls(
         .await,
         StatusCode::FORBIDDEN,
     );
+    assert_eq!(
+        expect_status(
+            catalog_request(&app, &owner, Method::GET, catalog_policy_path, None).await,
+            StatusCode::OK
+        )["data"],
+        policy_hint("UNREVIEWED_LIMITS", false)
+    );
     sqlx::query("DELETE FROM pos.tenant_modules WHERE tenant_id=$1 AND module_key='CATALOG'")
         .bind(new_tenant)
         .execute(&admin)
@@ -1324,6 +1356,13 @@ async fn owner_catalog_commands_conflict_replay_scope_and_availability_controls(
         .await,
         StatusCode::FORBIDDEN,
     );
+    assert_eq!(
+        expect_status(
+            catalog_request(&app, &owner, Method::GET, catalog_policy_path, None).await,
+            StatusCode::OK
+        )["data"],
+        policy_hint("MISSING", false)
+    );
     sqlx::query("INSERT INTO pos.tenant_modules(tenant_id,module_key,enabled,limits) VALUES($1,'CATALOG',true,'{}')")
         .bind(new_tenant).execute(&admin).await.unwrap();
     expect_status(
@@ -1336,6 +1375,13 @@ async fn owner_catalog_commands_conflict_replay_scope_and_availability_controls(
         )
         .await,
         StatusCode::CREATED,
+    );
+    assert_eq!(
+        expect_status(
+            catalog_request(&app, &owner, Method::GET, catalog_policy_path, None).await,
+            StatusCode::OK
+        )["data"],
+        policy_hint("READY", true)
     );
     let prospective_audit:Uuid=sqlx::query_scalar("SELECT id FROM pos.audit_events WHERE tenant_id=$1 AND store_id=$2 AND target_id=$3 AND action='catalog.category_saved'")
         .bind(new_tenant).bind(branch_id).bind(prospective_id).fetch_one(&admin).await.unwrap();
