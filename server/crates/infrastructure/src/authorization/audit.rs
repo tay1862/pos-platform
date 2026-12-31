@@ -3,6 +3,7 @@
 use pos_application::{
     authentication::{AuthError, Result},
     authorization::{Capability, Decision, Role},
+    employees::{EmployeeRole, EmployeeStatus},
 };
 use serde::Serialize;
 use serde_json::Value;
@@ -47,6 +48,19 @@ pub enum AuditChange {
         before_active: Option<bool>,
         after_active: bool,
     },
+    EmployeeState {
+        before: Option<EmployeeAuditState>,
+        after: EmployeeAuditState,
+    },
+}
+
+/// Deliberately excludes display name, account IDs, credentials and branch
+/// assignments from the historical change projection.
+#[derive(Serialize)]
+pub struct EmployeeAuditState {
+    pub version: i64,
+    pub role: EmployeeRole,
+    pub status: EmployeeStatus,
 }
 
 fn checked_version(value: Option<Value>) -> Option<i64> {
@@ -130,6 +144,60 @@ fn typed_change(
         }
         _ => None,
     }
+}
+
+fn employee_state(
+    version: i64,
+    role: Option<String>,
+    status: Option<String>,
+) -> Option<EmployeeAuditState> {
+    let role = match role.as_deref()? {
+        "STAFF" => EmployeeRole::Staff,
+        "KITCHEN" => EmployeeRole::Kitchen,
+        _ => return None,
+    };
+    let status = match status.as_deref()? {
+        "ACTIVE" => EmployeeStatus::Active,
+        "INACTIVE" => EmployeeStatus::Inactive,
+        _ => return None,
+    };
+    Some(EmployeeAuditState {
+        version,
+        role,
+        status,
+    })
+}
+
+fn typed_employee_change(
+    action: &str,
+    before_version: Option<Value>,
+    after_version: Option<Value>,
+    before_fields: (Option<String>, Option<String>),
+    after_fields: (Option<String>, Option<String>),
+) -> Option<AuditChange> {
+    let (before_version, after_version) = checked_transition(before_version, after_version)?;
+    let after = employee_state(after_version, after_fields.0, after_fields.1)?;
+    let before = match (action, before_version) {
+        ("EMPLOYEE_CREATED", None)
+            if after.status == EmployeeStatus::Active
+                && before_fields.0.is_none()
+                && before_fields.1.is_none() =>
+        {
+            None
+        }
+        ("EMPLOYEE_EDITED", Some(version)) => {
+            let state = employee_state(version, before_fields.0, before_fields.1)?;
+            if state.role != after.role
+                && (state.status != EmployeeStatus::Inactive
+                    || after.status != EmployeeStatus::Inactive)
+            {
+                return None;
+            }
+            Some(state)
+        }
+        _ => return None,
+    };
+    Some(AuditChange::EmployeeState { before, after })
 }
 
 impl AuditItem {
@@ -247,7 +315,7 @@ impl StoreAuthorization<'_> {
         if id.is_nil() {
             return Err(AuthError::InvalidRequest);
         }
-        // Query only four bounded JSON scalar fields. A present but malformed
+        // Query only bounded JSON scalar fields. A present but malformed
         // field becomes JSON null (distinct from an absent before snapshot);
         // no raw redacted JSON, free text or reason enters the response.
         type DetailRow = (
@@ -263,6 +331,10 @@ impl StoreAuthorization<'_> {
             Option<Value>,
             Option<Value>,
             Option<Value>,
+            Option<String>,
+            Option<String>,
+            Option<String>,
+            Option<String>,
         );
         let row:DetailRow = sqlx::query_as(
             "SELECT id, actor_id, device_id,
@@ -281,7 +353,11 @@ impl StoreAuthorization<'_> {
                      WHEN jsonb_typeof(before_redacted->'active')='boolean' THEN before_redacted->'active'
                      ELSE 'null'::jsonb END,
                 CASE WHEN jsonb_typeof(after_redacted->'active')='boolean' THEN after_redacted->'active'
-                     ELSE 'null'::jsonb END
+                     ELSE 'null'::jsonb END,
+                CASE WHEN before_redacted->>'role' IN ('STAFF','KITCHEN') THEN before_redacted->>'role' END,
+                CASE WHEN after_redacted->>'role' IN ('STAFF','KITCHEN') THEN after_redacted->>'role' END,
+                CASE WHEN before_redacted->>'status' IN ('ACTIVE','INACTIVE') THEN before_redacted->>'status' END,
+                CASE WHEN after_redacted->>'status' IN ('ACTIVE','INACTIVE') THEN after_redacted->>'status' END
              FROM pos.audit_events WHERE (tenant_id,store_id,id)=($1,$2,$3)"
         ).bind(self.actor.tenant_id).bind(self.actor.store_id).bind(id)
          .fetch_optional(self.tx.as_mut()).await.map_err(unavailable)?.ok_or(AuthError::InvalidRequest)?;
@@ -298,8 +374,21 @@ impl StoreAuthorization<'_> {
             after_version,
             before_active,
             after_active,
+            before_role,
+            after_role,
+            before_status,
+            after_status,
         ) = row;
         let change = target_id.filter(|id| !id.is_nil()).and_then(|_| {
+            if target_type == "EMPLOYEE" {
+                return typed_employee_change(
+                    &action,
+                    before_version,
+                    after_version,
+                    (before_role, before_status),
+                    (after_role, after_status),
+                );
+            }
             typed_change(
                 &action,
                 &target_type,
@@ -490,6 +579,66 @@ mod tests {
                 Some(json!(false))
             )
             .is_none()
+        );
+    }
+    #[test]
+    fn employee_detail_only_represents_reviewed_staff_or_kitchen_lifecycle() {
+        let fields = |role: &str, status: &str| (Some(role.to_owned()), Some(status.to_owned()));
+        assert!(matches!(
+            typed_employee_change(
+                "EMPLOYEE_CREATED",
+                None,
+                Some(json!(1)),
+                (None, None),
+                fields("STAFF", "ACTIVE")
+            ),
+            Some(AuditChange::EmployeeState {
+                before: None,
+                after: EmployeeAuditState {
+                    role: EmployeeRole::Staff,
+                    ..
+                }
+            })
+        ));
+        assert!(
+            typed_employee_change(
+                "EMPLOYEE_CREATED",
+                None,
+                Some(json!(1)),
+                (None, None),
+                fields("OWNER", "ACTIVE")
+            )
+            .is_none()
+        );
+        assert!(
+            typed_employee_change(
+                "EMPLOYEE_CREATED",
+                None,
+                Some(json!(1)),
+                (None, None),
+                fields("STAFF", "INACTIVE")
+            )
+            .is_none()
+        );
+        assert!(
+            typed_employee_change(
+                "EMPLOYEE_EDITED",
+                Some(json!(1)),
+                Some(json!(2)),
+                fields("STAFF", "ACTIVE"),
+                fields("KITCHEN", "ACTIVE")
+            )
+            .is_none()
+        );
+        assert!(
+            typed_employee_change(
+                "EMPLOYEE_EDITED",
+                Some(json!(1)),
+                Some(json!(2)),
+                fields("STAFF", "INACTIVE"),
+                fields("KITCHEN", "INACTIVE")
+            )
+            .is_some()
         );
     }
 }

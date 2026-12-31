@@ -1284,7 +1284,7 @@ paths:
     get:
       operationId: getOwnerAuditDetail
       summary: Selected-store Owner audit metadata and reviewed typed change
-      description: Current Owner audit authority only. Catalog versions and register state are allowlisted; other or malformed historical details remain metadata-only. No raw stored objects, names, free-text reasons or credentials are returned.
+      description: Current Owner audit authority only. Catalog versions, register state and employee role/status are allowlisted; other or malformed historical details remain metadata-only. No raw stored objects, names, free-text reasons or credentials are returned.
       security:
         - ownerWeb: []
       parameters:
@@ -3737,6 +3737,24 @@ components:
                     after_version: {type: integer, minimum: 1, maximum: 9007199254740991}
                     before_active: {type: [boolean, 'null']}
                     after_active: {type: boolean}
+                - type: object
+                  additionalProperties: false
+                  required: [kind, before, after]
+                  properties:
+                    kind: {const: employee_state}
+                    before:
+                      oneOf:
+                        - type: 'null'
+                        - {$ref: '#/components/schemas/OwnerEmployeeAuditState'}
+                    after: {$ref: '#/components/schemas/OwnerEmployeeAuditState'}
+    OwnerEmployeeAuditState:
+      type: object
+      additionalProperties: false
+      required: [version, role, status]
+      properties:
+        version: {type: integer, minimum: 1, maximum: 9007199254740991}
+        role: {enum: [STAFF, KITCHEN]}
+        status: {enum: [ACTIVE, INACTIVE]}
     OwnerCatalogPolicyEnvelope:
       type: object
       additionalProperties: false
