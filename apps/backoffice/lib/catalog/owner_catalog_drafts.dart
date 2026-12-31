@@ -237,6 +237,40 @@ class ModifierGroupFormDraft {
     options: options ?? this.options,
   );
 
+  /// Add a not-yet-persisted option, preserving every existing option ID.
+  /// The new option may be incomplete while the owner is editing the draft.
+  ModifierGroupFormDraft? appendNewOption(ModifierOptionFormDraft option) {
+    if (option.id.isEmpty ||
+        options.any((value) => value.id == option.id) ||
+        (original?.options.any((value) => value.id == option.id) ?? false)) {
+      return null;
+    }
+    return copyWith(options: [...options, option]);
+  }
+
+  /// Only a newly added, unsaved option may be removed. Retained options
+  /// remain addressable and should be explicitly disabled instead.
+  ModifierGroupFormDraft? removeNewOption(String optionId) {
+    if (!options.any((value) => value.id == optionId) ||
+        (original?.options.any((value) => value.id == optionId) ?? false)) {
+      return null;
+    }
+    return copyWith(options: options.where((value) => value.id != optionId));
+  }
+
+  /// Move one option to its final zero-based position in the draft list.
+  /// Does not commit or modify the received baseline.
+  ModifierGroupFormDraft? moveOption(int from, int to) {
+    if (from < 0 || from >= options.length || to < 0 || to >= options.length) {
+      return null;
+    }
+    if (from == to) return this;
+    final reordered = options.toList();
+    final option = reordered.removeAt(from);
+    reordered.insert(to, option);
+    return copyWith(options: reordered);
+  }
+
   List<CatalogDraftIssue> validate() {
     final min = catalogDraftSelectionCount(minSelectText);
     final max = catalogDraftSelectionCount(maxSelectText);

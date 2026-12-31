@@ -112,7 +112,44 @@ void main() {
     inactive.preview()!.options.every((option) => !option.active),
     'explicit disabling',
   );
+  final created = ModifierGroupFormDraft(
+    scope: scope,
+    id: 'new-group',
+    name: 'New group',
+    minSelectText: '0',
+    maxSelectText: '0',
+    options: const [],
+  );
+  check(
+    created.expectedVersion == 0 &&
+        created.preview()!.changed &&
+        created.preview()!.options.isEmpty &&
+        created.copyWith(maxSelectText: '1').preview() == null,
+    'new group empty bounds',
+  );
+  const pending = ModifierOptionFormDraft(
+    id: 'new-option',
+    name: '',
+    priceDeltaText: '0',
+    active: true,
+  );
+  final extended = draft.appendNewOption(pending)!;
+  check(
+    extended.preview() == null &&
+        extended.removeNewOption('a') == null &&
+        extended.appendNewOption(pending) == null &&
+        extended.removeNewOption('new-option')!.preview()!.changed == false,
+    'unsaved option add/remove, retained identity',
+  );
+  final moved = extended.moveOption(2, 0)!;
+  check(
+    moved.options.first.id == 'new-option' &&
+        moved.moveOption(0, 2)!.options.last.id == 'new-option' &&
+        moved.moveOption(0, 3) == null &&
+        draft.options.first.id == 'a',
+    'ordered draft operation preserves baseline',
+  );
   stdout.writeln(
-    'PASS 10 direct Dart checks: local drafts, scope/version, rank, integer LAK, names, order, identities, bounds and explicit disable',
+    'PASS 13 direct Dart checks: local drafts, scope/version, rank, integer LAK, names, order, identities, bounds and explicit disable',
   );
 }

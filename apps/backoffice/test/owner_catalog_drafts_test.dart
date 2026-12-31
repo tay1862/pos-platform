@@ -197,4 +197,77 @@ void main() {
       expect(() => draft.original!.options.clear(), throwsUnsupportedError);
     },
   );
+  test(
+    'new modifier group supports empty zero bounds and exact option values',
+    () {
+      final created = ModifierGroupFormDraft(
+        scope: _scope,
+        id: 'new-group',
+        name: 'New extras',
+        minSelectText: '0',
+        maxSelectText: '0',
+        options: const [],
+      );
+      expect(created.expectedVersion, 0);
+      expect(created.preview()!.changed, true);
+      expect(created.preview()!.options, isEmpty);
+      expect(created.copyWith(maxSelectText: '1').preview(), isNull);
+      const first = ModifierOptionFormDraft(
+        id: 'new-option-1',
+        name: 'Extra',
+        priceDeltaText: '9007199254740991',
+        active: true,
+      );
+      const second = ModifierOptionFormDraft(
+        id: 'new-option-2',
+        name: 'Less',
+        priceDeltaText: '-9007199254740991',
+        active: false,
+      );
+      final populated = created
+          .appendNewOption(first)!
+          .appendNewOption(second)!
+          .copyWith(minSelectText: '1', maxSelectText: '2');
+      expect(populated.preview()!.options.map((value) => value.priceDeltaLak), [
+        9007199254740991,
+        -9007199254740991,
+      ]);
+      expect(populated.copyWith(minSelectText: '2').preview(), isNull);
+      expect(populated.copyWith(maxSelectText: '2147483648').preview(), isNull);
+      expect(populated.appendNewOption(first), isNull);
+      expect(created.preview()!.options, isEmpty);
+    },
+  );
+
+  test('draft-only option operations retain history and support ordered unsaved edits', () {
+    final original = ModifierGroupFormDraft.fromExisting(_scope, _group);
+    const pending = ModifierOptionFormDraft(
+      id: 'new-option',
+      name: '',
+      priceDeltaText: '0',
+      active: true,
+    );
+    final extended = original.appendNewOption(pending)!;
+    expect(extended.preview(), isNull);
+    expect(extended.removeNewOption('option-a'), isNull);
+    expect(extended.removeNewOption('unknown'), isNull);
+    expect(extended.appendNewOption(original.options.first), isNull);
+    expect(extended.appendNewOption(pending.copyWith(name: 'More')), isNull);
+    expect(extended.moveOption(-1, 0), isNull);
+    expect(extended.moveOption(0, 3), isNull);
+    final reordered = extended.moveOption(2, 0)!;
+    expect(reordered.options.map((value) => value.id), [
+      'new-option',
+      'option-a',
+      'option-b',
+    ]);
+    expect(reordered.moveOption(0, 2)!.options.map((value) => value.id), [
+      'option-a',
+      'option-b',
+      'new-option',
+    ]);
+    expect(reordered.removeNewOption('new-option')!.preview()!.changed, false);
+    expect(original.options.map((value) => value.id), ['option-a', 'option-b']);
+    expect(original.moveOption(0, 0), same(original));
+  });
 }
