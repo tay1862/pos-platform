@@ -1,7 +1,7 @@
 import 'dart:io';
 
-import '../lib/catalog/owner_catalog_configuration.dart';
-import '../lib/catalog/owner_catalog_drafts.dart';
+import 'package:pos_backoffice/catalog/owner_catalog_configuration.dart';
+import 'package:pos_backoffice/catalog/owner_catalog_drafts.dart';
 
 void check(bool condition, String message) {
   if (!condition) throw StateError(message);
