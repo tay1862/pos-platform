@@ -195,6 +195,20 @@ async function clickVisibleSemantics(label, role = null) {
   await cdp('Input.dispatchMouseEvent', {type:'mouseReleased', x:point.x, y:point.y, button:'left', clickCount:1});
 }
 
+// Flutter rebuilds the action strip after a row checkbox changes. Wait for
+// the observable selection and enabled action before dispatching its next tap.
+async function waitSelectedCatalogAction(label) {
+  await poll(async () => {
+    const tree = await cdp('Accessibility.getFullAXTree');
+    const visible = tree.nodes.filter(node => !node.ignored);
+    const selected = visible.some(node => typeof node.name?.value === 'string' && node.name.value.includes('ເລືອກ 1/50'));
+    const action = visible.find(node => node.role?.value === 'button' && node.name?.value === label);
+    return selected && action && !action.properties?.some(property => property.name === 'disabled' && property.value?.value === true);
+  }, `Selected catalog action did not become enabled: ${label}`, 400);
+  // Give the updated visible action strip a complete layout/paint frame.
+  await delay(100);
+}
+
 async function captureOwnerWebDiagnostic() {
   const report = process.env.POS_TEST_OWNER_WEB_REPORT;
   if (!report || !serveOwnerWeb) return;
@@ -347,6 +361,7 @@ try {
     }), 'Compiled Owner web did not retrieve the active catalog', 600);
     await enableOwnerWebAccessibility();
     await clickVisibleSemantics('Synthetic Product A', 'checkbox');
+    await waitSelectedCatalogAction('ຕັ້ງໝົດ');
     await clickVisibleSemantics('ຕັ້ງໝົດ', 'button');
     assert(!events.slice(catalogStart).some(event => event.path === '/v1/products/bulk-update'),
       'No availability write before explicit confirmation');
@@ -394,6 +409,7 @@ try {
     // The existing sold-out product stays sold out and the second product is untouched.
     const priceStart = events.length;
     await clickVisibleSemantics('Synthetic Product A', 'checkbox');
+    await waitSelectedCatalogAction('ຕັ້ງລາຄາສາຂາ');
     await clickVisibleSemantics('ຕັ້ງລາຄາສາຂາ', 'button');
     await clickVisibleSemantics('ລາຄາໃໝ່ (ກີບ)', 'textbox');
     await cdp('Input.insertText', {text:'25000'});
@@ -420,6 +436,7 @@ try {
 
     const resetStart = events.length;
     await clickVisibleSemantics('Synthetic Product A', 'checkbox');
+    await waitSelectedCatalogAction('ໃຊ້ລາຄາກາງ');
     await clickVisibleSemantics('ໃຊ້ລາຄາກາງ', 'button');
     assert(!events.slice(resetStart).some(event => event.path === '/v1/products/bulk-update'),
       'Reset to shared price must not write before confirmation');
