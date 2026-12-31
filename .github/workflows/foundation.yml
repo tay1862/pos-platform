@@ -179,6 +179,11 @@ jobs:
       - name: Build the Back Office web output
         working-directory: apps/backoffice
         run: flutter --suppress-analytics build web --release --no-pub --no-web-resources-cdn
+      - name: Compile connected Back Office authentication
+        working-directory: apps/backoffice
+        run: >-
+          flutter --suppress-analytics build web --release --no-pub --no-web-resources-cdn
+          --dart-define=POS_OWNER_LIVE=true --output "$RUNNER_TEMP/pos-owner-live"
       - name: Verify the builds preserve committed configuration
         run: git diff --exit-code
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
