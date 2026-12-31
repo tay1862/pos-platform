@@ -718,11 +718,15 @@ try {
       return event.method === 'GET' && event.status === 200 && url.pathname === '/v1/products'
         && url.searchParams.get('query') === query && !url.searchParams.has('after');
     });
+    const productResultVisible = async name => {
+      const tree = await cdp('Accessibility.getFullAXTree');
+      return tree.nodes.some(node => !node.ignored && node.role?.value === 'button' && node.name?.value === name);
+    };
     await replaceDraftText('ຊື່, SKU ຫຼື ບາໂຄດ', 'Synthetic Product A');
     const savedSearchStart = events.length;
     await clickVisibleSemantics('ຄົ້ນຫາ', 'button');
     await poll(() => actualQuery(savedSearchStart, 'Synthetic Product A'), 'B02 saved view did not submit actual search', 400);
-    await poll(async () => await draftShows(['Synthetic Product A']) && !await draftShows(['Synthetic Product B']), 'B02 search did not filter synthetic products', 400);
+    await poll(async () => await productResultVisible('Synthetic Product A') && !await productResultVisible('Synthetic Product B'), 'B02 search did not filter synthetic products', 400);
     await clickVisibleSemantics('ຕົວກອງທີ່ເກັບໄວ້', 'button');
     await clickVisibleSemantics('ເກັບຕົວກອງປັດຈຸບັນ', 'button');
     await replaceDraftText('ຊື່ຕົວກອງ', 'Fixture filter A');
@@ -731,11 +735,11 @@ try {
     const savedResetStart = events.length;
     await clickVisibleSemantics('ລ້າງຕົວກອງ', 'button');
     await poll(() => actualQuery(savedResetStart, null), 'B02 reset did not fetch actual first-page defaults', 400);
-    await poll(() => draftShows(['Synthetic Product A','Synthetic Product B']), 'B02 reset did not restore both products', 400);
+    await poll(async () => await productResultVisible('Synthetic Product A') && await productResultVisible('Synthetic Product B'), 'B02 reset did not restore both products', 400);
     const savedApplyStart = events.length;
     await clickVisibleSemantics('ໃຊ້: Fixture filter A', 'button');
     await poll(() => actualQuery(savedApplyStart, 'Synthetic Product A'), 'B02 apply did not restore actual saved search on first page', 400);
-    await poll(async () => await draftShows(['Synthetic Product A']) && !await draftShows(['Synthetic Product B']), 'B02 restored view did not filter actual products', 400);
+    await poll(async () => await productResultVisible('Synthetic Product A') && !await productResultVisible('Synthetic Product B'), 'B02 restored view did not filter actual products', 400);
     assert.deepEqual(await api(`/v1/products/${first}`, 200), restored);
     assert.deepEqual(await api(`/v1/products/${second}`, 200), afterSecond);
     await captureOwnerWebDiagnostic();

@@ -255,8 +255,9 @@ void main() {
       await tap(find.text('Reset filters'));
       expect(catalog.queries.last.search, '');
       await tap(find.text('Next page'));
+      // Desktop DataTable header selects the two eligible non-archived rows.
       await tap(find.byType(Checkbox).first);
-      expect(find.text('1/50 selected'), findsOneWidget);
+      expect(find.text('2/50 selected'), findsOneWidget);
       final before = catalog.queries.length;
       await tap(saved);
       expect(catalog.queries.length, before + 1);
