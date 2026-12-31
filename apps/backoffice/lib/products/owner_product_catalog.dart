@@ -48,8 +48,9 @@ final class ProductPage {
 }
 
 final class ProductCategory {
-  const ProductCategory(this.id, this.name);
+  const ProductCategory(this.id, this.name, {this.archived});
   final String id, name;
+  final bool? archived;
 }
 
 final class ProductCategoryPage {
@@ -118,7 +119,15 @@ final class OwnerProductCatalog implements OwnerProductReader {
     );
     return ProductCategoryPage(
       _items(data)
-          .map((row) => ProductCategory(_text(row['id']), _text(row['name'])))
+          .map(
+            (row) => ProductCategory(
+              _text(row['id']),
+              _text(row['name']),
+              archived: row.containsKey('archived')
+                  ? _flag(row['archived'])
+                  : null,
+            ),
+          )
           .toList(growable: false),
       _next(data),
     );

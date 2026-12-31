@@ -46,6 +46,7 @@ class _Gateway extends Fake
   final productReads = <String>[];
   final groupReads = <String>[];
   Future<ProductSettings> Function(String)? response;
+  Future<ProductCategoryPage> Function(String?)? categoryResponse;
 
   @override
   bool get signOutPending => false;
@@ -96,10 +97,13 @@ class _Gateway extends Fake
       ], null);
 
   @override
-  Future<ProductCategoryPage> readProductCategories({String? after}) async =>
-      const ProductCategoryPage([
-        ProductCategory('prepared-food', 'Prepared food'),
-      ], null);
+  Future<ProductCategoryPage> readProductCategories({String? after}) async {
+    if (categoryResponse case final read?) return read(after);
+    return const ProductCategoryPage([
+      ProductCategory('prepared-food', 'Prepared food', archived: false),
+      ProductCategory('drinks', 'Drinks fixture', archived: true),
+    ], null);
+  }
 
   @override
   Future<ProductSettings> readProductDetail(String id) async {
@@ -283,4 +287,89 @@ void main() {
     expect(find.text('25.000 ₭'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
+  testWidgets(
+    'Product draft keeps all five inputs after failed review and reopening',
+    (tester) async {
+      final gateway = _Gateway();
+      await _desktop(tester, gateway);
+      await tester.tap(find.widgetWithText(TextButton, 'Fixture curry'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('ຮ່າງແກ້ໄຂ'));
+      await tester.pumpAndSettle();
+
+      final fields = find.byType(TextFormField);
+      await tester.enterText(fields.at(0), 'Draft curry');
+      await tester.enterText(fields.at(1), '  DRAFT-SKU  ');
+      await tester.enterText(fields.at(2), '007');
+      await tester.enterText(fields.at(3), '12.50');
+      await tester.tap(find.text('Prepared food'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Drinks fixture').last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('ກວດຮ່າງ'));
+      await tester.pumpAndSettle();
+      expect(find.text('ໃສ່ຈຳນວນກີບເຕັມ'), findsOneWidget);
+      expect(find.text('Draft curry'), findsOneWidget);
+      expect(find.text('  DRAFT-SKU  '), findsOneWidget);
+      expect(find.text('007'), findsOneWidget);
+      expect(find.text('12.50'), findsOneWidget);
+      expect(find.text('Drinks fixture'), findsOneWidget);
+
+      await tester.enterText(fields.at(3), '0');
+      await tester.tap(find.text('ກວດຮ່າງ'));
+      await tester.pumpAndSettle();
+      expect(find.text('0 ₭'), findsOneWidget);
+      expect(find.text('draft-sku'), findsOneWidget);
+      expect(find.text('  DRAFT-SKU  '), findsNothing);
+      expect(find.text('ໝວດໝູ່ຖືກເກັບໄວ້'), findsOneWidget);
+      expect(find.byType(TextFormField), findsNothing);
+
+      await tester.tap(find.text('ກັບຫາລາຍລະອຽດ'));
+      await tester.pumpAndSettle();
+      expect(find.text('Fixture details'), findsOneWidget);
+      expect(find.text('Draft curry'), findsNothing);
+      await tester.tap(find.text('ຮ່າງແກ້ໄຂ'));
+      await tester.pumpAndSettle();
+      expect(find.text('Draft curry'), findsOneWidget);
+      expect(find.text('  DRAFT-SKU  '), findsOneWidget);
+      expect(find.text('007'), findsOneWidget);
+      expect(find.text('0'), findsOneWidget);
+      expect(find.text('Drinks fixture'), findsOneWidget);
+    },
+  );
+  testWidgets(
+    'selected off-page category is unresolved through a read failure',
+    (tester) async {
+      var failed = false;
+      final gateway = _Gateway()
+        ..categoryResponse = (after) async {
+          if (after == null) {
+            return const ProductCategoryPage([
+              ProductCategory('drinks', 'Other category', archived: false),
+            ], 'drinks');
+          }
+          if (!failed) {
+            failed = true;
+            throw const OwnerAuthFailure(OwnerAuthIssue.unavailable);
+          }
+          return const ProductCategoryPage([
+            ProductCategory('prepared-food', 'Prepared food', archived: false),
+          ], null);
+        };
+      await _desktop(tester, gateway);
+      await tester.tap(find.widgetWithText(TextButton, 'Fixture curry'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('ຮ່າງແກ້ໄຂ'));
+      await tester.pumpAndSettle();
+      expect(find.text('ໂຫຼດໝວດໝູ່ເພີ່ມເພື່ອກວດສອບ'), findsOneWidget);
+      expect(find.text('prepared-food'), findsNothing);
+      await tester.tap(find.text('ໝວດໝູ່ເພີ່ມ'));
+      await tester.pumpAndSettle();
+      expect(find.text('ໂຫຼດໝວດໝູ່ບໍ່ສຳເລັດ'), findsOneWidget);
+      await tester.tap(find.text('ໂຫຼດໝວດໝູ່ຄືນ'));
+      await tester.pumpAndSettle();
+      expect(find.text('Prepared food'), findsOneWidget);
+      expect(find.text('ໝວດໝູ່ຍັງໃຊ້ງານ'), findsOneWidget);
+    },
+  );
 }
