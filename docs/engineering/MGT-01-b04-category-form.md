@@ -1,0 +1,9 @@
+# B04 reusable category draft form (not connected to server)
+
+Base exact PR88 `ebc84d0fc29d4e90972cfb157d669c0300ed3b71`, Foundation 52928370257 4/4, Back Office 53/53. Blueprint B04 and §10 require actual catalog management with retained history. The separate controlled form prepares the actual future editor, without exposing a simulated Save to production users. It is not wired into the existing read-only navigation.
+
+- `OwnerCategoryDraftForm` uses the shared design system and Lao/English/Thai copy; supplied business label, explicit local-only notice, name/signed rank/archive fields, invalid input messages and before/after preview with original version. The outer caller owns the immutable draft, receives edits, and must handle any unsaved changes before replacing business, record or version.
+- No network mutation, serializers, save button, persistence, or authority changes. Connected confirmation and real UUID/intended-business contract review remain outstanding; one record's rank preview is not atomic multi-category reorder. The future screen must retain local draft after a failed confirmation and must not silently bind it to a different scope.
+- Three widget cases retained: ordinary edit and exact preview, invalid-to-valid narrow 320dp/200% layout, Lao and Thai copy plus controlled external edits. Pinned Dart 3.14.4 formatter 2 files/0 changed, diff check PASS; Flutter lint package resolution absent in standalone environment. Widget tests/analyzer/build NOT_RUN locally, exact hosted Foundation required. No screenshot/field/production claim.
+
+Initial hosted Foundation 52932554430: server/contracts, iOS, security passed; Flutter Linux 163878681575 stopped at `unnecessary_import` in the test (design system re-exports localization). Removed only the redundant test import, preserving the widget and all assertions. Exact corrected CI must still execute the widget tests before any pass claim.
