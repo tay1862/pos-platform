@@ -395,6 +395,23 @@ try {
     }, 'Combined detail did not show the real product references', 400);
     await captureOwnerWebDiagnostic();
 
+    // Before any request, routing inspection is an explicit read-only action.
+    assert(!events.slice(detailStart).some(event => event.path === '/v1/station-routes'));
+    const routeStart = events.length;
+    await clickVisibleSemantics('ເບິ່ງຈຸດຜະລິດ', 'button');
+    await poll(() => events.slice(routeStart).some(event => event.path === '/v1/station-routes' && event.method === 'GET' && event.status === 200),
+      'B03 did not retrieve the real branch routing configuration on demand', 400);
+    await poll(async () => {
+      const tree = await cdp('Accessibility.getFullAXTree');
+      const names = tree.nodes.filter(node => !node.ignored).map(node => node.name?.value || '');
+      return ['ບໍ່ມີການຕັ້ງຄ່າ','ບໍ່ພົບຈຸດຜະລິດ']
+        .every(label => names.some(name => name.includes(label)));
+    }, 'B03 did not show the real unconfigured production destination', 400);
+    assert(!events.slice(routeStart).some(event => ['POST','PATCH','PUT','DELETE'].includes(event.method)),
+      'Viewing routing configuration made a mutating request');
+    console.log('PASS compiled B03 current branch routing inspection on demand without writes');
+    await captureOwnerWebDiagnostic();
+
     // B03 local-only editing uses the visible text fields and ordinary review controls.
     const draftStart = events.length;
     const draftLabel = 'Synthetic local draft A';
@@ -598,6 +615,21 @@ try {
       'Reopening after discard did not reconstruct actual category baseline', 400);
     assert(!(await visibleLabels()).some(label => label.includes(categoryDraftName)));
     await clickVisibleSemantics('ກັບຫາລາຍການ', 'button');
+    // Closing the taller editor recenters the section controls in the narrow
+    // viewport. Wait for the actual category list and completed layout before
+    // measuring the next visible control, rather than tapping its old location.
+    await poll(async () => {
+      const tree = await cdp('Accessibility.getFullAXTree');
+      const visible = tree.nodes.filter(node => !node.ignored);
+      return visible.some(node => node.role?.value === 'group'
+          && node.name?.value?.includes('Browser Fixture Category')
+          && node.name?.value?.includes('ລຳດັບ: 0'))
+        && !visible.some(node => node.name?.value === 'ແກ້ໄຂໝວດ')
+        && visible.some(node => node.role?.value === 'button'
+          && node.name?.value === 'ກຸ່ມຕົວເລືອກ'
+          && !node.properties?.some(p => p.name === 'disabled' && p.value?.value === true));
+    }, 'B04 category list did not settle after closing the editor', 400);
+    await delay(100);
 
     await clickVisibleSemantics('ກຸ່ມຕົວເລືອກ', 'button');
     await poll(() => shows(['Browser Fixture Modifier','ເລືອກ 0–1']),
