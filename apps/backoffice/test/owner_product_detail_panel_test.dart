@@ -99,6 +99,7 @@ class _Gateway extends Fake
   Future<ProductCategoryPage> readProductCategories({String? after}) async =>
       const ProductCategoryPage([
         ProductCategory('prepared-food', 'Prepared food'),
+        ProductCategory('drinks', 'Drinks fixture'),
       ], null);
 
   @override
@@ -283,4 +284,51 @@ void main() {
     expect(find.text('25.000 ₭'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
+  testWidgets(
+    'Product draft keeps all five inputs after failed review and reopening',
+    (tester) async {
+      final gateway = _Gateway();
+      await _desktop(tester, gateway);
+      await tester.tap(find.widgetWithText(TextButton, 'Fixture curry'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('ຮ່າງແກ້ໄຂ'));
+      await tester.pumpAndSettle();
+
+      final fields = find.byType(TextFormField);
+      await tester.enterText(fields.at(0), 'Draft curry');
+      await tester.enterText(fields.at(1), 'draft-sku');
+      await tester.enterText(fields.at(2), '007');
+      await tester.enterText(fields.at(3), '12.50');
+      await tester.tap(find.text('Prepared food'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Drinks fixture').last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('ກວດຮ່າງ'));
+      await tester.pumpAndSettle();
+      expect(find.text('ໃສ່ຈຳນວນກີບເຕັມ'), findsOneWidget);
+      expect(find.text('Draft curry'), findsOneWidget);
+      expect(find.text('draft-sku'), findsOneWidget);
+      expect(find.text('007'), findsOneWidget);
+      expect(find.text('12.50'), findsOneWidget);
+      expect(find.text('Drinks fixture'), findsOneWidget);
+
+      await tester.enterText(fields.at(3), '0');
+      await tester.tap(find.text('ກວດຮ່າງ'));
+      await tester.pumpAndSettle();
+      expect(find.text('0 ₭'), findsOneWidget);
+      expect(find.byType(TextFormField), findsNothing);
+
+      await tester.tap(find.text('ກັບຫາລາຍລະອຽດ'));
+      await tester.pumpAndSettle();
+      expect(find.text('Fixture details'), findsOneWidget);
+      expect(find.text('Draft curry'), findsNothing);
+      await tester.tap(find.text('ຮ່າງແກ້ໄຂ'));
+      await tester.pumpAndSettle();
+      expect(find.text('Draft curry'), findsOneWidget);
+      expect(find.text('draft-sku'), findsOneWidget);
+      expect(find.text('007'), findsOneWidget);
+      expect(find.text('0'), findsOneWidget);
+      expect(find.text('Drinks fixture'), findsOneWidget);
+    },
+  );
 }
