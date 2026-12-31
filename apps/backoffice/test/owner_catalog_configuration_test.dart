@@ -5,6 +5,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:pos_backoffice/auth/owner_app.dart';
 import 'package:pos_backoffice/auth/owner_gateway.dart';
 import 'package:pos_backoffice/catalog/owner_catalog_configuration.dart';
+import 'package:pos_backoffice/catalog/owner_catalog_workspace.dart';
+import 'package:pos_design_system/pos_design_system.dart';
 import 'package:pos_backoffice/products/owner_product_catalog.dart';
 
 const _scope = (tenantId: 'tenant-fixture', storeId: 'branch-fixture');
@@ -321,4 +323,173 @@ void main() {
     expect(gateway.limits, [5, 1]);
     expect(find.text('Fixture modifier group'), findsOneWidget);
   });
+  testWidgets(
+    'category and modifier drafts stay local across sections, with stale baseline and explicit discard',
+    (tester) async {
+      var currentCategory = _category;
+      final gateway = _Gateway()
+        ..response = (kind, after) async => switch (kind) {
+          CatalogConfigurationKind.categories => CatalogConfigurationPage([
+            currentCategory,
+          ], null),
+          CatalogConfigurationKind.modifiers => const CatalogConfigurationPage([
+            _group,
+          ], null),
+        };
+      await _open(tester, gateway);
+
+      Future<void> tap(Finder control) async {
+        await tester.ensureVisible(control);
+        // ListView geometry is updated on the next layout after scrolling.
+        await tester.pumpAndSettle();
+        expect(control.hitTestable(), findsOneWidget);
+        await tester.tap(control.hitTestable());
+        await tester.pumpAndSettle();
+      }
+
+      final openCategory = find.byKey(
+        const ValueKey(('open-category-draft', 'category-a')),
+      );
+      final openGroup = find.byKey(
+        const ValueKey(('open-modifier-draft', 'group-a')),
+      );
+      final categoryName = find.byKey(const ValueKey('category-draft-name'));
+      final groupName = find.byKey(const ValueKey('modifier-group-name'));
+      final back = find.text('ກັບຫາລາຍການ');
+      await tap(find.text('ໝວດໝູ່').first);
+      await tap(openCategory);
+      await tester.enterText(categoryName, 'Local category draft');
+      await tester.pumpAndSettle();
+      expect(find.text('ແບບຮ່າງເທົ່ານັ້ນ · ຍັງບໍ່ໄດ້ບັນທຶກ'), findsOneWidget);
+      expect(find.text('ບັນທຶກ'), findsNothing);
+      await tap(back);
+      expect(find.text('Fixture category'), findsOneWidget);
+      expect(find.text('Local category draft'), findsNothing);
+
+      await tap(find.text('ກຸ່ມຕົວເລືອກ').first);
+      await tap(openGroup);
+      await tester.enterText(groupName, 'Local group draft');
+      await tester.pumpAndSettle();
+      await tap(find.byKey(const ValueKey('modifier-add-option')));
+      final optionName = find.byKey(
+        const ValueKey(('modifier-name', 'local-option-0')),
+      );
+      await tester.ensureVisible(optionName);
+      await tester.pumpAndSettle();
+      expect(optionName.hitTestable(), findsOneWidget);
+      await tester.enterText(optionName, 'Local extra');
+      await tester.pumpAndSettle();
+      await tap(back);
+      expect(find.text('Fixture modifier group'), findsOneWidget);
+      expect(find.text('Local group draft'), findsNothing);
+
+      currentCategory = const CategorySettings(
+        'category-a',
+        'Updated category baseline',
+        4,
+        sortOrder: 10,
+        archived: false,
+      );
+      await tap(find.text('ໝວດໝູ່').first);
+      await tap(openCategory);
+      expect(find.text('Local category draft'), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('configuration-draft-stale')),
+        findsOneWidget,
+      );
+      await tap(find.byKey(const ValueKey('configuration-discard-draft')));
+      await tap(find.text('ຍົກເລີກ'));
+      expect(find.text('Local category draft'), findsOneWidget);
+      await tap(find.byKey(const ValueKey('configuration-discard-draft')));
+      await tap(
+        find.descendant(
+          of: find.byType(AlertDialog),
+          matching: find.text('ລຶບແບບຮ່າງ'),
+        ),
+      );
+      await tap(openCategory);
+      expect(find.text('Updated category baseline'), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('configuration-draft-stale')),
+        findsNothing,
+      );
+      expect(find.text('Local category draft'), findsNothing);
+      await tap(back);
+      await tap(find.text('ກຸ່ມຕົວເລືອກ').first);
+      await tap(openGroup);
+      expect(find.text('Local group draft'), findsOneWidget);
+      expect(find.text('Local extra'), findsWidgets);
+      expect(
+        find.byKey(const ValueKey(('modifier-name', 'local-option-0'))),
+        findsOneWidget,
+      );
+      // Changing section directly from the editor must retain the same draft.
+      await tap(find.text('ສິນຄ້າ').first);
+      expect(find.text('Fixture product'), findsOneWidget);
+      await tap(find.text('ກຸ່ມຕົວເລືອກ').first);
+      await tap(openGroup);
+      expect(find.text('Local group draft'), findsOneWidget);
+      expect(find.text('Local extra'), findsWidgets);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'local configuration drafts reset when the workspace branch changes',
+    (tester) async {
+      tester.view.physicalSize = const Size(1280, 1250);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final gateway = _Gateway();
+      Widget app(StoreRef scope) => MaterialApp(
+        locale: const Locale('en'),
+        supportedLocales: PosLocale.supported,
+        localizationsDelegates: PosLocale.delegates,
+        theme: PosTheme.build(
+          PosBrand.forest,
+          Brightness.light,
+          const Locale('en'),
+        ),
+        home: Scaffold(
+          body: SingleChildScrollView(
+            child: OwnerCatalogWorkspace(
+              scope: scope,
+              reader: gateway,
+              businessLabel: 'Fixture business',
+            ),
+          ),
+        ),
+      );
+      await tester.pumpWidget(app(_scope));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Categories').first);
+      await tester.pumpAndSettle();
+      final action = find.byKey(
+        const ValueKey(('open-category-draft', 'category-a')),
+      );
+      await tester.tap(action);
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byKey(const ValueKey('category-draft-name')),
+        'Old branch draft',
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Old branch draft'), findsOneWidget);
+      expect(find.text('Business: Fixture business'), findsOneWidget);
+
+      await tester.pumpWidget(
+        app((tenantId: _scope.tenantId, storeId: 'branch-other')),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Old branch draft'), findsNothing);
+      await tester.tap(find.text('Categories').first);
+      await tester.pumpAndSettle();
+      await tester.tap(action);
+      await tester.pumpAndSettle();
+      expect(find.text('Fixture category'), findsOneWidget);
+      expect(find.text('Old branch draft'), findsNothing);
+      expect(tester.takeException(), isNull);
+    },
+  );
 }

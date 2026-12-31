@@ -432,6 +432,7 @@ class _OwnerAppState extends State<OwnerApp> {
             reader: reader,
             scope: store,
             branchLabel: _selected?.storeName,
+            businessLabel: _selected?.tenantName,
           ),
         ],
       ],
