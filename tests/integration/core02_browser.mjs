@@ -390,7 +390,7 @@ try {
     await poll(async () => {
       const tree = await cdp('Accessibility.getFullAXTree');
       const names = tree.nodes.filter(node => !node.ignored).map(node => node.name?.value || '');
-      return ['ລາຍລະອຽດສິນຄ້າ','Browser Fixture Category','Browser Fixture Modifier']
+      return ['ລາຍລະອຽດສິນຄ້າ','Browser Fixture Category','Browser Fixture Modifier','ໃຊ້ລາຄາພື້ນຖານ']
         .every(label => names.some(name => typeof name === 'string' && name.includes(label)));
     }, 'Combined detail did not show the real product references', 400);
     await captureOwnerWebDiagnostic();
@@ -467,6 +467,21 @@ try {
       return row?.name?.value?.includes('25.000');
     }, 'Refreshed list did not display the branch override', 400);
     await captureOwnerWebDiagnostic();
+
+    const overrideDetailStart = events.length;
+    await clickVisibleSemantics('Synthetic Product A', 'button');
+    await poll(() => draftShows([
+      'ລາຍລະອຽດສິນຄ້າ','20.000 ₭','25.000 ₭','ໃຊ້ລາຄາສະເພາະສາຂາ',
+    ]), 'B03 detail did not show actual base, effective price and override source', 400);
+    await clickVisibleSemantics('ກັບຫາລາຍການ', 'button');
+    await poll(async () => {
+      const tree = await cdp('Accessibility.getFullAXTree');
+      return tree.nodes.some(node => !node.ignored && node.role?.value === 'checkbox'
+        && node.name?.value?.includes('Synthetic Product A'));
+    }, 'B03 override detail did not return to the product list', 400);
+    assert(!events.slice(overrideDetailStart).some(event => ['POST','PATCH','PUT','DELETE'].includes(event.method)),
+      'Viewing the price source made a mutating request');
+    console.log('PASS compiled B03 actual branch price override source and read-only detail');
 
     const resetStart = events.length;
     await clickVisibleSemantics('Synthetic Product A', 'checkbox');
@@ -617,7 +632,7 @@ try {
     // and switching B04 sections. The preview must still be local only.
     const reopenedDraftStart = events.length;
     await clickVisibleSemantics('Synthetic Product A', 'button');
-    await poll(() => draftShows(['ລາຍລະອຽດສິນຄ້າ','Synthetic Product A','20.000 ₭']),
+    await poll(() => draftShows(['ລາຍລະອຽດສິນຄ້າ','Synthetic Product A','20.000 ₭','ໃຊ້ລາຄາພື້ນຖານ']),
       'Reopened B03 detail did not show the actual unchanged shared base', 400);
     await clickVisibleSemantics('ຮ່າງແກ້ໄຂ', 'button');
     await poll(() => draftShows(['ຮ່າງແກ້ໄຂສິນຄ້າ','ໝວດໝູ່ຍັງໃຊ້ງານ']),
