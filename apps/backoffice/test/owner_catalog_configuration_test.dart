@@ -572,6 +572,53 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('retry business name preserves an open local draft', (
+    tester,
+  ) async {
+    final pending = Completer<OwnerBusinessPage>();
+    final gateway = _Gateway();
+    gateway.businessResponse = (_) async {
+      if (gateway.businessReads.length == 1) {
+        throw const OwnerAuthFailure(OwnerAuthIssue.unavailable);
+      }
+      return pending.future;
+    };
+    await _open(tester, gateway);
+    await tester.tap(find.text('ໝວດໝູ່').first);
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.byKey(const ValueKey(('open-category-draft', 'category-a'))),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('ທຸລະກິດ: ບໍ່ພົບຊື່ · ID tenant-fixture'), findsOneWidget);
+    final input = find.byKey(const ValueKey('category-draft-name'));
+    await tester.enterText(input, 'Retry keeps this draft');
+    await tester.pumpAndSettle();
+    final retry = find.byKey(const ValueKey('retry-catalog-business-name'));
+    await tester.ensureVisible(retry);
+    await tester.pumpAndSettle();
+    await tester.tap(retry);
+    await tester.pumpAndSettle();
+    expect(gateway.businessReads, [null, null]);
+    expect(retry, findsNothing);
+    expect(find.text('Retry keeps this draft'), findsOneWidget);
+    expect(
+      find.text('ທຸລະກິດ: ກຳລັງໂຫຼດຊື່ · ID tenant-fixture'),
+      findsOneWidget,
+    );
+    pending.complete(
+      const OwnerBusinessPage([
+        OwnerBusiness('tenant-fixture', 'Recovered business'),
+      ], null),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('ທຸລະກິດ: Recovered business'), findsOneWidget);
+    expect(find.text('Retry keeps this draft'), findsOneWidget);
+    expect(retry, findsNothing);
+    expect(gateway.businessReads, [null, null]);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets(
     'cyclic business cursor stops without displaying another business',
     (tester) async {
