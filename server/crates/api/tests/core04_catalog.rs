@@ -397,6 +397,80 @@ fn product_ids(page: &Value) -> Vec<Value> {
         .collect()
 }
 
+/// Optional local full snapshot measurement. Uses the ordinary application
+/// route and parses its actual response; the larger body limit is restricted
+/// to this test helper, not the production handler.
+async fn benchmark_catalog_snapshot(
+    app: &Router,
+    owner: &Session<'_>,
+    tenant: Uuid,
+    store: Uuid,
+    category: Uuid,
+    total: i32,
+) {
+    use std::time::Instant;
+    async fn one(app: &Router, owner: &Session<'_>) -> (usize, SalesCatalog) {
+        let mut request = Request::get(PATH);
+        match owner {
+            Session::Owner { access, origin } => {
+                request = request.header(header::COOKIE, format!("__Host-pos-owner={access}"));
+                if *origin {
+                    request = request.header(header::ORIGIN, OWNER_ORIGIN);
+                }
+            }
+            Session::Native(access) => {
+                request = request.header(header::AUTHORIZATION, format!("Bearer {access}"));
+            }
+        }
+        let response = app
+            .clone()
+            .oneshot(request.body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
+        let body = to_bytes(response.into_body(), 16 * 1024 * 1024)
+            .await
+            .unwrap();
+        let length = body.len();
+        let envelope: Value = serde_json::from_slice(&body).unwrap();
+        let catalog: SalesCatalog = serde_json::from_value(envelope["data"].clone()).unwrap();
+        (length, catalog)
+    }
+    let validate = |catalog: &SalesCatalog| {
+        assert_eq!(catalog.tenant_id, tenant);
+        assert_eq!(catalog.store_id, store);
+        assert_eq!(
+            catalog
+                .products
+                .iter()
+                .filter(|p| p.category_id == category)
+                .count(),
+            total as usize
+        );
+    };
+    for _ in 0..3 {
+        let (_, catalog) = one(app, owner).await;
+        validate(&catalog);
+    }
+    let mut times = Vec::with_capacity(20);
+    let mut max_bytes = 0;
+    for _ in 0..20 {
+        let start = Instant::now();
+        let (bytes, catalog) = one(app, owner).await;
+        times.push(start.elapsed().as_secs_f64() * 1000.0);
+        max_bytes = max_bytes.max(bytes);
+        validate(&catalog);
+    }
+    times.sort_by(f64::total_cmp);
+    let rank = |p: usize| times[(times.len() * p).div_ceil(100) - 1];
+    println!(
+        "BENCH sales_snapshot rows={total} samples=20 p50_ms={:.2} p95_ms={:.2} max_raw_json_bytes={max_bytes}",
+        rank(50),
+        rank(95)
+    );
+}
+
 /// Opt-in local routine performance measurement; uses only synthetic rows.
 /// Called at the end of the fixture so existing event/audit counters are
 /// unaffected. Time covers in-process Axum, real PG and response decoding,
@@ -406,6 +480,7 @@ async fn benchmark_owner_product_filters(
     admin: &PgPool,
     owner: &Session<'_>,
     tenant: Uuid,
+    store: Uuid,
 ) {
     use std::time::Instant;
 
@@ -493,6 +568,9 @@ async fn benchmark_owner_product_filters(
                 rank(50),
                 rank(95)
             );
+        }
+        if env::var("POS_QA_SNAPSHOT_BENCHMARK").as_deref() == Ok("1") {
+            benchmark_catalog_snapshot(app, owner, tenant, store, category, total).await;
         }
     }
 }
@@ -4584,7 +4662,7 @@ async fn owner_catalog_commands_conflict_replay_scope_and_availability_controls(
             .select_store(&recipient_access, tenant, store, Uuid::new_v4())
             .await
             .unwrap();
-        benchmark_owner_product_filters(&app, &admin, &recipient, tenant).await;
+        benchmark_owner_product_filters(&app, &admin, &recipient, tenant, store).await;
     }
 }
 
