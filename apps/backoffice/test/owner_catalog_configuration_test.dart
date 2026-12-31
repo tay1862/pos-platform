@@ -38,6 +38,18 @@ class _Gateway extends Fake
         OwnerCatalogConfigurationReader {
   final reads = <(CatalogConfigurationKind, String?)>[];
   final limits = <int?>[];
+  final businessReads = <String?>[];
+  Future<OwnerBusinessPage> Function(String? after)? businessResponse;
+
+  @override
+  Future<OwnerBusinessPage> businesses({String? after}) async {
+    businessReads.add(after);
+    if (businessResponse case final load?) return load(after);
+    return const OwnerBusinessPage([
+      OwnerBusiness('tenant-fixture', 'Fixture business'),
+    ], null);
+  }
+
   Future<CatalogConfigurationPage> Function(
     CatalogConfigurationKind kind,
     String? after,
@@ -477,6 +489,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Old branch draft'), findsOneWidget);
       expect(find.text('Business: Fixture business'), findsOneWidget);
+      expect(gateway.businessReads, isEmpty);
 
       await tester.pumpWidget(
         app((tenantId: _scope.tenantId, storeId: 'branch-other')),
@@ -492,4 +505,153 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+
+  testWidgets('restored B04 reads exact business name without losing edits', (
+    tester,
+  ) async {
+    final pending = Completer<OwnerBusinessPage>();
+    final gateway = _Gateway()
+      ..businessResponse = (after) async => after == null
+          ? const OwnerBusinessPage([
+              OwnerBusiness('other', 'Wrong business'),
+            ], 'page-two')
+          : pending.future;
+    await _open(tester, gateway);
+    expect(gateway.businessReads, isEmpty);
+    await tester.tap(find.text('ໝວດໝູ່').first);
+    await tester.pumpAndSettle();
+    expect(gateway.businessReads, [null, 'page-two']);
+    await tester.tap(
+      find.byKey(const ValueKey(('open-category-draft', 'category-a'))),
+    );
+    await tester.pumpAndSettle();
+    final label = find.byKey(const ValueKey('category-draft-business'));
+    expect(tester.widget<Text>(label).data, contains('ID tenant-fixture'));
+    await tester.enterText(
+      find.byKey(const ValueKey('category-draft-name')),
+      'Retained local name',
+    );
+    await tester.pumpAndSettle();
+    pending.complete(
+      const OwnerBusinessPage([
+        OwnerBusiness('tenant-fixture', 'Resolved fixture business'),
+      ], null),
+    );
+    await tester.pumpAndSettle();
+    expect(
+      tester.widget<Text>(label).data,
+      'ທຸລະກິດ: Resolved fixture business',
+    );
+    expect(find.text('Retained local name'), findsOneWidget);
+    await tester.tap(find.text('ກຸ່ມຕົວເລືອກ').first);
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.byKey(const ValueKey(('open-modifier-draft', 'group-a'))),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('ທຸລະກິດ: Resolved fixture business'), findsOneWidget);
+    expect(gateway.businessReads, [null, 'page-two']);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('failed business lookup retains explicit current ID fallback', (
+    tester,
+  ) async {
+    final gateway = _Gateway()
+      ..businessResponse = (_) async =>
+          throw const OwnerAuthFailure(OwnerAuthIssue.unavailable);
+    await _open(tester, gateway);
+    await tester.tap(find.text('ໝວດໝູ່').first);
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.byKey(const ValueKey(('open-category-draft', 'category-a'))),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('ທຸລະກິດ: ບໍ່ພົບຊື່ · ID tenant-fixture'), findsOneWidget);
+    expect(gateway.businessReads, [null]);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+    'cyclic business cursor stops without displaying another business',
+    (tester) async {
+      final gateway = _Gateway()
+        ..businessResponse = (_) async => const OwnerBusinessPage([
+          OwnerBusiness('other', 'Wrong business'),
+        ], 'same-page');
+      await _open(tester, gateway);
+      await tester.tap(find.text('ໝວດໝູ່').first);
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(const ValueKey(('open-category-draft', 'category-a'))),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.text('ທຸລະກິດ: ບໍ່ພົບຊື່ · ID tenant-fixture'),
+        findsOneWidget,
+      );
+      expect(find.textContaining('Wrong business'), findsNothing);
+      expect(gateway.businessReads, [null, 'same-page']);
+    },
+  );
+
+  testWidgets('late name response cannot label a changed workspace', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1280, 1250);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final pending = Completer<OwnerBusinessPage>();
+    final gateway = _Gateway();
+    gateway.businessResponse = (_) => gateway.businessReads.length == 1
+        ? pending.future
+        : Future.value(
+            const OwnerBusinessPage([
+              OwnerBusiness('new-tenant', 'New business'),
+            ], null),
+          );
+    Widget app(StoreRef scope) => MaterialApp(
+      locale: const Locale('en'),
+      supportedLocales: PosLocale.supported,
+      localizationsDelegates: PosLocale.delegates,
+      theme: PosTheme.build(
+        PosBrand.forest,
+        Brightness.light,
+        const Locale('en'),
+      ),
+      home: Scaffold(
+        body: SingleChildScrollView(
+          child: OwnerCatalogWorkspace(scope: scope, reader: gateway),
+        ),
+      ),
+    );
+    await tester.pumpWidget(app(_scope));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Categories').first);
+    await tester.pumpAndSettle();
+    expect(gateway.businessReads, [null]);
+    await tester.pumpWidget(
+      app((tenantId: 'new-tenant', storeId: 'new-store')),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Categories').first);
+    await tester.pumpAndSettle();
+    final action = find.byKey(
+      const ValueKey(('open-category-draft', 'category-a')),
+    );
+    await tester.tap(action);
+    await tester.pumpAndSettle();
+    expect(find.text('Business: New business'), findsOneWidget);
+    pending.complete(
+      const OwnerBusinessPage([
+        OwnerBusiness('tenant-fixture', 'Old business'),
+      ], 'unused-cursor'),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Business: New business'), findsOneWidget);
+    expect(find.textContaining('Old business'), findsNothing);
+    expect(gateway.businessReads, [null, null]);
+    expect(tester.takeException(), isNull);
+  });
 }

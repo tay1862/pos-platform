@@ -31,6 +31,7 @@ class OwnerCatalogWorkspace extends StatefulWidget {
 
 class _OwnerCatalogWorkspaceState extends State<OwnerCatalogWorkspace> {
   CatalogConfigurationKind? _kind;
+  Future<String?>? _businessName;
   final _categoryDrafts = <String, CategoryFormDraft>{};
   final _modifierDrafts = <String, ModifierGroupFormDraft>{};
 
@@ -39,9 +40,78 @@ class _OwnerCatalogWorkspaceState extends State<OwnerCatalogWorkspace> {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.scope != widget.scope || oldWidget.reader != widget.reader) {
       _kind = null;
+      _businessName = null;
       _categoryDrafts.clear();
       _modifierDrafts.clear();
     }
+    if (oldWidget.businessLabel != widget.businessLabel) {
+      _businessName = null;
+      if (_kind != null) _startBusinessName();
+    }
+  }
+
+  void _startBusinessName() {
+    final reader = widget.reader;
+    if (widget.businessLabel == null &&
+        _businessName == null &&
+        reader is OwnerGateway) {
+      _businessName = _resolveBusinessName(
+        reader as OwnerGateway,
+        widget.scope,
+      );
+    }
+  }
+
+  // Display-only lookup. The confirmed workspace remains authoritative.
+  Future<String?> _resolveBusinessName(
+    OwnerGateway reader,
+    StoreRef scope,
+  ) async {
+    String? after;
+    final seen = <String>{};
+    try {
+      for (var page = 0; page < 20; page++) {
+        final result = await reader.businesses(after: after);
+        if (!mounted ||
+            widget.scope != scope ||
+            !identical(widget.reader, reader) ||
+            widget.businessLabel != null) {
+          return null;
+        }
+        for (final business in result.items) {
+          if (business.id == scope.tenantId &&
+              business.name.trim().isNotEmpty) {
+            return business.name;
+          }
+        }
+        after = result.next;
+        if (after == null || !seen.add(after)) break;
+      }
+    } catch (_) {
+      // The draft remains usable with an explicit ID fallback.
+    }
+    return null;
+  }
+
+  String _businessLabel(BuildContext context, AsyncSnapshot<String?> snapshot) {
+    if (widget.businessLabel case final label?) return label;
+    if (snapshot.connectionState == ConnectionState.done &&
+        snapshot.data != null) {
+      return snapshot.data!;
+    }
+    final id = widget.scope.tenantId;
+    if (snapshot.connectionState == ConnectionState.waiting) {
+      return context.tr(
+        'ກຳລັງໂຫຼດຊື່ · ID $id',
+        'Loading name · ID $id',
+        'กำลังโหลดชื่อ · ID $id',
+      );
+    }
+    return context.tr(
+      'ບໍ່ພົບຊື່ · ID $id',
+      'Name unavailable · ID $id',
+      'ไม่พบชื่อ · ID $id',
+    );
   }
 
   @override
@@ -91,14 +161,18 @@ class _OwnerCatalogWorkspaceState extends State<OwnerCatalogWorkspace> {
           ),
         ),
         if (kind != null)
-          OwnerCatalogConfigurationPanel(
-            key: ValueKey((widget.scope, kind)),
-            kind: kind,
-            reader: configuration as OwnerCatalogConfigurationReader,
-            scope: widget.scope,
-            businessLabel: widget.businessLabel ?? widget.scope.tenantId,
-            categoryDrafts: _categoryDrafts,
-            modifierDrafts: _modifierDrafts,
+          FutureBuilder<String?>(
+            key: ValueKey(widget.scope),
+            future: _businessName,
+            builder: (context, snapshot) => OwnerCatalogConfigurationPanel(
+              key: ValueKey((widget.scope, kind)),
+              kind: kind,
+              reader: configuration as OwnerCatalogConfigurationReader,
+              scope: widget.scope,
+              businessLabel: _businessLabel(context, snapshot),
+              categoryDrafts: _categoryDrafts,
+              modifierDrafts: _modifierDrafts,
+            ),
           ),
       ],
     );
@@ -109,7 +183,12 @@ class _OwnerCatalogWorkspaceState extends State<OwnerCatalogWorkspace> {
     child: PosButton(
       title,
       kind: _kind == kind ? PosButtonKind.primary : PosButtonKind.secondary,
-      onPressed: _kind == kind ? null : () => setState(() => _kind = kind),
+      onPressed: _kind == kind
+          ? null
+          : () => setState(() {
+              _kind = kind;
+              if (kind != null) _startBusinessName();
+            }),
     ),
   );
 }

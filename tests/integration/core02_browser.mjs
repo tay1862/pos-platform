@@ -549,10 +549,12 @@ try {
     // Start from real configuration snapshots. B04 edits here are local drafts.
     const baselineCategory = await api(`/v1/categories/${category}`, 200);
     const baselineGroup = await api(`/v1/modifier-groups/${modifier}`, 200);
-    // The catalog was reloaded above after branch selection. The local draft
-    // intentionally displays the exact selected business ID when the name is
-    // no longer in memory; verify that ID, not a generic business label.
-    const reloadedBusinessLabel = `ທຸລະກິດ: ${fixture.tenant_id}`;
+    // After reload, resolve the exact selected business name via the existing
+    // discovery read, without changing the confirmed branch or saving a draft.
+    await poll(() => events.slice(configurationStart).some(event =>
+      event.path === '/v1/tenants?limit=25' && event.method === 'GET' && event.status === 200),
+      'B04 did not resolve the actual business name after reload', 400);
+    const reloadedBusinessLabel = 'ທຸລະກິດ: Synthetic Browser Business';
     const categoryDraftName = 'Local category browser draft';
     const groupDraftName = 'Local group browser draft';
     await clickVisibleSemantics('ຮ່າງແກ້ໄຂໝວດ', 'button');
