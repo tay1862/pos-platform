@@ -10,6 +10,10 @@ environment:
 dependencies:
   pos_design_system:
     path: ../../packages/design_system
+  pos_localization:
+    path: ../../packages/localization
+  material_ui: 1.14.0
+  web: 1.1.2
   flutter:
     sdk: flutter
 
