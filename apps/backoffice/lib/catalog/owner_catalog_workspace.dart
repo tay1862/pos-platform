@@ -164,15 +164,45 @@ class _OwnerCatalogWorkspaceState extends State<OwnerCatalogWorkspace> {
           FutureBuilder<String?>(
             key: ValueKey(widget.scope),
             future: _businessName,
-            builder: (context, snapshot) => OwnerCatalogConfigurationPanel(
-              key: ValueKey((widget.scope, kind)),
-              kind: kind,
-              reader: configuration as OwnerCatalogConfigurationReader,
-              scope: widget.scope,
-              businessLabel: _businessLabel(context, snapshot),
-              categoryDrafts: _categoryDrafts,
-              modifierDrafts: _modifierDrafts,
-            ),
+            builder: (context, snapshot) {
+              final attempted = _businessName;
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (widget.businessLabel == null &&
+                      attempted != null &&
+                      snapshot.connectionState == ConnectionState.done &&
+                      snapshot.data == null) ...[
+                    PosButton(
+                      context.tr(
+                        'ລອງໂຫຼດຊື່ທຸລະກິດຄືນ',
+                        'Retry business name',
+                        'ลองโหลดชื่อธุรกิจอีกครั้ง',
+                      ),
+                      key: const ValueKey('retry-catalog-business-name'),
+                      kind: PosButtonKind.secondary,
+                      onPressed: () {
+                        if (!identical(_businessName, attempted)) return;
+                        setState(() {
+                          _businessName = null;
+                          _startBusinessName();
+                        });
+                      },
+                    ),
+                    const SizedBox(height: PosSpace.sm),
+                  ],
+                  OwnerCatalogConfigurationPanel(
+                    key: ValueKey((widget.scope, kind)),
+                    kind: kind,
+                    reader: configuration as OwnerCatalogConfigurationReader,
+                    scope: widget.scope,
+                    businessLabel: _businessLabel(context, snapshot),
+                    categoryDrafts: _categoryDrafts,
+                    modifierDrafts: _modifierDrafts,
+                  ),
+                ],
+              );
+            },
           ),
       ],
     );
