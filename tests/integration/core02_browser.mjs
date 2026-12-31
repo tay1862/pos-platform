@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
-import { createHash, X509Certificate } from 'node:crypto';
+import { createHash, randomUUID, X509Certificate } from 'node:crypto';
 import { once } from 'node:events';
-import { readFileSync } from 'node:fs';
+import { readFileSync, createReadStream, statSync, mkdirSync, writeFileSync } from 'node:fs';
 import { readFile as read } from 'node:fs/promises';
 import { request } from 'node:http';
 import { createServer } from 'node:https';
-import { join } from 'node:path';
+import { join, resolve, sep, extname } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 
 const [origin, apiPort, temporary] = process.argv.slice(2);
@@ -25,6 +25,30 @@ const spki = new X509Certificate(tls.cert).publicKey.export({ type: 'spki', form
 const thumbprint = createHash('sha256').update(spki).digest('base64');
 const events = [];
 let clientAddress = '198.51.100.31';
+const webDist = process.env.POS_TEST_OWNER_WEB_DIST ? resolve(process.env.POS_TEST_OWNER_WEB_DIST) : null;
+let serveOwnerWeb = false;
+if (webDist) {
+  assert(statSync(join(webDist, 'index.html')).isFile());
+  assert(statSync(join(webDist, 'main.dart.js')).isFile());
+}
+
+// Serve only the supplied compiled build from the same synthetic HTTPS origin.
+function ownerWebAsset(incoming, outgoing) {
+  const pathname = new URL(incoming.url, origin).pathname;
+  const file = resolve(webDist, '.' + (pathname === '/' ? '/index.html' : pathname));
+  const mime = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.json': 'application/json', '.wasm': 'application/wasm', '.css': 'text/css', '.png': 'image/png', '.woff2': 'font/woff2', '.ttf': 'font/ttf', '.otf': 'font/otf' };
+  let size;
+  try {
+    if (!file.startsWith(webDist + sep)) throw Error('invalid local asset');
+    size = statSync(file);
+    if (!size.isFile()) throw Error('asset not found');
+  } catch {
+    outgoing.writeHead(404); outgoing.end(); return;
+  }
+  outgoing.writeHead(200, { 'Content-Type': mime[extname(file)] || 'application/octet-stream', 'Content-Length': size.size, 'Cache-Control': 'no-store' });
+  createReadStream(file).pipe(outgoing);
+}
+
 
 function fixturePage(response) {
   response.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
@@ -33,13 +57,14 @@ function fixturePage(response) {
 
 const proxy = createServer(tls, (incoming, outgoing) => {
   if (!incoming.url.startsWith('/v1/')) {
-    fixturePage(outgoing);
+    if (serveOwnerWeb) ownerWebAsset(incoming, outgoing);
+    else fixturePage(outgoing);
     return;
   }
   const headers = { ...incoming.headers, 'x-pos-client-ip': clientAddress };
   const backend = request({ host: '127.0.0.1', port: apiPort, path: incoming.url,
     method: incoming.method, headers }, response => {
-    events.push({ path: incoming.url, origin: incoming.headers.origin, status: response.statusCode,
+    events.push({ path: incoming.url, method: incoming.method, origin: incoming.headers.origin, status: response.statusCode,
       hasCookie: Boolean(incoming.headers.cookie) });
     outgoing.writeHead(response.statusCode, response.headers);
     response.pipe(outgoing);
@@ -66,8 +91,8 @@ let socket;
 let id = 0;
 const pending = new Map();
 
-async function poll(check, message) {
-  for (let attempt = 0; attempt < 120; attempt++) {
+async function poll(check, message, attempts = 120) {
+  for (let attempt = 0; attempt < attempts; attempt++) {
     const result = await check();
     if (result) return result;
     await delay(50);
@@ -105,6 +130,85 @@ async function visit(url) {
       return false;
     }
   }, 'Browser did not reach the local HTTPS origin');
+}
+
+async function enableOwnerWebAccessibility() {
+  await cdp('Accessibility.enable');
+  // Flutter's explicit accessibility control is a 1px element at (-1,-1),
+  // so dispatching a pointer at its center never reaches the page viewport.
+  // Activate only this accessibility opt-in via its own DOM click handler.
+  await poll(async () => await evaluate(`(() => {
+    function find(root) {
+      const direct = root.querySelector('flt-semantics-placeholder');
+      if (direct) return direct;
+      for (const element of root.querySelectorAll('*')) {
+        if (element.shadowRoot) {
+          const nested = find(element.shadowRoot);
+          if (nested) return nested;
+        }
+      }
+      return null;
+    }
+    const placeholder = find(document);
+    if (placeholder) { placeholder.click(); return true; }
+    return Boolean(document.querySelector('flt-semantics'));
+  })()`), 'Flutter accessibility opt-in not found', 400);
+}
+
+async function clickVisibleSemantics(label, role = null) {
+  const point = await poll(async () => {
+    try {
+      const tree = await cdp('Accessibility.getFullAXTree');
+      const candidates = tree.nodes.filter(node => !node.ignored && node.backendDOMNodeId &&
+        (!role || node.role?.value === role));
+      const partial = candidates.filter(node => typeof node.name?.value === 'string' && node.name.value.includes(label));
+      const node = candidates.find(node => node.name?.value === label || node.name?.value?.split('\n').includes(label)) ||
+        (role && partial.length === 1 ? partial[0] : undefined);
+      if (node) {
+        await cdp('DOM.scrollIntoViewIfNeeded', {backendNodeId: node.backendDOMNodeId});
+        const model = await cdp('DOM.getBoxModel', {backendNodeId: node.backendDOMNodeId});
+        const quad = model.model.border;
+        return {x:(quad[0]+quad[4])/2,y:(quad[1]+quad[5])/2};
+      }
+    } catch { /* Semantics can be rebuilding; retry. */ }
+    try {
+      return await evaluate(`(() => {
+        const label = ${JSON.stringify(label)};
+        const all = [];
+        function walk(root) {
+          for (const element of root.querySelectorAll('*')) {
+            all.push(element);
+            if (element.shadowRoot) walk(element.shadowRoot);
+          }
+        }
+        walk(document);
+        const match = all.find(element => element.getAttribute('aria-label') === label ||
+          (element.tagName.toLowerCase().startsWith('flt-semantics') && element.textContent.trim() === label));
+        if (!match) return null;
+        match.scrollIntoView({block: 'nearest', inline: 'nearest'});
+        const box = match.getBoundingClientRect();
+        return box.width > 0 && box.height > 0 ? {x:box.x+box.width/2,y:box.y+box.height/2} : null;
+      })()`);
+    } catch { return false; }
+  }, `Visible Owner web control not found: ${label}`, 400);
+  await cdp('Input.dispatchMouseEvent', {type:'mousePressed', x:point.x, y:point.y, button:'left', clickCount:1});
+  await cdp('Input.dispatchMouseEvent', {type:'mouseReleased', x:point.x, y:point.y, button:'left', clickCount:1});
+}
+
+async function captureOwnerWebDiagnostic() {
+  const report = process.env.POS_TEST_OWNER_WEB_REPORT;
+  if (!report || !serveOwnerWeb) return;
+  try {
+    mkdirSync(report, {recursive: true});
+    const screenshot = await cdp('Page.captureScreenshot', {format:'png'});
+    writeFileSync(join(report, 'owner-web.png'), Buffer.from(screenshot.data, 'base64'));
+    const tree = await cdp('Accessibility.getFullAXTree');
+    // Names/roles only, no cookies, credentials, URLs, profile or session files.
+    const visible = tree.nodes.filter(node => !node.ignored && node.name?.value)
+      .map(node => ({role:node.role?.value, name:String(node.name.value).slice(0,160)})).slice(0,150);
+    writeFileSync(join(report, 'visible-accessibility.json'), JSON.stringify(visible,null,2));
+    console.log('Saved synthetic Owner web screenshot and visible accessibility labels');
+  } catch (error) { console.log('Owner web diagnostic unavailable:', String(error)); }
 }
 
 async function api(path, expected, payload) {
@@ -183,6 +287,108 @@ try {
   assert(before.every(cookie => after.some(current => current.name === cookie.name && current.value !== cookie.value)));
   console.log('PASS actual Chromium HttpOnly Secure Strict cookies, refresh rotation and identity lookup');
 
+  if (webDist) {
+    const fixture = await api('/v1/tenants', 201, {
+      command_id: randomUUID(), business_name: 'Synthetic Browser Business',
+      branch_name: 'Synthetic Browser Branch', owner_name: 'Synthetic Browser Owner',
+      register_name: 'Synthetic Register', default_locale: 'lo',
+      timezone: 'Asia/Vientiane', day_cutoff: '04:00',
+    });
+    assert.equal((await api('/v1/me', 200)).status, 'store_selection_required');
+    const start = events.length;
+    serveOwnerWeb = true;
+    await visit(origin);
+    await poll(() => events.slice(start).some(event => event.path === '/v1/tenants?limit=25' && event.status === 200),
+      'Compiled Owner web did not retrieve businesses from the real API', 600);
+    // The following interactions are normal accessible controls in the compiled UI.
+    // No direct session or scope manipulation is performed.
+    await enableOwnerWebAccessibility();
+    await clickVisibleSemantics('Synthetic Browser Business');
+    await poll(() => events.slice(start).some(event => {
+      const url = new URL(event.path, origin);
+      return url.pathname === '/v1/stores' && url.searchParams.get('tenant_id') === fixture.tenant_id && event.status === 200;
+    }), 'Compiled Owner web did not retrieve the selected business branches', 400);
+    // The actual Flutter ListTile accessible name combines title and subtitle.
+    await clickVisibleSemantics('Synthetic Browser Branch Synthetic Browser Business');
+    await poll(() => events.slice(start).some(event => event.path === '/v1/auth/select-store' && event.status === 200),
+      'Compiled Owner web did not submit the selected branch', 400);
+    const selected = await api('/v1/me', 200);
+    assert.equal(selected.status, 'store_selected');
+    assert.equal(selected.tenant_id, fixture.tenant_id);
+    assert.equal(selected.store_id, fixture.store_id);
+    console.log('PASS compiled Owner web selected real synthetic business and branch through the current API');
+
+    // Seed two ordinary synthetic products through the actual authorized API.
+    const category = randomUUID(), modifier = randomUUID(), first = randomUUID(), second = randomUUID();
+    await api('/v1/categories', 201, {command_id: randomUUID(), id: category,
+      data: {name: 'Browser Fixture Category', sort_order: 0, archived: false}});
+    await api('/v1/modifier-groups', 201, {command_id: randomUUID(), id: modifier,
+      data: {name: 'Browser Fixture Modifier', min_select: 0, max_select: 1,
+        options: [{id:randomUUID(),name:'Fixture option',price_delta_lak:0,active:true}]}});
+    for (const [id, name, sku] of [[first, 'Synthetic Product A', 'browser-a'], [second, 'Synthetic Product B', 'browser-b']]) {
+      await api('/v1/products', 201, {command_id: randomUUID(), id,
+        data: {name, sku, category_id: category, base_price_lak: 20000, modifier_group_ids: id === first ? [modifier] : [], archived: false}});
+    }
+    const beforeFirst = await api(`/v1/products/${first}`, 200);
+    const beforeSecond = await api(`/v1/products/${second}`, 200);
+    assert.equal(beforeFirst.branch.available, true);
+    assert.equal(beforeSecond.branch.available, true);
+    // The tall, narrow viewport exercises the responsive card checkboxes,
+    // not a physical-phone claim. Reload gives the connected UI actual data.
+    await cdp('Emulation.setDeviceMetricsOverride', {width:430,height:1600,deviceScaleFactor:1,mobile:false});
+    const catalogStart = events.length;
+    await visit(origin);
+    await poll(() => events.slice(catalogStart).some(event => {
+      const url = new URL(event.path, origin);
+      return url.pathname === '/v1/products' && event.status === 200;
+    }), 'Compiled Owner web did not retrieve the active catalog', 600);
+    await enableOwnerWebAccessibility();
+    await clickVisibleSemantics('Synthetic Product A', 'checkbox');
+    await clickVisibleSemantics('ຕັ້ງໝົດ', 'button');
+    assert(!events.slice(catalogStart).some(event => event.path === '/v1/products/bulk-update'),
+      'No availability write before explicit confirmation');
+    await clickVisibleSemantics('ຢືນຢັນ', 'button');
+    await poll(() => events.slice(catalogStart).some(event => event.path === '/v1/products/bulk-update' && event.status === 200),
+      'Confirmed availability action did not complete through the actual API', 400);
+    const afterFirst = await api(`/v1/products/${first}`, 200);
+    const afterSecond = await api(`/v1/products/${second}`, 200);
+    assert.equal(afterFirst.branch.available, false);
+    assert.equal(afterFirst.branch.version, beforeFirst.branch.version + 1);
+    assert.equal(afterSecond.branch.available, beforeSecond.branch.available);
+    assert.equal(afterSecond.branch.version, beforeSecond.branch.version);
+    assert.equal(afterFirst.base_price_lak, beforeFirst.base_price_lak);
+    const savedEvent = events.findIndex((event, index) => index >= catalogStart && event.path === '/v1/products/bulk-update' && event.status === 200);
+    await poll(() => events.slice(savedEvent + 1).some(event => new URL(event.path, origin).pathname === '/v1/products' && event.status === 200),
+      'Compiled Owner web did not refresh the actual product list after confirmation', 400);
+    console.log('PASS compiled B02 availability confirmation updated exactly one synthetic product in actual PostgreSQL and refreshed the list');
+
+    // The combined narrow UI has a separate accessible name button and checkbox.
+    // Open the visible name, observe real detail/category/modifier reads, then return.
+    const detailStart = events.length;
+    await clickVisibleSemantics('Synthetic Product A', 'button');
+    await poll(() => [ `/v1/products/${first}`, `/v1/categories/${category}`, `/v1/modifier-groups/${modifier}` ]
+      .every(path => events.slice(detailStart).some(event => event.path === path && event.status === 200)),
+      'Combined detail did not fetch the actual product and its references', 400);
+    await poll(async () => {
+      const tree = await cdp('Accessibility.getFullAXTree');
+      const names = tree.nodes.filter(node => !node.ignored).map(node => node.name?.value || '');
+      return ['ລາຍລະອຽດສິນຄ້າ','Browser Fixture Category','Browser Fixture Modifier']
+        .every(label => names.some(name => typeof name === 'string' && name.includes(label)));
+    }, 'Combined detail did not show the real product references', 400);
+    await captureOwnerWebDiagnostic();
+    await clickVisibleSemantics('ກັບຫາລາຍການ', 'button');
+    await poll(async () => {
+      const tree = await cdp('Accessibility.getFullAXTree');
+      const visible = tree.nodes.filter(node => !node.ignored);
+      return visible.some(node => node.role?.value === 'checkbox' && node.name?.value?.includes('Synthetic Product A'))
+        && visible.some(node => node.role?.value === 'button' && node.name?.value === 'Synthetic Product A')
+        && !visible.some(node => node.name?.value === 'ລາຍລະອຽດສິນຄ້າ');
+    }, 'Combined detail did not return to the product list', 400);
+    assert(!events.slice(detailStart).some(event => ['POST','PATCH','PUT','DELETE'].includes(event.method)), 'Read-only detail made no catalog write');
+    console.log('PASS combined B03 read-only product detail, real category/modifier reads and back to B02 list');
+    serveOwnerWeb = false;
+  }
+
   await visit(siblingOrigin);
   await evaluate(`fetch(${JSON.stringify(`${origin}/v1/auth/logout`)}, {
     method: 'POST', credentials: 'include'
@@ -200,6 +406,7 @@ try {
   clientAddress = '198.51.100.32';
   assert.equal((await api('/v1/auth/login', 200, { email, password })).status, 'mfa_required');
 } finally {
+  if (serveOwnerWeb) await captureOwnerWebDiagnostic();
   socket?.close();
   if (browser.exitCode === null) browser.kill();
   proxy.closeAllConnections();
