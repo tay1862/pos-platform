@@ -99,6 +99,29 @@ class _Catalog
   }
 }
 
+class _PriceCatalog extends _Catalog implements OwnerBulkBranchPriceWriter {
+  final priceCommands = <BulkBranchPriceCommand>[];
+  @override
+  Future<void> saveBranchPrice(BulkBranchPriceCommand command) async {
+    priceCommands.add(command);
+    for (var i = 0; i < rows.length; i++) {
+      if (command.rows.containsKey(rows[i].id)) {
+        final row = rows[i];
+        rows[i] = ProductRow(
+          id: row.id,
+          name: row.name,
+          sku: row.sku,
+          category: row.category,
+          effectivePrice: command.priceLak ?? 20000,
+          archived: row.archived,
+          available: row.available,
+          branchVersion: row.branchVersion + 1,
+        );
+      }
+    }
+  }
+}
+
 Widget _app(_Catalog catalog, {String? branchLabel = 'Branch A'}) =>
     MaterialApp(
       locale: const Locale('en'),
@@ -286,4 +309,148 @@ void main() {
     expect(find.text('0/50 selected'), findsOneWidget);
     expect(catalog.commands, isEmpty);
   });
+  test('branch price serializes explicit zero and reset without availability or shared edits', () async {
+    final rows = [_row('a', 0)];
+    final calls = <Object?>[];
+    final writer = OwnerBulkAvailability((path, body) async {
+      expect(path, '/v1/products/bulk-update');
+      expect(body['expected_scope'], {
+        'tenant_id': 'tenant-a',
+        'store_id': 'store-a',
+      });
+      calls.add(body['patch']);
+      return [
+        {'id': 'a', 'version': 1},
+      ];
+    });
+    await writer.saveBranchPrice(
+      BulkBranchPriceCommand(
+        commandId: 'one',
+        scope: _scope,
+        rows: rows,
+        priceLak: 0,
+      ),
+    );
+    await writer.saveBranchPrice(
+      BulkBranchPriceCommand(
+        commandId: 'two',
+        scope: _scope,
+        rows: rows,
+        priceLak: null,
+      ),
+    );
+    expect(calls, [
+      {
+        'branch_price': {'kind': 'override', 'price_lak': 0},
+      },
+      {
+        'branch_price': {'kind': 'base'},
+      },
+    ]);
+    await expectLater(
+      writer.saveBranchPrice(
+        BulkBranchPriceCommand(
+          commandId: 'three',
+          scope: _scope,
+          rows: rows,
+          priceLak: -1,
+        ),
+      ),
+      throwsA(isA<OwnerAuthFailure>()),
+    );
+    expect(calls.length, 2);
+    expect(parseBranchPriceLak('0'), 0);
+    expect(parseBranchPriceLak(' 12000 '), 12000);
+    for (final bad in ['', '-1', '1.5', '1,000', '9007199254740992', '1e3']) {
+      expect(parseBranchPriceLak(bad), isNull);
+    }
+  });
+
+  testWidgets(
+    'branch price confirmation accepts only whole kip and reset preserves availability',
+    (tester) async {
+      tester.view.physicalSize = const Size(1280, 950);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final catalog = _PriceCatalog();
+      await tester.pumpWidget(_app(catalog));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byType(Checkbox).first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Set branch price'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('only for branch Branch A'), findsOneWidget);
+      final field = find.descendant(
+        of: find.byType(AlertDialog),
+        matching: find.byType(TextField),
+      );
+      await tester.enterText(field, '1.5');
+      await tester.pumpAndSettle();
+      expect(find.text('Enter a valid whole kip amount'), findsOneWidget);
+      expect(
+        tester
+            .widget<FilledButton>(find.widgetWithText(FilledButton, 'Confirm'))
+            .onPressed,
+        isNull,
+      );
+      await tester.enterText(field, '0');
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Confirm'));
+      await tester.pumpAndSettle();
+      expect(catalog.priceCommands.single.priceLak, 0);
+      expect(catalog.priceCommands.single.rows, {'Food A': 0, 'Food B': 4});
+      expect(catalog.rows.first.effectivePrice, 0);
+      expect(catalog.rows.first.available, true);
+      await tester.tap(find.byType(Checkbox).first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Use base price'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Confirm'));
+      await tester.pumpAndSettle();
+      expect(catalog.priceCommands.last.priceLak, isNull);
+      expect(catalog.priceCommands.last.rows, {'Food A': 1, 'Food B': 5});
+      expect(catalog.rows.first.effectivePrice, 20000);
+      expect(catalog.rows.first.available, true);
+      expect(catalog.commands, isEmpty);
+    },
+  );
+  testWidgets(
+    'branch price dialog stays usable on narrow view with large text and keyboard',
+    (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1;
+      tester.platformDispatcher.textScaleFactorTestValue = 2;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetViewInsets);
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      final catalog = _PriceCatalog();
+      await tester.pumpWidget(_app(catalog));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.byType(Checkbox).first);
+      await tester.tap(find.byType(Checkbox).first);
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('Set branch price'));
+      await tester.tap(find.text('Set branch price'));
+      await tester.pumpAndSettle();
+      tester.view.viewInsets = const FakeViewPadding(bottom: 240);
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      final input = find.descendant(
+        of: find.byType(AlertDialog),
+        matching: find.byType(TextField),
+      );
+      await tester.ensureVisible(input);
+      await tester.enterText(input, '12000');
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      // Cancel with a live valid amount still must not send a command.
+      tester.view.resetViewInsets();
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+      expect(catalog.priceCommands, isEmpty);
+    },
+  );
 }

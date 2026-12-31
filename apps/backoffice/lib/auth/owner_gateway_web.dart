@@ -36,6 +36,7 @@ final class _BrowserOwnerGateway
         OwnerProductReader,
         OwnerStoreProfileReader,
         OwnerBulkAvailabilityWriter,
+        OwnerBulkBranchPriceWriter,
         OwnerProductDetailReader {
   static const _signOutIntent = 'pos.owner.sign-out-pending.v1';
 
@@ -166,6 +167,11 @@ final class _BrowserOwnerGateway
   Future<void> saveAvailability(BulkAvailabilityCommand command) =>
       OwnerBulkAvailability((path, body) => _requestData(path, body: body))
           .saveAvailability(command);
+
+  @override
+  Future<void> saveBranchPrice(BulkBranchPriceCommand command) =>
+      OwnerBulkAvailability((path, body) => _requestData(path, body: body))
+          .saveBranchPrice(command);
 
   @override
   Future<ProductSettings> readProductDetail(String id) =>
