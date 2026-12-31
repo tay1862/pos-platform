@@ -82,6 +82,9 @@ async fn owner_passkeys_and_session_cookies_work_in_chromium() {
         if let Some(chromium) = env::var_os("POS_TEST_CHROMIUM") {
             browser.env("POS_TEST_CHROMIUM", chromium);
         }
+        if let Some(dist) = env::var_os("POS_TEST_OWNER_WEB_DIST") {
+            browser.env("POS_TEST_OWNER_WEB_DIST", dist);
+        }
         browser.status()
     })
     .await;
