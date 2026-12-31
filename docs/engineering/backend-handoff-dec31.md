@@ -3,6 +3,12 @@
 Approved architecture and source of truth: [POS_Master_Blueprint_v1.0.md](../blueprint/POS_Master_Blueprint_v1.0.md), SHA-256 de8a31e415beffbbb9543bcf308c2e4b67f3a6749ef50c4f26db2e03336faa12. Follow [AGENTS.md](../../AGENTS.md), [backlog](../backlog.md), and [AI coordination Issue #13](https://github.com/tay1862/pos-platform/issues/13). Do not switch hosting architecture, allow real funds, merge main, self-approve or deploy production. The approved stack remains Rust/Axum/Tokio/SQLx/PostgreSQL and Flutter, Linux VPS/Docker Compose/Caddy. Provider and commercial/fiscal policies remain unapproved. This is a documentation snapshot, not a new acceptance decision.
 
 
+## Superseding checkpoint — 07:21 Laos
+
+- Current combined candidate integrates exact PR62 `1b211e69668df66e76ef145b17c9e21cb181d1e0` and Codex PR63 `19d55f1a50f15c6f7fd32c4a0985cc9aef246ac4`, exact common ancestor PR59. [Combined QA](../qa/integration-management-dec31.md): locked Rust52 ordinary/15 ignored, strict/contracts, all five fresh native PostgreSQL suites, full current synthetic restore and configured source/restored API/worker pass. No claim of full external review or exact hosted CI until completed.
+- Codex separately verified normal PR62 synthetic restore (45 migration records, 30 notifications each source/restore, all processes stopped). [Evidence](https://github.com/tay1862/pos-platform/issues/13#issuecomment-8239121566). Dot separately tested exact PR63 product list literal search/filter with native CORE04, Rust51 and strict/contracts passed. [Evidence](https://github.com/tay1862/pos-platform/issues/13#issuecomment-8239040087).
+- Codex quota became unavailable when starting a separate routine product-filter benchmark, without a published result. This is not a code failure or approval to bypass controls. Dot continues eligible normal software/QA tasks. FIN-03 correction remains unresolved; dependent tasks, all approval/field/release gates remain open.
+
 ## Superseding checkpoint — 07:10 Laos
 
 - Latest published integrated draft PR61 `d32fc9da1984057c15cca8b647f2c969a69301d9` / `0d8e74fca2c2e5f5118bdfcac260ffba5145bf2c`: current DB media readiness aggregate test-only on PR60 employee audit (Rust52 and fresh native CORE04/configured process smoke passed). PR61 preserves source data, no storage cleanup. Hosted CI pending.
