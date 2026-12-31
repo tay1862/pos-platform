@@ -132,6 +132,19 @@ def main():
     core.sql(core.CLEAN, f"""INSERT INTO pos.tax_profiles
         (tenant_id,id,name,rate_bps,inclusive,rounding_policy)
         VALUES ({legacy_tenant},{legacy_id},'Retained invalid QA',10001,false,'unknown_policy');""")
+    # Two retained pre-media reference examples: one legacy external label
+    # and one canonical-looking reference without a durable upload receipt.
+    # Neither is real media and the migration must preserve both for review.
+    retained_media_product, retained_canonical_product = map(core.id_, (818,819))
+    retained_asset = core.id_(898).strip("'")
+    tenant_text = legacy_tenant.strip("'")
+    product_text = retained_canonical_product.strip("'")
+    retained_canonical_key = (f"tenants/{tenant_text}/products/{product_text}/"
+                              f"assets/{retained_asset}/thumbnail.jpg")
+    core.sql(core.CLEAN,f"""UPDATE pos.products SET image_key='qa-retained-legacy'
+        WHERE (tenant_id,id)=({legacy_tenant},{retained_media_product});
+        UPDATE pos.products SET image_key='{retained_canonical_key}'
+        WHERE (tenant_id,id)=({legacy_tenant},{retained_canonical_product});""")
     # Retained explicit baseline-disabled/limits and unknown keys must survive
     # the seed backfill; absent defaults are initialized without a paid tier.
     core.sql(core.CLEAN, f"""INSERT INTO pos.tenant_modules(tenant_id,module_key,enabled,limits)
@@ -177,6 +190,12 @@ def main():
     core.value(core.CLEAN, "SELECT has_table_privilege('pos_runtime','pos.tenant_modules','INSERT');", "f")
     core.value(core.CLEAN, "SELECT has_table_privilege('pos_owner_auth','pos.tenant_modules','INSERT');", "f")
     print("PASS V1 baseline seed preserved explicit legacy rows, removed temporary policy and no runtime write",flush=True)
+    media_audit=(core.ROOT / "server/db/audit-product-media-readiness.sql").read_text()
+    core.value(core.CLEAN,media_audit,"2|1|1")
+    core.value(core.CLEAN,f"SELECT image_key FROM pos.products WHERE (tenant_id,id)=({legacy_tenant},{retained_media_product});","qa-retained-legacy")
+    core.value(core.CLEAN,f"SELECT image_key FROM pos.products WHERE (tenant_id,id)=({legacy_tenant},{retained_canonical_product});",retained_canonical_key)
+    print("PASS read-only database media readiness flags retained references without modifying them",flush=True)
+
     core.value(core.UPGRADE, "SELECT id FROM public.fnd01_upgrade_marker;", 17)
     core.value(core.UPGRADE, f"""
         SELECT catalog_version || ':' || routing_version
@@ -217,6 +236,10 @@ def main():
         "cargo", "test", "--manifest-path", str(core.ROOT / "server/Cargo.toml"),
         "--locked", "-p", "pos-api", "--test", "core04_catalog", "--", "--ignored",
     ], env=env, check=True)
+    # Actual synthetic API upload wrote its canonical reference and durable
+    # receipt. Reports contain aggregate counts only; no provider is contacted.
+    core.value(core.UPGRADE,media_audit,"1|0|0")
+    print("PASS read-only database media readiness verifies current API upload receipt",flush=True)
     # Build and launch the real process, not the in-process Axum test router.
     subprocess.run(["cargo", "build", "--manifest-path", str(core.ROOT / "server/Cargo.toml"),
                     "--locked", "-p", "pos-api", "--bin", "pos-api",
