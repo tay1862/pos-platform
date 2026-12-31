@@ -540,6 +540,56 @@ async fn benchmark_catalog_snapshot(
         rank(50),
         rank(95)
     );
+    if env::var("POS_QA_SNAPSHOT_BURST").as_deref() == Ok("1") {
+        // Fixed, bounded local concurrent initial-refresh requests. All use
+        // the same synthetic authorized fixture, not separate physical devices.
+        let timed = || async {
+            let start = Instant::now();
+            let (bytes, catalog) = one(app, owner).await;
+            (start.elapsed().as_secs_f64() * 1000.0, bytes, catalog)
+        };
+        let mut burst_times = Vec::with_capacity(30);
+        let mut wave_times = Vec::with_capacity(3);
+        for wave in 0..4 {
+            let start = Instant::now();
+            let (a, b, c, d, e, f, g, h, i, j) = tokio::join!(
+                timed(),
+                timed(),
+                timed(),
+                timed(),
+                timed(),
+                timed(),
+                timed(),
+                timed(),
+                timed(),
+                timed()
+            );
+            let elapsed = start.elapsed().as_secs_f64() * 1000.0;
+            for (duration, bytes, catalog) in [a, b, c, d, e, f, g, h, i, j] {
+                validate(&catalog);
+                assert_eq!(bytes, max_bytes);
+                assert!(
+                    serde_json::to_value(&catalog).unwrap() == expected,
+                    "Concurrent full snapshot differs from verified projection"
+                );
+                if wave != 0 {
+                    burst_times.push(duration);
+                }
+            }
+            if wave != 0 {
+                wave_times.push(elapsed);
+            }
+        }
+        burst_times.sort_by(f64::total_cmp);
+        wave_times.sort_by(f64::total_cmp);
+        let burst_rank = |p: usize| burst_times[(burst_times.len() * p).div_ceil(100) - 1];
+        println!(
+            "BENCH sales_snapshot_burst rows={total} concurrent=10 waves=3 samples=30 p50_ms={:.2} p95_ms={:.2} wave_max_ms={:.2}",
+            burst_rank(50),
+            burst_rank(95),
+            wave_times[2]
+        );
+    }
 }
 
 /// Opt-in local routine performance measurement; uses only synthetic rows.
