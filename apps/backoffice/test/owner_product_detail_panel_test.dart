@@ -7,6 +7,7 @@ import 'package:pos_backoffice/auth/owner_app.dart';
 import 'package:pos_backoffice/auth/owner_gateway.dart';
 import 'package:pos_backoffice/products/owner_product_catalog.dart';
 import 'package:pos_backoffice/products/owner_product_detail.dart';
+import 'package:pos_backoffice/products/owner_product_route.dart';
 
 const _business = OwnerBusiness('tenant-fixture', 'Fixture business');
 const _original = OwnerStore(
@@ -131,6 +132,28 @@ class _Gateway extends Fake
   }
 }
 
+class _RouteGateway extends _Gateway implements OwnerProductRouteReader {
+  final routeReads = <(String, String)>[];
+
+  @override
+  Future<ProductRoutePreview> readProductRoute(
+    String productId,
+    String categoryId,
+  ) async {
+    routeReads.add((productId, categoryId));
+    if (routeReads.length == 2) {
+      throw const OwnerAuthFailure(OwnerAuthIssue.unavailable);
+    }
+    return const ProductRoutePreview(
+      ProductRouteSource.category,
+      ProductRouteState.station,
+      stationName: 'Fixture kitchen',
+      stationId: 'kitchen',
+      version: 4,
+    );
+  }
+}
+
 Future<void> _desktop(WidgetTester tester, _Gateway gateway) async {
   tester.view.physicalSize = const Size(1280, 950);
   tester.view.devicePixelRatio = 1;
@@ -251,6 +274,39 @@ void main() {
     expect(gateway.groupReads, ['modifier-1', 'modifier-1']);
     expect(gateway.productReads, ['curry']);
     expect(find.text('ໂຫຼດຊື່ຄືນ'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('product route reads only on demand and can refresh or retry', (
+    tester,
+  ) async {
+    final gateway = _RouteGateway();
+    await _desktop(tester, gateway);
+    await tester.tap(find.widgetWithText(TextButton, 'Fixture curry'));
+    await tester.pumpAndSettle();
+    expect(gateway.routeReads, isEmpty);
+    final view = find.text('ເບິ່ງຈຸດຜະລິດ');
+    await tester.ensureVisible(view);
+    await tester.pumpAndSettle();
+    await tester.tap(view);
+    await tester.pumpAndSettle();
+    expect(gateway.routeReads, [('curry', 'prepared-food')]);
+    expect(find.text('Fixture kitchen'), findsOneWidget);
+    expect(find.text('ຕາມໝວດໝູ່'), findsOneWidget);
+    final refresh = find.text('ໂຫຼດຈຸດຜະລິດຄືນ');
+    await tester.ensureVisible(refresh);
+    await tester.pumpAndSettle();
+    await tester.tap(refresh);
+    await tester.pumpAndSettle();
+    expect(find.text('Fixture kitchen'), findsNothing);
+    final retry = find.text('ລອງໃໝ່');
+    await tester.ensureVisible(retry);
+    await tester.pumpAndSettle();
+    await tester.tap(retry);
+    await tester.pumpAndSettle();
+    expect(find.text('Fixture kitchen'), findsOneWidget);
+    expect(gateway.routeReads, List.filled(3, ('curry', 'prepared-food')));
+    expect(gateway.productReads, ['curry']);
     expect(tester.takeException(), isNull);
   });
 

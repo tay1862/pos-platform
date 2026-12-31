@@ -4,6 +4,8 @@ import 'package:pos_design_system/pos_design_system.dart';
 import 'package:pos_localization/pos_localization.dart';
 
 import 'owner_product_detail.dart';
+import 'owner_product_route.dart';
+import 'owner_product_route_panel.dart';
 
 class OwnerProductDetailPanel extends StatefulWidget {
   const OwnerProductDetailPanel({
@@ -216,6 +218,15 @@ class _OwnerProductDetailPanelState extends State<OwnerProductDetailPanel> {
             ),
           ],
         ),
+        if (widget.reader case final OwnerProductRouteReader reader) ...[
+          const SizedBox(height: PosSpace.lg),
+          OwnerProductRoutePanel(
+            key: ValueKey((product.id, product.categoryId)),
+            reader: reader,
+            productId: product.id,
+            categoryId: product.categoryId,
+          ),
+        ],
         const SizedBox(height: PosSpace.lg),
         Text(
           context.tr('ກຸ່ມຕົວເລືອກ', 'Modifier groups', 'กลุ่มตัวเลือก'),
