@@ -6,6 +6,10 @@ on:
       - 'server/**'
       - 'deploy/docker/**'
       - 'deploy/compose/init-postgres.sql'
+      - 'tests/integration/configured_image_readiness.py'
+      - 'tests/integration/staging_process_readiness.py'
+      - 'tests/integration/core01_postgres.py'
+      - 'tests/integration/core02_enrollment_postgres.py'
       - '.github/workflows/backend-images.yml'
   workflow_dispatch:
 
@@ -22,3 +26,21 @@ jobs:
           persist-credentials: false
       - name: Build and smoke test local-only images
         run: bash deploy/docker/smoke-backend.sh
+
+      - name: Configured API and worker images on disposable PostgreSQL
+        run: |
+          set -euo pipefail
+          cargo install sqlx-cli --version 0.9.1 --locked --no-default-features --features postgres,rustls
+          image="$(docker compose -f deploy/compose/development.yaml config --images)"
+          export PGPASSWORD="$(openssl rand -hex 24)" PGUSER=postgres PGHOST=127.0.0.1
+          export POS_CORE01_PG_CONTAINER="configured-image-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          trap 'docker rm -f "$POS_CORE01_PG_CONTAINER" >/dev/null 2>&1 || true' EXIT
+          docker run --rm -d --name "$POS_CORE01_PG_CONTAINER" \
+            -e "POSTGRES_PASSWORD=$PGPASSWORD" -p 127.0.0.1::5432 "$image"
+          for attempt in $(seq 1 45); do
+            docker exec "$POS_CORE01_PG_CONTAINER" pg_isready -h 127.0.0.1 -U postgres && break
+            sleep 1
+          done
+          docker exec "$POS_CORE01_PG_CONTAINER" pg_isready -h 127.0.0.1 -U postgres
+          export PGPORT="$(docker port "$POS_CORE01_PG_CONTAINER" 5432/tcp | cut -d: -f2)"
+          python3 tests/integration/configured_image_readiness.py --images
