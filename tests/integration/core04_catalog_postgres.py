@@ -5,6 +5,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import tempfile
+import time
 
 import core01_postgres as core
 from core02_enrollment_postgres import dsn
@@ -108,6 +109,55 @@ def verify_catalog_amount_bounds(migrations):
     ):
         core.sql(db, statement, error="23514")
     print("PASS retained unsafe catalog price blocks migration without altering data and all catalog money columns reject unsafe values", flush=True)
+
+
+def verify_current_schema_restore(source, restored, migrations, media_audit):
+    # All contents are synthetic. Keep the logical dump only in memory in
+    # this dedicated cluster and restore into the separately created empty DB.
+    ledger = ("SELECT version,encode(checksum,'hex') "
+              "FROM pos_migrations._sqlx_migrations ORDER BY version;")
+    counts = """SELECT jsonb_build_object(
+        'tenants',(SELECT count(*) FROM pos.tenants),
+        'stores',(SELECT count(*) FROM pos.stores),
+        'products',(SELECT count(*) FROM pos.products),
+        'commands',(SELECT count(*) FROM pos.processed_commands),
+        'order_lines',(SELECT count(*) FROM pos.order_lines),
+        'audits',(SELECT count(*) FROM pos.audit_events),
+        'events',(SELECT count(*) FROM pos.store_event_stream),
+        'outbox',(SELECT count(*) FROM pos.outbox_events),
+        'receipts',(SELECT count(*) FROM pos.receipts));"""
+    original_ledger = core.sql(source, ledger)
+    original_counts = core.sql(source, counts)
+    original_media = core.sql(source, media_audit)
+    started = time.monotonic()
+    # Match the existing fixture's explicit loopback connection parameters;
+    # never allow the CLI to fall back to a system Unix socket.
+    assert core.HOST == "127.0.0.1"
+    fixture_env = dict(os.environ, PGHOST=core.HOST, PGPORT=core.PORT, PGUSER=core.ADMIN)
+    archive = core.run(core.pg_tool("pg_dump", "--no-password", "-Fc", source),
+                       env=fixture_env, text=False)
+    assert archive.startswith(b"PGDMP"), "Expected PostgreSQL logical dump"
+    core.run(core.pg_tool("pg_restore", "--no-password", "--exit-on-error",
+                          "--single-transaction", "-d", restored),
+             source=archive, env=fixture_env, text=False)
+    # Role groups already exist in this same synthetic cluster. Database
+    # connection and search-path configuration are restored explicitly using
+    # the versioned provisioning scripts; schema objects and data are from dump.
+    for adapter in ("core-01", "owner-enrollment", "device-auth", "owner-auth"):
+        core.sql(restored, (core.ROOT / f"server/db/bootstrap-{adapter}.sql").read_text())
+    core.sql(restored, f"GRANT CONNECT ON DATABASE {restored} TO pos_health;")
+    core.value(restored, ledger, original_ledger)
+    core.migrate(restored, migrations)
+    core.value(restored, ledger, original_ledger)
+    core.value(restored, counts, original_counts)
+    core.value(restored, media_audit, original_media)
+    core.value(restored, "SELECT id FROM public.fnd01_upgrade_marker;", 17)
+    # Preserve source data; the later normal worker smoke is the only
+    # deliberate change to source outbox state.
+    core.value(source, counts, original_counts)
+    print(f"PASS full current synthetic database dump/restore, migration no-op, "
+          f"record counts and media readiness ({time.monotonic()-started:.1f}s local)",
+          flush=True)
 
 
 def main():
@@ -240,6 +290,7 @@ def main():
     # receipt. Reports contain aggregate counts only; no provider is contacted.
     core.value(core.UPGRADE,media_audit,"1|0|0")
     print("PASS read-only database media readiness verifies current API upload receipt",flush=True)
+    verify_current_schema_restore(core.UPGRADE, core.RESTORE, migrations, media_audit)
     # Build and launch the real process, not the in-process Axum test router.
     subprocess.run(["cargo", "build", "--manifest-path", str(core.ROOT / "server/Cargo.toml"),
                     "--locked", "-p", "pos-api", "--bin", "pos-api",
@@ -266,6 +317,22 @@ def main():
     run_worker_process((target / "debug/pos-worker").resolve(),
                        worker_dsn=dsn(core.WORKER,core.PASSWORD,core.UPGRADE),
                        scope=scope,pending_count=pending_count)
+    run_staging_process(
+        (target / "debug/pos-api").resolve(),
+        health_dsn=dsn("pos_health", "pos_health", core.RESTORE),
+        enrollment_dsn=dsn(enrollment_login, core.PASSWORD, core.RESTORE),
+        owner_dsn=dsn(owner_login, core.PASSWORD, core.RESTORE),
+        device_dsn=dsn(device_login, core.PASSWORD, core.RESTORE),
+        runtime_dsn=dsn(core.APP, core.PASSWORD, core.RESTORE),
+    )
+    def restored_pending_count():
+        return int(core.sql(core.RESTORE, f"""SELECT count(*) FROM pos.outbox_events
+            WHERE (tenant_id,store_id)=({tenant_id},{store_id})
+            AND consumer='store_notifications' AND delivery_status='PENDING';"""))
+    run_worker_process((target / "debug/pos-worker").resolve(),
+                       worker_dsn=dsn(core.WORKER, core.PASSWORD, core.RESTORE),
+                       scope=scope, pending_count=restored_pending_count)
+    print("PASS restored full-schema database starts configured API and worker", flush=True)
     print("PASS CORE-04 scoped PostgreSQL catalog reads, versioned management writes and historical order snapshots")
 
 
