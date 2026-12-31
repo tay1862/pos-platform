@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pos_backoffice/auth/owner_gateway.dart';
@@ -308,6 +309,95 @@ void main() {
       await tap(find.byKey(const ValueKey(('remove-saved-view', 'food view'))));
       expect(saved, findsNothing);
       expect(catalog.commands, isEmpty);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'catalog Ctrl and Cmd K focus search without submitting or clearing rows',
+    (tester) async {
+      tester.view.physicalSize = const Size(1280, 1250);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final catalog = _SavedViewCatalog();
+      await tester.pumpWidget(_app(catalog));
+      await tester.pumpAndSettle();
+      final search = find.byType(TextField).first;
+      final node = tester.widget<TextField>(search).focusNode!;
+      await tester.tap(find.byType(Checkbox).first);
+      await tester.pumpAndSettle();
+      expect(find.text('2/50 selected'), findsOneWidget);
+      await tester.enterText(search, 'Unsubmitted search');
+      await tester.pumpAndSettle();
+      expect(node.hasFocus, isTrue);
+      expect(find.text('List shortcut: Ctrl/⌘+K'), findsOneWidget);
+      final reads = catalog.queries.length;
+      for (final modifier in [
+        LogicalKeyboardKey.controlLeft,
+        LogicalKeyboardKey.metaLeft,
+      ]) {
+        await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+        await tester.pumpAndSettle();
+        expect(node.hasFocus, isFalse);
+        await tester.sendKeyDownEvent(modifier);
+        await tester.sendKeyEvent(LogicalKeyboardKey.keyK);
+        await tester.sendKeyUpEvent(modifier);
+        await tester.pumpAndSettle();
+        expect(node.hasFocus, isTrue);
+        expect(
+          tester.widget<TextField>(search).controller!.text,
+          'Unsubmitted search',
+        );
+        expect(catalog.queries.length, reads);
+        expect(find.text('2/50 selected'), findsOneWidget);
+      }
+      await tester.testTextInput.receiveAction(TextInputAction.search);
+      await tester.pumpAndSettle();
+      expect(catalog.queries.length, reads + 1);
+      expect(catalog.queries.last.search, 'Unsubmitted search');
+      expect(find.text('0/50 selected'), findsOneWidget);
+      expect(catalog.commands, isEmpty);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'search shortcut cannot focus hidden list while bulk confirmation or product detail is open',
+    (tester) async {
+      tester.view.physicalSize = const Size(1280, 1250);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final catalog = _SavedViewCatalog();
+      await tester.pumpWidget(_app(catalog));
+      await tester.pumpAndSettle();
+      final node = tester
+          .widget<TextField>(find.byType(TextField).first)
+          .focusNode!;
+      Future<void> shortcut() async {
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+        await tester.sendKeyEvent(LogicalKeyboardKey.keyK);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+        await tester.pumpAndSettle();
+      }
+
+      await tester.tap(find.byType(Checkbox).first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Set sold out'));
+      await tester.pumpAndSettle();
+      await shortcut();
+      expect(find.byType(AlertDialog), findsOneWidget);
+      expect(node.hasFocus, isFalse);
+      expect(catalog.commands, isEmpty);
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(TextButton, 'Food A'));
+      await tester.pumpAndSettle();
+      await shortcut();
+      expect(find.text('Product details'), findsOneWidget);
+      expect(node.hasFocus, isFalse);
+      expect(catalog.queries.length, 1);
       expect(tester.takeException(), isNull);
     },
   );
