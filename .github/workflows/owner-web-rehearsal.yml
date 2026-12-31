@@ -65,7 +65,17 @@ jobs:
           export PGPORT="$(docker port "$POS_CORE01_PG_CONTAINER" 5432/tcp | cut -d: -f2)"
           export POS_TEST_CHROMIUM="$(command -v google-chrome || command -v chromium)"
           export POS_TEST_OWNER_WEB_DIST="$RUNNER_TEMP/pos-owner-web"
+          export POS_TEST_OWNER_WEB_REPORT="$RUNNER_TEMP/pos-owner-web-report"
           "$POS_TEST_CHROMIUM" --version
           python tests/integration/core02_enrollment_postgres.py --browser
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: synthetic-owner-web-visible-diagnostic
+          path: |
+            ${{ runner.temp }}/pos-owner-web-report/owner-web.png
+            ${{ runner.temp }}/pos-owner-web-report/visible-accessibility.json
+          if-no-files-found: ignore
+          retention-days: 3
       - name: Verify build preserves source
         run: git diff --exit-code
