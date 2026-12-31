@@ -397,6 +397,106 @@ fn product_ids(page: &Value) -> Vec<Value> {
         .collect()
 }
 
+/// Opt-in local routine performance measurement; uses only synthetic rows.
+/// Called at the end of the fixture so existing event/audit counters are
+/// unaffected. Time covers in-process Axum, real PG and response decoding,
+/// not phone/network/rendering latency.
+async fn benchmark_owner_product_filters(
+    app: &Router,
+    admin: &PgPool,
+    owner: &Session<'_>,
+    tenant: Uuid,
+) {
+    use std::time::Instant;
+
+    let category = Uuid::new_v4();
+    sqlx::query(
+        "INSERT INTO pos.categories (tenant_id,id,name,sort_order)
+        VALUES ($1,$2,'QA Benchmark category',999)",
+    )
+    .bind(tenant)
+    .bind(category)
+    .execute(admin)
+    .await
+    .unwrap();
+    for (first, total) in [(1_i32, 157_i32), (158, 5000)] {
+        // Fixture loading is not part of measured search latency. Keep
+        // normal catalog triggers enabled but bound each synthetic seed
+        // transaction so thousands of repeated version updates do not
+        // accumulate in one very long transaction.
+        for offset in (first..=total).step_by(100) {
+            sqlx::query(
+                "INSERT INTO pos.products
+                (tenant_id,id,category_id,name,normalized_sku,barcode,base_price)
+                SELECT $1,gen_random_uuid(),$2,'ອາຫານ QA Benchmark '||n,
+                    'qa-bench-'||lpad(n::text,5,'0'),
+                    'QA-BENCH-'||lpad(n::text,5,'0'),1000
+                FROM generate_series($3::int,$4::int) n",
+            )
+            .bind(tenant)
+            .bind(category)
+            .bind(offset)
+            .bind((offset + 99).min(total))
+            .execute(admin)
+            .await
+            .unwrap();
+        }
+        let rows: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM pos.products
+            WHERE tenant_id=$1 AND category_id=$2",
+        )
+        .bind(tenant)
+        .bind(category)
+        .fetch_one(admin)
+        .await
+        .unwrap();
+        assert_eq!(rows, i64::from(total));
+        let broad = format!(
+            "?query=QA-BENCH&category_id={category}&archived=false&available=true&limit=25"
+        );
+        let selective = format!(
+            "?query=QA-BENCH-00042&category_id={category}&archived=false&available=true&limit=25"
+        );
+        let first_page = product_page(app, owner, &broad).await;
+        let first_ids = product_ids(&first_page);
+        assert_eq!(first_ids.len(), 25);
+        let next_id = first_page["next"]
+            .as_str()
+            .expect("more benchmark products");
+        let next = product_page(app, owner, &format!("{broad}&after={next_id}")).await;
+        let next_ids = product_ids(&next);
+        assert_eq!(next_ids.len(), 25);
+        assert!(first_ids.iter().all(|id| !next_ids.contains(id)));
+        let selected = product_page(app, owner, &selective).await;
+        let found = selected["items"].as_array().unwrap();
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0]["sku"], "qa-bench-00042");
+        assert!(selected["next"].is_null());
+        for (label, params, expected_count) in [("broad", &broad, 25), ("selective", &selective, 1)]
+        {
+            for _ in 0..5 {
+                let warm = product_page(app, owner, params).await;
+                assert_eq!(warm["items"].as_array().unwrap().len(), expected_count);
+            }
+            let mut times = Vec::with_capacity(30);
+            for _ in 0..30 {
+                let start = Instant::now();
+                let result = product_page(app, owner, params).await;
+                times.push(start.elapsed().as_secs_f64() * 1000.0);
+                assert_eq!(result["items"].as_array().unwrap().len(), expected_count);
+            }
+            times.sort_by(f64::total_cmp);
+            // Nearest-rank quantiles for the 30 sequential timed samples.
+            let rank = |p: usize| times[(times.len() * p).div_ceil(100) - 1];
+            println!(
+                "BENCH product_filters rows={total} route={label} samples=30 p50_ms={:.2} p95_ms={:.2}",
+                rank(50),
+                rank(95)
+            );
+        }
+    }
+}
+
 async fn assert_owner_product_filters(
     app: &Router,
     admin: &PgPool,
@@ -4479,6 +4579,13 @@ async fn owner_catalog_commands_conflict_replay_scope_and_availability_controls(
     println!(
         "PASS second Owner verified recipient, wrong account denied, expiry/revoke, single-use accept, scoped branch, duplicate and retired issuer denied"
     );
+    if env::var("POS_QA_PRODUCT_FILTER_BENCHMARK").as_deref() == Ok("1") {
+        owner_auth
+            .select_store(&recipient_access, tenant, store, Uuid::new_v4())
+            .await
+            .unwrap();
+        benchmark_owner_product_filters(&app, &admin, &recipient, tenant).await;
+    }
 }
 
 #[tokio::test]

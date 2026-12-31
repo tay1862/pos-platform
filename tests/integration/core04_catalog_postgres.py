@@ -282,10 +282,17 @@ def main():
         CORE04_DEVICE_DSN=dsn(device_login, core.PASSWORD, core.UPGRADE),
         CORE04_OWNER_DSN=dsn(owner_login, core.PASSWORD, core.UPGRADE),
     )
-    subprocess.run([
+    test_command = [
         "cargo", "test", "--manifest-path", str(core.ROOT / "server/Cargo.toml"),
         "--locked", "-p", "pos-api", "--test", "core04_catalog", "--", "--ignored",
-    ], env=env, check=True)
+    ]
+    benchmark_enabled = os.environ.get("POS_QA_PRODUCT_FILTER_BENCHMARK") == "1"
+    if benchmark_enabled:
+        # The Rust harness captures successful test stdout by default.
+        # Expose the explicit benchmark measurements only in the opted-in run.
+        test_command.append("--show-output")
+    subprocess.run(test_command, env=env, check=True,
+                   timeout=180 if benchmark_enabled else None)
     # Actual synthetic API upload wrote its canonical reference and durable
     # receipt. Reports contain aggregate counts only; no provider is contacted.
     core.value(core.UPGRADE,media_audit,"1|0|0")
