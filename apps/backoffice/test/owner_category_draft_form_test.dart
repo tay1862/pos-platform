@@ -4,7 +4,6 @@ import 'package:pos_backoffice/catalog/owner_catalog_configuration.dart';
 import 'package:pos_backoffice/catalog/owner_catalog_drafts.dart';
 import 'package:pos_backoffice/catalog/owner_category_draft_form.dart';
 import 'package:pos_design_system/pos_design_system.dart';
-import 'package:pos_localization/pos_localization.dart';
 
 const _scope = (tenantId: 'business-fixture', storeId: 'branch-fixture');
 const _original = CategorySettings(
