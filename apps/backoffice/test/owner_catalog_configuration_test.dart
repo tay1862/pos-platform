@@ -340,7 +340,10 @@ void main() {
 
       Future<void> tap(Finder control) async {
         await tester.ensureVisible(control);
-        await tester.tap(control);
+        // ListView geometry is updated on the next layout after scrolling.
+        await tester.pumpAndSettle();
+        expect(control.hitTestable(), findsOneWidget);
+        await tester.tap(control.hitTestable());
         await tester.pumpAndSettle();
       }
 
@@ -372,6 +375,8 @@ void main() {
         const ValueKey(('modifier-name', 'local-option-0')),
       );
       await tester.ensureVisible(optionName);
+      await tester.pumpAndSettle();
+      expect(optionName.hitTestable(), findsOneWidget);
       await tester.enterText(optionName, 'Local extra');
       await tester.pumpAndSettle();
       await tap(back);
