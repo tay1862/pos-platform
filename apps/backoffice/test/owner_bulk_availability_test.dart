@@ -6,6 +6,7 @@ import 'package:pos_backoffice/products/owner_bulk_availability.dart';
 import 'package:pos_backoffice/products/owner_product_catalog.dart';
 import 'package:pos_backoffice/products/owner_product_detail.dart';
 import 'package:pos_backoffice/products/owner_products.dart';
+import 'package:pos_backoffice/products/owner_product_saved_views.dart';
 import 'package:pos_design_system/pos_design_system.dart';
 
 const _scope = (tenantId: 'tenant-a', storeId: 'store-a');
@@ -154,6 +155,20 @@ class _IntegratedCatalog extends _PriceCatalog {
       ], null);
 }
 
+class _SavedViewCatalog extends _Catalog {
+  final queries = <ProductQuery>[];
+
+  @override
+  Future<ProductPage> readProducts(ProductQuery query) async {
+    queries.add(query);
+    return ProductPage(List.of(rows), query.after == null ? 'next' : null);
+  }
+
+  @override
+  Future<ProductCategoryPage> readProductCategories({String? after}) async =>
+      const ProductCategoryPage([ProductCategory('food', 'Food')], null);
+}
+
 Widget _app(_Catalog catalog, {String? branchLabel = 'Branch A'}) =>
     MaterialApp(
       locale: const Locale('en'),
@@ -176,6 +191,126 @@ Widget _app(_Catalog catalog, {String? branchLabel = 'Branch A'}) =>
     );
 
 void main() {
+  test('saved filter names are bounded, unique and single line', () {
+    expect(ProductSavedView.validName('  Food  ', const []), isTrue);
+    expect(ProductSavedView.nameKey('  FOOD  '), 'food');
+    for (final name in ['', '   ', 'Food', 'one\ntwo', 'x' * 41]) {
+      expect(ProductSavedView.validName(name, const ['food']), isFalse);
+    }
+    expect(ProductSavedView.maximum, 10);
+  });
+
+  testWidgets(
+    'saved applied filters restore controls, first page and clear selection without writes',
+    (tester) async {
+      tester.view.physicalSize = const Size(1280, 1400);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final catalog = _SavedViewCatalog();
+      await tester.pumpWidget(_app(catalog));
+      await tester.pumpAndSettle();
+      Future<void> tap(Finder target) async {
+        await tester.ensureVisible(target);
+        await tester.pumpAndSettle();
+        await tester.tap(target);
+        await tester.pumpAndSettle();
+      }
+
+      Future<void> choose(String label, String value) async {
+        await tap(find.byKey(ValueKey((label, 0))));
+        await tap(find.text(value).last);
+      }
+
+      final search = find.byType(TextField).first;
+      await tester.enterText(search, 'Food');
+      await tap(find.text('Search'));
+      await choose('Category', 'Food');
+      await choose('Archive status', 'Active');
+      await choose('Branch availability', 'Sold out');
+      await choose('Sort', 'Branch price');
+      await choose('Direction', 'Descending');
+      await choose('Rows per page', '50');
+      await tap(find.text('Next page'));
+      expect(catalog.queries.last.after, 'next');
+      await tester.enterText(search, 'Unsubmitted input');
+      await tap(find.text('Saved filters'));
+      expect(
+        find.text('Current workspace only · not retained after reload'),
+        findsOneWidget,
+      );
+      await tap(find.text('Save applied filters'));
+      await tester.enterText(
+        find.descendant(
+          of: find.byType(AlertDialog),
+          matching: find.byType(TextField),
+        ),
+        'Food view',
+      );
+      await tap(find.text('Save filter'));
+      final saved = find.byKey(
+        const ValueKey(('apply-saved-view', 'food view')),
+      );
+      expect(saved, findsOneWidget);
+      await tap(find.text('Reset filters'));
+      expect(catalog.queries.last.search, '');
+      await tap(find.text('Next page'));
+      await tap(find.byType(Checkbox).first);
+      expect(find.text('1/50 selected'), findsOneWidget);
+      final before = catalog.queries.length;
+      await tap(saved);
+      expect(catalog.queries.length, before + 1);
+      final restored = catalog.queries.last;
+      expect(
+        (
+          restored.search,
+          restored.category,
+          restored.archived,
+          restored.available,
+          restored.sort,
+          restored.ascending,
+          restored.limit,
+          restored.after,
+        ),
+        ('Food', 'food', false, false, ProductSort.price, false, 50, null),
+      );
+      expect(tester.widget<TextField>(search).controller!.text, 'Food');
+      expect(find.text('Page 1'), findsOneWidget);
+      expect(find.text('0/50 selected'), findsOneWidget);
+      expect(
+        tester
+            .state<FormFieldState<String>>(
+              find.byKey(const ValueKey(('Category', 2))),
+            )
+            .value,
+        'food',
+      );
+      expect(
+        tester
+            .state<FormFieldState<int>>(
+              find.byKey(const ValueKey(('Rows per page', 2))),
+            )
+            .value,
+        50,
+      );
+      await tap(find.text('Save applied filters'));
+      await tester.enterText(
+        find.descendant(
+          of: find.byType(AlertDialog),
+          matching: find.byType(TextField),
+        ),
+        'FOOD VIEW',
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Check the filter name'), findsOneWidget);
+      await tap(find.text('Cancel'));
+      await tap(find.byKey(const ValueKey(('remove-saved-view', 'food view'))));
+      expect(saved, findsNothing);
+      expect(catalog.commands, isEmpty);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   test(
     'uses immutable current branch context and verifies returned versions',
     () async {

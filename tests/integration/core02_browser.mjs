@@ -705,6 +705,44 @@ try {
       'Reopened local product draft made a mutating request');
     await captureOwnerWebDiagnostic();
     console.log('PASS compiled B03 local product draft retained name and whole-LAK price through B02 price override/reset and B04 navigation without modifying either synthetic product');
+
+    // Workspace-only saved filter: actual submitted query, reset and restore.
+    const savedViewStart = events.length;
+    await clickVisibleSemantics('ກັບຫາລາຍລະອຽດ', 'button');
+    await poll(() => draftShows(['ລາຍລະອຽດສິນຄ້າ','Synthetic Product A']), 'Saved view test did not return to detail', 400);
+    await clickVisibleSemantics('ກັບຫາລາຍການ', 'button');
+    await poll(() => draftShows(['Synthetic Product A','Synthetic Product B','ຕົວກອງທີ່ເກັບໄວ້']), 'Saved view test did not return to catalog', 400);
+    await delay(100);
+    const actualQuery = (from, query) => events.slice(from).some(event => {
+      const url = new URL(event.path, origin);
+      return event.method === 'GET' && event.status === 200 && url.pathname === '/v1/products'
+        && url.searchParams.get('query') === query && !url.searchParams.has('after');
+    });
+    await replaceDraftText('ຊື່, SKU ຫຼື ບາໂຄດ', 'Synthetic Product A');
+    const savedSearchStart = events.length;
+    await clickVisibleSemantics('ຄົ້ນຫາ', 'button');
+    await poll(() => actualQuery(savedSearchStart, 'Synthetic Product A'), 'B02 saved view did not submit actual search', 400);
+    await poll(async () => await draftShows(['Synthetic Product A']) && !await draftShows(['Synthetic Product B']), 'B02 search did not filter synthetic products', 400);
+    await clickVisibleSemantics('ຕົວກອງທີ່ເກັບໄວ້', 'button');
+    await clickVisibleSemantics('ເກັບຕົວກອງປັດຈຸບັນ', 'button');
+    await replaceDraftText('ຊື່ຕົວກອງ', 'Fixture filter A');
+    await clickVisibleSemantics('ເກັບຕົວກອງ', 'button');
+    await poll(() => draftShows(['ໃຊ້: Fixture filter A','ບໍ່ຂ້າມການໂຫຼດໃໝ່']), 'B02 did not save the named workspace-only filter', 400);
+    const savedResetStart = events.length;
+    await clickVisibleSemantics('ລ້າງຕົວກອງ', 'button');
+    await poll(() => actualQuery(savedResetStart, null), 'B02 reset did not fetch actual first-page defaults', 400);
+    await poll(() => draftShows(['Synthetic Product A','Synthetic Product B']), 'B02 reset did not restore both products', 400);
+    const savedApplyStart = events.length;
+    await clickVisibleSemantics('ໃຊ້: Fixture filter A', 'button');
+    await poll(() => actualQuery(savedApplyStart, 'Synthetic Product A'), 'B02 apply did not restore actual saved search on first page', 400);
+    await poll(async () => await draftShows(['Synthetic Product A']) && !await draftShows(['Synthetic Product B']), 'B02 restored view did not filter actual products', 400);
+    assert.deepEqual(await api(`/v1/products/${first}`, 200), restored);
+    assert.deepEqual(await api(`/v1/products/${second}`, 200), afterSecond);
+    await captureOwnerWebDiagnostic();
+    await clickVisibleSemantics('ລົບ: Fixture filter A', 'button');
+    await poll(async () => !await draftShows(['ໃຊ້: Fixture filter A']), 'B02 saved view did not remove locally', 400);
+    assert(!events.slice(savedViewStart).some(event => ['POST','PATCH','PUT','DELETE'].includes(event.method)), 'Saved filter actions made a mutating request');
+    console.log('PASS compiled B02 named workspace-only saved filter applied actual submitted query and first page, reset/remove, unchanged actual products/no writes');
     serveOwnerWeb = false;
   }
 

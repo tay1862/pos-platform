@@ -12,6 +12,7 @@ import 'owner_product_catalog.dart';
 import 'owner_product_detail.dart';
 import 'owner_product_detail_panel.dart';
 import 'owner_product_draft_form.dart';
+import 'owner_product_saved_views.dart';
 
 enum _StatusFilter { all, yes, no }
 
@@ -36,6 +37,9 @@ class _OwnerProductsState extends State<OwnerProducts> {
   final _cursors = <String?>[null];
   final _categories = <String, String>{};
   final _selected = <String, ProductRow>{};
+  final _savedViews = <String, ProductSavedView>{};
+  bool _showSavedViews = false;
+  int _filterRevision = 0;
   ProductPage? _page;
   String? _detailId;
   ProductSettings? _activeDraft;
@@ -61,6 +65,15 @@ class _OwnerProductsState extends State<OwnerProducts> {
     super.initState();
     unawaited(_load());
     unawaited(_loadCategories());
+  }
+
+  @override
+  void didUpdateWidget(OwnerProducts oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.scope != widget.scope || oldWidget.reader != widget.reader) {
+      _savedViews.clear();
+      _showSavedViews = false;
+    }
   }
 
   @override
@@ -135,6 +148,169 @@ class _OwnerProductsState extends State<OwnerProducts> {
       ..add(null);
     unawaited(_load());
   }
+
+  ProductQuery _appliedView() => ProductQuery(
+    search: _submittedSearch,
+    category: _category,
+    archived: _flag(_archived),
+    available: _flag(_available),
+    sort: _sort,
+    ascending: _ascending,
+    limit: _limit,
+  );
+
+  static _StatusFilter _statusFilter(bool? value) => switch (value) {
+    true => _StatusFilter.yes,
+    false => _StatusFilter.no,
+    null => _StatusFilter.all,
+  };
+
+  void _applyView(ProductQuery query) => _change(() {
+    _search.text = query.search;
+    _submittedSearch = query.search;
+    _searchInvalid = false;
+    _category = query.category;
+    _archived = _statusFilter(query.archived);
+    _available = _statusFilter(query.available);
+    _sort = query.sort;
+    _ascending = query.ascending;
+    _limit = query.limit;
+    // Form field state must match the restored query, not the old selection.
+    _filterRevision++;
+  });
+
+  Future<void> _saveView() async {
+    if (_editingLocked || _savedViews.length >= ProductSavedView.maximum) {
+      return;
+    }
+    final scope = widget.scope;
+    final reader = widget.reader;
+    final query = _appliedView();
+    final name = await showDialog<String>(
+      context: context,
+      builder: (dialog) =>
+          ProductSavedViewNameDialog(existing: Set.of(_savedViews.keys)),
+    );
+    if (!mounted ||
+        name == null ||
+        _editingLocked ||
+        widget.scope != scope ||
+        !identical(widget.reader, reader) ||
+        _savedViews.length >= ProductSavedView.maximum ||
+        !ProductSavedView.validName(name, _savedViews.keys)) {
+      return;
+    }
+    final view = ProductSavedView(name.trim(), query);
+    setState(() => _savedViews[ProductSavedView.nameKey(view.name)] = view);
+  }
+
+  Widget _savedViewControls(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      Align(
+        alignment: AlignmentDirectional.centerStart,
+        child: PosButton(
+          _showSavedViews
+              ? context.tr(
+                  'ເຊື່ອງຕົວກອງທີ່ເກັບໄວ້',
+                  'Hide saved filters',
+                  'ซ่อนตัวกรองที่บันทึก',
+                )
+              : context.tr(
+                  'ຕົວກອງທີ່ເກັບໄວ້',
+                  'Saved filters',
+                  'ตัวกรองที่บันทึก',
+                ),
+          kind: PosButtonKind.secondary,
+          onPressed: _editingLocked
+              ? null
+              : () => setState(() => _showSavedViews = !_showSavedViews),
+        ),
+      ),
+      if (_showSavedViews)
+        PosPanel(
+          padding: const EdgeInsets.all(PosCompact.panel),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                context.tr(
+                  'ເກັບໄວ້ສະເພາະໜ້າວຽກນີ້ · ບໍ່ຂ້າມການໂຫຼດໃໝ່',
+                  'Current workspace only · not retained after reload',
+                  'เฉพาะพื้นที่งานนี้ · ไม่เก็บหลังโหลดใหม่',
+                ),
+              ),
+              Wrap(
+                spacing: PosSpace.sm,
+                runSpacing: PosCompact.gap,
+                children: [
+                  PosButton(
+                    context.tr(
+                      'ເກັບຕົວກອງປັດຈຸບັນ',
+                      'Save applied filters',
+                      'บันทึกตัวกรองที่ใช้',
+                    ),
+                    kind: PosButtonKind.secondary,
+                    onPressed:
+                        _editingLocked ||
+                            _savedViews.length >= ProductSavedView.maximum
+                        ? null
+                        : () => unawaited(_saveView()),
+                  ),
+                  PosButton(
+                    context.tr('ລ້າງຕົວກອງ', 'Reset filters', 'ล้างตัวกรอง'),
+                    kind: PosButtonKind.secondary,
+                    onPressed: _editingLocked
+                        ? null
+                        : () => _applyView(const ProductQuery()),
+                  ),
+                ],
+              ),
+              if (_savedViews.length >= ProductSavedView.maximum)
+                Text(
+                  context.tr(
+                    'ຄົບ ${ProductSavedView.maximum} ຕົວກອງແລ້ວ',
+                    'Limit of ${ProductSavedView.maximum} saved filters reached',
+                    'บันทึกครบ ${ProductSavedView.maximum} ตัวกรองแล้ว',
+                  ),
+                ),
+              for (final entry in _savedViews.entries)
+                Wrap(
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  spacing: PosSpace.sm,
+                  runSpacing: PosCompact.gap,
+                  children: [
+                    PosButton(
+                      context.tr(
+                        'ໃຊ້: ${entry.value.name}',
+                        'Apply: ${entry.value.name}',
+                        'ใช้: ${entry.value.name}',
+                      ),
+                      key: ValueKey(('apply-saved-view', entry.key)),
+                      kind: PosButtonKind.secondary,
+                      onPressed: _editingLocked
+                          ? null
+                          : () => _applyView(entry.value.query),
+                    ),
+                    PosButton(
+                      context.tr(
+                        'ລົບ: ${entry.value.name}',
+                        'Remove: ${entry.value.name}',
+                        'ลบ: ${entry.value.name}',
+                      ),
+                      key: ValueKey(('remove-saved-view', entry.key)),
+                      kind: PosButtonKind.tertiary,
+                      onPressed: _editingLocked
+                          ? null
+                          : () => setState(() => _savedViews.remove(entry.key)),
+                    ),
+                  ],
+                ),
+            ],
+          ),
+        ),
+    ],
+  );
 
   void _submitSearch() {
     final search = _search.text.trim();
@@ -491,7 +667,7 @@ class _OwnerProductsState extends State<OwnerProducts> {
   }) => ConstrainedBox(
     constraints: const BoxConstraints(maxWidth: 210),
     child: DropdownButtonFormField<T>(
-      key: ValueKey(label),
+      key: ValueKey((label, _filterRevision)),
       initialValue: current,
       isExpanded: true,
       decoration: InputDecoration(labelText: label),
@@ -892,6 +1068,8 @@ class _OwnerProductsState extends State<OwnerProducts> {
         ),
         const SizedBox(height: PosCompact.gap),
         IgnorePointer(ignoring: _editingLocked, child: _filters(context)),
+        const SizedBox(height: PosSpace.sm),
+        _savedViewControls(context),
         const SizedBox(height: PosSpace.sm),
         if (_bulkWriter != null) _bulkActions(context),
         if (_lastSaveConfirmed case final ok?)
