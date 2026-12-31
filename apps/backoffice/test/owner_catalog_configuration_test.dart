@@ -170,6 +170,7 @@ void main() {
       for (final patch in <Map<String, Object?>>[
         {'id': 'different'},
         {'min_select': 3, 'max_select': 2},
+        {'min_select': 3, 'max_select': 3},
         {
           'options': [
             {'id': 'same', 'name': 'A', 'price_delta_lak': 0, 'active': true},

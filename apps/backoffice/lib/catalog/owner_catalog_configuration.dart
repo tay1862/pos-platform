@@ -166,6 +166,7 @@ final class OwnerCatalogConfiguration
         ),
       );
     }
+    if (min > decoded.where((option) => option.active).length) throw _invalid;
     return ModifierGroupSettings(
       id,
       name,
