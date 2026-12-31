@@ -21,13 +21,24 @@ class OwnerProductRoutePanel extends StatefulWidget {
 }
 
 class _OwnerProductRoutePanelState extends State<OwnerProductRoutePanel> {
-  Future<ProductRoutePreview>? _request;
+  Future<ProductRoutePreview?>? _request;
+
+  // Observe the failure immediately, before the next widget frame attaches
+  // its FutureBuilder. Null represents a failed read, never a missing route
+  // (the adapter returns an explicit unconfigured preview for that case).
+  Future<ProductRoutePreview?> _readRoute() async {
+    try {
+      return await widget.reader.readProductRoute(
+        widget.productId,
+        widget.categoryId,
+      );
+    } catch (_) {
+      return null;
+    }
+  }
 
   void _load() {
-    final request = widget.reader.readProductRoute(
-      widget.productId,
-      widget.categoryId,
-    );
+    final request = _readRoute();
     setState(() {
       _request = request;
     });
@@ -69,7 +80,7 @@ class _OwnerProductRoutePanelState extends State<OwnerProductRoutePanel> {
               ),
             )
           else
-            FutureBuilder<ProductRoutePreview>(
+            FutureBuilder<ProductRoutePreview?>(
               future: request,
               builder: (context, snapshot) {
                 if (snapshot.connectionState != ConnectionState.done) {

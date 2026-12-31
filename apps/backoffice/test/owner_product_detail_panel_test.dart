@@ -299,6 +299,9 @@ void main() {
     await tester.tap(refresh);
     await tester.pumpAndSettle();
     expect(find.text('Fixture kitchen'), findsNothing);
+    expect(find.text('ໂຫຼດບໍ່ສຳເລັດ'), findsOneWidget);
+    expect(gateway.routeReads, List.filled(2, ('curry', 'prepared-food')));
+    expect(tester.takeException(), isNull);
     final retry = find.text('ລອງໃໝ່');
     await tester.ensureVisible(retry);
     await tester.pumpAndSettle();
