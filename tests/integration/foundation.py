@@ -251,6 +251,21 @@ def check_contracts(openapi):
     assert not media_link.is_valid({**link,"image_key":"https://media.example.test/unmanaged"})
     print("PASS private product media response contracts and 4 invalid variants",flush=True)
 
+    product_list = openapi["paths"]["/v1/products"]["get"]
+    inline_filters = {param["name"]: param for param in product_list["parameters"] if "name" in param}
+    assert set(inline_filters) == {"query", "category_id", "archived", "available"}
+    assert all(param["in"] == "query" and not param.get("required") for param in inline_filters.values())
+    filters = Draft202012Validator({"type": "object", "additionalProperties": False,
+        "properties": {name: param["schema"] for name, param in inline_filters.items()}},
+        format_checker=FormatChecker())
+    filters.validate({})
+    filters.validate({"query": "ປີກ 100%_ ชา", "category_id": reg["id"], "archived": True, "available": False})
+    filters.validate({"query": "ກ" * 100})
+    for bad in ({"query": "ກ" * 101}, {"category_id": "00000000-0000-0000-0000-000000000000"},
+                {"available": "sold-out"}, {"store_id": reg["id"]}):
+        assert not filters.is_valid(bad)
+    print("PASS MGT-01 optional product list filters, literal multilingual search and 4 invalid variants",flush=True)
+
     employee = Draft202012Validator({"$ref":"#/components/schemas/EmployeeCreate","components":openapi["components"]},
                                     format_checker=FormatChecker())
     example_employee = {"id":"a72e4985-b34c-4a94-932d-e87228ec3191",

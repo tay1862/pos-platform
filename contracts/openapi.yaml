@@ -1755,11 +1755,28 @@ paths:
     get:
       operationId: listProductSettings
       summary: List products for the authorized Owner
+      description: Supply the same filters when following a page cursor. Omitting all filters includes active and archived products and both availability values in the selected store.
       security:
         - ownerWeb: []
       parameters:
         - $ref: '#/components/parameters/CatalogAfter'
         - $ref: '#/components/parameters/CatalogLimit'
+        - name: query
+          in: query
+          description: Literal substring in product name, normalized SKU, or barcode. Name and SKU ignore case. Barcode preserves case. Surrounding whitespace is trimmed, blank text is ignored, and controls are rejected.
+          schema: { type: string, maxLength: 100 }
+        - name: category_id
+          in: query
+          description: Exact non-nil category UUID in the current business. No matching category yields an empty page.
+          schema: { type: string, format: uuid, not: { const: '00000000-0000-0000-0000-000000000000' } }
+        - name: archived
+          in: query
+          description: Filters the product's own archive status independently of category archive and selected-branch availability.
+          schema: { type: boolean }
+        - name: available
+          in: query
+          description: Filters the selected branch's availability flag. A product with no branch override is available by default. This flag is independent of archive state and does not assert sellability.
+          schema: { type: boolean }
       responses:
         '200':
           description: The requested catalog configuration.

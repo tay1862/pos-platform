@@ -13,6 +13,20 @@ use crate::{
 
 use super::{CatalogError, CatalogResult, MAX_LAK};
 
+pub const MAX_PRODUCT_SEARCH_CHARS: usize = 100;
+
+/// Optional filters for the Owner's existing product configuration page.
+#[derive(Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProductListQuery {
+    pub after: Option<Uuid>,
+    pub limit: Option<u16>,
+    pub query: Option<String>,
+    pub category_id: Option<Uuid>,
+    pub archived: Option<bool>,
+    pub available: Option<bool>,
+}
+
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct CategoryInput {

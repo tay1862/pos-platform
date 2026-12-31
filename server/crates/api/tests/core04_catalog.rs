@@ -369,6 +369,195 @@ fn expect_status(response: (StatusCode, Value), expected: StatusCode) -> Value {
     response.1
 }
 
+async fn product_page(app: &Router, owner: &Session<'_>, parameters: &str) -> Value {
+    let path = format!("/v1/products{parameters}");
+    expect_status(
+        catalog_request(app, owner, Method::GET, &path, None).await,
+        StatusCode::OK,
+    )["data"]
+        .clone()
+}
+
+fn search_product(value: &str) -> String {
+    use std::fmt::Write;
+    value
+        .bytes()
+        .fold(String::from("?query="), |mut query, byte| {
+            write!(query, "%{byte:02X}").unwrap();
+            query
+        })
+}
+
+fn product_ids(page: &Value) -> Vec<Value> {
+    page["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| row["id"].clone())
+        .collect()
+}
+
+async fn assert_owner_product_filters(
+    app: &Router,
+    admin: &PgPool,
+    owner: &Session<'_>,
+    owner_auth: &PgOwnerAuth,
+    owner_access: &str,
+    category: Uuid,
+) {
+    let thai = fixture(760);
+    let archived = fixture(761);
+    for (id, name, sku, barcode, archived) in [
+        (
+            thai,
+            "ชา 100%_QA",
+            "MGT-FILTER-TEA",
+            Some("QA-004217"),
+            false,
+        ),
+        (
+            archived,
+            "Archived demo tea",
+            "MGT-FILTER-ARCHIVED",
+            None,
+            true,
+        ),
+    ] {
+        // Create only fixture rows so this read test does not add catalog
+        // command audit/outbox events to the surrounding management test.
+        sqlx::query("INSERT INTO pos.products (tenant_id,id,category_id,name,normalized_sku,barcode,base_price,archived_at)
+            VALUES ($1,$2,$3,$4,lower($5),$6,1000,CASE WHEN $7 THEN clock_timestamp() END)")
+            .bind(fixture(701)).bind(id).bind(category).bind(name).bind(sku).bind(barcode).bind(archived)
+            .execute(admin).await.unwrap();
+    }
+    for (search, expected) in [
+        ("ປີກ", fixture(718)),
+        ("ชา", thai),
+        ("  sYnThEtIc dRiNk  ", fixture(739)),
+        ("QA-DR", fixture(739)),
+        ("00421", thai),
+        ("%_", thai),
+    ] {
+        assert_eq!(
+            product_ids(&product_page(app, owner, &search_product(search)).await),
+            vec![json!(expected)],
+            "literal search {search:?}"
+        );
+    }
+    for search in ["No matching fixture", "qa-004217"] {
+        assert!(product_ids(&product_page(app, owner, &search_product(search)).await).is_empty());
+    }
+
+    let default = product_page(app, owner, "").await;
+    assert_eq!(default, product_page(app, owner, "?limit=25").await);
+    assert_eq!(default, product_page(app, owner, "?query=%20%20").await);
+    assert!(product_ids(&default).contains(&json!(archived)));
+    assert!(product_ids(&default).contains(&json!(fixture(719))));
+    assert!(!product_ids(&default).contains(&json!(fixture(722))));
+    assert_eq!(
+        product_ids(
+            &product_page(
+                app,
+                owner,
+                &format!("?query=mgt-filter&category_id={category}&archived=true&available=true")
+            )
+            .await
+        ),
+        vec![json!(archived)]
+    );
+    assert_eq!(
+        product_ids(
+            &product_page(
+                app,
+                owner,
+                &format!("?query=mgt-filter&category_id={category}&archived=false&available=true")
+            )
+            .await
+        ),
+        vec![json!(thai)]
+    );
+    assert!(
+        product_ids(
+            &product_page(
+                app,
+                owner,
+                &format!("?query=mgt-filter&category_id={}", fixture(731))
+            )
+            .await
+        )
+        .is_empty()
+    );
+    assert_eq!(
+        product_ids(
+            &product_page(
+                app,
+                owner,
+                &format!("?category_id={}&archived=false", fixture(716))
+            )
+            .await
+        ),
+        vec![json!(fixture(721))]
+    );
+
+    let filter = "?query=mgt-filter&limit=1";
+    let first = product_page(app, owner, filter).await;
+    assert_eq!(product_ids(&first), vec![json!(thai)]);
+    assert_eq!(first["next"], json!(thai));
+    let second = product_page(app, owner, &format!("{filter}&after={thai}")).await;
+    assert_eq!(product_ids(&second), vec![json!(archived)]);
+    assert!(second["next"].is_null());
+
+    let branch_filter = "?query=Juice&archived=false&available=false";
+    assert_eq!(
+        product_ids(&product_page(app, owner, branch_filter).await),
+        vec![json!(fixture(719))]
+    );
+    owner_auth
+        .select_store(owner_access, fixture(701), fixture(704), Uuid::new_v4())
+        .await
+        .unwrap();
+    assert!(product_ids(&product_page(app, owner, branch_filter).await).is_empty());
+    let other = product_page(app, owner, "?query=Juice&archived=false&available=true").await;
+    assert_eq!(product_ids(&other), vec![json!(fixture(719))]);
+    assert_eq!(
+        other["items"][0]["branch"],
+        json!({"version":0,"available":true,"price_override_lak":null})
+    );
+    owner_auth
+        .select_store(owner_access, fixture(701), fixture(703), Uuid::new_v4())
+        .await
+        .unwrap();
+
+    let unicode_at_limit = search_product(&"ກ".repeat(100));
+    assert!(product_ids(&product_page(app, owner, &unicode_at_limit).await).is_empty());
+    for invalid in [
+        search_product(&"ກ".repeat(101)),
+        search_product(
+            "tea
+",
+        ),
+        "?archived=some".to_owned(),
+        "?available=1".to_owned(),
+        format!("?category_id={}", Uuid::nil()),
+        "?limit=0".to_owned(),
+    ] {
+        expect_status(
+            catalog_request(
+                app,
+                owner,
+                Method::GET,
+                &format!("/v1/products{invalid}"),
+                None,
+            )
+            .await,
+            StatusCode::BAD_REQUEST,
+        );
+    }
+    println!(
+        "PASS MGT-01 Owner product list literal search, independent archive/category/branch filters, bounds and stable filtered UUID pagination"
+    );
+}
+
 async fn wait_for_catalog_lock(admin: &PgPool, query_prefix: &str) {
     tokio::time::timeout(Duration::from_secs(4), async {
         loop {
@@ -1907,6 +2096,8 @@ async fn owner_catalog_commands_conflict_replay_scope_and_availability_controls(
         saved_product["data"]["branch"],
         json!({"version":0,"available":true,"price_override_lak":null})
     );
+
+    assert_owner_product_filters(&app, &admin, &owner, &owner_auth, &owner_access, category).await;
 
     let route = |version, route| {
         json!({
