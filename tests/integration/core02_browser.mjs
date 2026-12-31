@@ -615,6 +615,21 @@ try {
       'Reopening after discard did not reconstruct actual category baseline', 400);
     assert(!(await visibleLabels()).some(label => label.includes(categoryDraftName)));
     await clickVisibleSemantics('ກັບຫາລາຍການ', 'button');
+    // Closing the taller editor recenters the section controls in the narrow
+    // viewport. Wait for the actual category list and completed layout before
+    // measuring the next visible control, rather than tapping its old location.
+    await poll(async () => {
+      const tree = await cdp('Accessibility.getFullAXTree');
+      const visible = tree.nodes.filter(node => !node.ignored);
+      return visible.some(node => node.role?.value === 'group'
+          && node.name?.value?.includes('Browser Fixture Category')
+          && node.name?.value?.includes('ລຳດັບ: 0'))
+        && !visible.some(node => node.name?.value === 'ແກ້ໄຂໝວດ')
+        && visible.some(node => node.role?.value === 'button'
+          && node.name?.value === 'ກຸ່ມຕົວເລືອກ'
+          && !node.properties?.some(p => p.name === 'disabled' && p.value?.value === true));
+    }, 'B04 category list did not settle after closing the editor', 400);
+    await delay(100);
 
     await clickVisibleSemantics('ກຸ່ມຕົວເລືອກ', 'button');
     await poll(() => shows(['Browser Fixture Modifier','ເລືອກ 0–1']),

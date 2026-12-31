@@ -12,7 +12,7 @@ Map<String, Object?> _route(
   'station_id': station,
   'production_required': required,
   'version': 3,
-  if (inherit != null) 'inherit_category': inherit,
+  'inherit_category': ?inherit,
 };
 
 Map<String, Object?> _data({
