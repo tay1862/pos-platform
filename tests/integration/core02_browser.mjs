@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
-import { createHash, X509Certificate } from 'node:crypto';
+import { createHash, randomUUID, X509Certificate } from 'node:crypto';
 import { once } from 'node:events';
-import { readFileSync } from 'node:fs';
+import { readFileSync, createReadStream, statSync } from 'node:fs';
 import { readFile as read } from 'node:fs/promises';
 import { request } from 'node:http';
 import { createServer } from 'node:https';
-import { join } from 'node:path';
+import { join, resolve, sep, extname } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 
 const [origin, apiPort, temporary] = process.argv.slice(2);
@@ -25,6 +25,30 @@ const spki = new X509Certificate(tls.cert).publicKey.export({ type: 'spki', form
 const thumbprint = createHash('sha256').update(spki).digest('base64');
 const events = [];
 let clientAddress = '198.51.100.31';
+const webDist = process.env.POS_TEST_OWNER_WEB_DIST ? resolve(process.env.POS_TEST_OWNER_WEB_DIST) : null;
+let serveOwnerWeb = false;
+if (webDist) {
+  assert(statSync(join(webDist, 'index.html')).isFile());
+  assert(statSync(join(webDist, 'main.dart.js')).isFile());
+}
+
+// Serve only the supplied compiled build from the same synthetic HTTPS origin.
+function ownerWebAsset(incoming, outgoing) {
+  const pathname = new URL(incoming.url, origin).pathname;
+  const file = resolve(webDist, '.' + (pathname === '/' ? '/index.html' : pathname));
+  const mime = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.json': 'application/json', '.wasm': 'application/wasm', '.css': 'text/css', '.png': 'image/png', '.woff2': 'font/woff2', '.ttf': 'font/ttf', '.otf': 'font/otf' };
+  let size;
+  try {
+    if (!file.startsWith(webDist + sep)) throw Error('invalid local asset');
+    size = statSync(file);
+    if (!size.isFile()) throw Error('asset not found');
+  } catch {
+    outgoing.writeHead(404); outgoing.end(); return;
+  }
+  outgoing.writeHead(200, { 'Content-Type': mime[extname(file)] || 'application/octet-stream', 'Content-Length': size.size, 'Cache-Control': 'no-store' });
+  createReadStream(file).pipe(outgoing);
+}
+
 
 function fixturePage(response) {
   response.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
@@ -33,7 +57,8 @@ function fixturePage(response) {
 
 const proxy = createServer(tls, (incoming, outgoing) => {
   if (!incoming.url.startsWith('/v1/')) {
-    fixturePage(outgoing);
+    if (serveOwnerWeb) ownerWebAsset(incoming, outgoing);
+    else fixturePage(outgoing);
     return;
   }
   const headers = { ...incoming.headers, 'x-pos-client-ip': clientAddress };
@@ -66,8 +91,8 @@ let socket;
 let id = 0;
 const pending = new Map();
 
-async function poll(check, message) {
-  for (let attempt = 0; attempt < 120; attempt++) {
+async function poll(check, message, attempts = 120) {
+  for (let attempt = 0; attempt < attempts; attempt++) {
     const result = await check();
     if (result) return result;
     await delay(50);
@@ -105,6 +130,34 @@ async function visit(url) {
       return false;
     }
   }, 'Browser did not reach the local HTTPS origin');
+}
+
+async function clickVisibleSemantics(label) {
+  const point = await poll(async () => {
+    try {
+      return await evaluate(`(() => {
+        const label = ${JSON.stringify(label)};
+        const all = [];
+        function walk(root) {
+          for (const element of root.querySelectorAll('*')) {
+            all.push(element);
+            if (element.shadowRoot) walk(element.shadowRoot);
+          }
+        }
+        walk(document);
+        const match = all.find(element => element.getAttribute('aria-label') === label ||
+          (element.tagName.toLowerCase().startsWith('flt-semantics') && element.textContent.trim() === label)) ||
+          all.find(element => element.tagName.toLowerCase().startsWith('flt-semantics') &&
+            (element.getAttribute('aria-label') || '').split('\\n').includes(label));
+        if (!match) return null;
+        match.scrollIntoView({block: 'nearest', inline: 'nearest'});
+        const box = match.getBoundingClientRect();
+        return box.width > 0 && box.height > 0 ? {x:box.x+box.width/2,y:box.y+box.height/2} : null;
+      })()`);
+    } catch { return false; }
+  }, `Visible Owner web control not found: ${label}`, 400);
+  await cdp('Input.dispatchMouseEvent', {type:'mousePressed', x:point.x, y:point.y, button:'left', clickCount:1});
+  await cdp('Input.dispatchMouseEvent', {type:'mouseReleased', x:point.x, y:point.y, button:'left', clickCount:1});
 }
 
 async function api(path, expected, payload) {
@@ -182,6 +235,38 @@ try {
   assert.equal(after.length, 2);
   assert(before.every(cookie => after.some(current => current.name === cookie.name && current.value !== cookie.value)));
   console.log('PASS actual Chromium HttpOnly Secure Strict cookies, refresh rotation and identity lookup');
+
+  if (webDist) {
+    const fixture = await api('/v1/tenants', 201, {
+      command_id: randomUUID(), business_name: 'Synthetic Browser Business',
+      branch_name: 'Synthetic Browser Branch', owner_name: 'Synthetic Browser Owner',
+      register_name: 'Synthetic Register', default_locale: 'lo',
+      timezone: 'Asia/Vientiane', day_cutoff: '04:00',
+    });
+    assert.equal((await api('/v1/me', 200)).status, 'store_selection_required');
+    const start = events.length;
+    serveOwnerWeb = true;
+    await visit(origin);
+    await poll(() => events.slice(start).some(event => event.path === '/v1/tenants?limit=25' && event.status === 200),
+      'Compiled Owner web did not retrieve businesses from the real API', 600);
+    // The following interactions are normal accessible controls in the compiled UI.
+    // No direct session or scope manipulation is performed.
+    await clickVisibleSemantics('Enable accessibility');
+    await clickVisibleSemantics('Synthetic Browser Business');
+    await poll(() => events.slice(start).some(event => {
+      const url = new URL(event.path, origin);
+      return url.pathname === '/v1/stores' && url.searchParams.get('tenant_id') === fixture.tenant_id && event.status === 200;
+    }), 'Compiled Owner web did not retrieve the selected business branches', 400);
+    await clickVisibleSemantics('Synthetic Browser Branch');
+    await poll(() => events.slice(start).some(event => event.path === '/v1/auth/select-store' && event.status === 200),
+      'Compiled Owner web did not submit the selected branch', 400);
+    const selected = await api('/v1/me', 200);
+    assert.equal(selected.status, 'store_selected');
+    assert.equal(selected.tenant_id, fixture.tenant_id);
+    assert.equal(selected.store_id, fixture.store_id);
+    console.log('PASS compiled Owner web selected real synthetic business and branch through the current API');
+    serveOwnerWeb = false;
+  }
 
   await visit(siblingOrigin);
   await evaluate(`fetch(${JSON.stringify(`${origin}/v1/auth/logout`)}, {
