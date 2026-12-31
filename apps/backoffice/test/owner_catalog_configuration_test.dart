@@ -418,6 +418,13 @@ void main() {
         find.byKey(const ValueKey(('modifier-name', 'local-option-0'))),
         findsOneWidget,
       );
+      // Changing section directly from the editor must retain the same draft.
+      await tap(find.text('ສິນຄ້າ').first);
+      expect(find.text('Fixture product'), findsOneWidget);
+      await tap(find.text('ກຸ່ມຕົວເລືອກ').first);
+      await tap(openGroup);
+      expect(find.text('Local group draft'), findsOneWidget);
+      expect(find.text('Local extra'), findsWidgets);
       expect(tester.takeException(), isNull);
     },
   );

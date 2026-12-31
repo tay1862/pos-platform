@@ -609,6 +609,17 @@ class _ModifierGroupCardState extends State<_ModifierGroupCard> {
                   context.tr('ເຊື່ອງຕົວເລືອກ', 'Hide options', 'ซ่อนตัวเลือก'),
                 ),
               ),
+            const SizedBox(height: PosSpace.sm),
+            PosButton(
+              context.tr(
+                'ຮ່າງແກ້ໄຂກຸ່ມ',
+                'Edit group draft',
+                'แก้ไขฉบับร่างกลุ่ม',
+              ),
+              key: ValueKey(('open-modifier-draft', group.id)),
+              kind: PosButtonKind.secondary,
+              onPressed: widget.openDraft,
+            ),
           ],
         ),
       ),
