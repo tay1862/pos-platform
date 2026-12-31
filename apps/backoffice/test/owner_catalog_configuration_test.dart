@@ -784,4 +784,64 @@ void main() {
     expect(gateway.businessReads, [null, null]);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets(
+    'saved product filters survive local section switches but reset on branch change',
+    (tester) async {
+      tester.view.physicalSize = const Size(1280, 1250);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final gateway = _Gateway();
+      Widget app(StoreRef scope) => MaterialApp(
+        locale: const Locale('en'),
+        supportedLocales: PosLocale.supported,
+        localizationsDelegates: PosLocale.delegates,
+        theme: PosTheme.build(
+          PosBrand.forest,
+          Brightness.light,
+          const Locale('en'),
+        ),
+        home: Scaffold(
+          body: SingleChildScrollView(
+            child: OwnerCatalogWorkspace(
+              scope: scope,
+              reader: gateway,
+              businessLabel: 'Fixture business',
+            ),
+          ),
+        ),
+      );
+      await tester.pumpWidget(app(_scope));
+      await tester.pumpAndSettle();
+      Future<void> tap(Finder control) async {
+        await tester.ensureVisible(control);
+        await tester.pumpAndSettle();
+        await tester.tap(control);
+        await tester.pumpAndSettle();
+      }
+
+      await tap(find.text('Saved filters'));
+      await tap(find.text('Save applied filters'));
+      await tester.enterText(
+        find.descendant(
+          of: find.byType(AlertDialog),
+          matching: find.byType(TextField),
+        ),
+        'My workspace',
+      );
+      await tap(find.text('Save filter'));
+      expect(find.text('Apply: My workspace'), findsOneWidget);
+      await tap(find.text('Categories').first);
+      await tap(find.text('Products').first);
+      expect(find.text('Apply: My workspace'), findsOneWidget);
+      await tester.pumpWidget(
+        app((tenantId: _scope.tenantId, storeId: 'new-branch')),
+      );
+      await tester.pumpAndSettle();
+      await tap(find.text('Saved filters'));
+      expect(find.text('Apply: My workspace'), findsNothing);
+      expect(tester.takeException(), isNull);
+    },
+  );
 }
