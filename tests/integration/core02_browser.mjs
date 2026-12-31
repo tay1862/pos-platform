@@ -517,10 +517,14 @@ try {
     // Start from real configuration snapshots. B04 edits here are local drafts.
     const baselineCategory = await api(`/v1/categories/${category}`, 200);
     const baselineGroup = await api(`/v1/modifier-groups/${modifier}`, 200);
+    // The catalog was reloaded above after branch selection. The local draft
+    // intentionally displays the exact selected business ID when the name is
+    // no longer in memory; verify that ID, not a generic business label.
+    const reloadedBusinessLabel = `ທຸລະກິດ: ${fixture.tenant_id}`;
     const categoryDraftName = 'Local category browser draft';
     const groupDraftName = 'Local group browser draft';
     await clickVisibleSemantics('ຮ່າງແກ້ໄຂໝວດ', 'button');
-    await poll(() => shows(['ແກ້ໄຂໝວດ','Synthetic Browser Business','ຍັງບໍ່ໄດ້ບັນທຶກ']),
+    await poll(() => shows(['ແກ້ໄຂໝວດ',reloadedBusinessLabel,'ຍັງບໍ່ໄດ້ບັນທຶກ']),
       'B04 category draft did not open with current business and local-only notice', 400);
     await replaceDraftText('ຊື່ໝວດ', categoryDraftName);
     await replaceDraftText('ລຳດັບ', '7');
@@ -541,7 +545,7 @@ try {
       'B04 did not display real signed option price and inactive status', 400);
     await captureOwnerWebDiagnostic();
     await clickVisibleSemantics('ຮ່າງແກ້ໄຂກຸ່ມ', 'button');
-    await poll(() => shows(['ແກ້ໄຂກຸ່ມຕົວເລືອກ','Synthetic Browser Business','ຍັງບໍ່ໄດ້ບັນທຶກ']),
+    await poll(() => shows(['ແກ້ໄຂກຸ່ມຕົວເລືອກ',reloadedBusinessLabel,'ຍັງບໍ່ໄດ້ບັນທຶກ']),
       'B04 modifier draft did not open with business and local-only notice', 400);
     await replaceDraftText('ຊື່ກຸ່ມ', groupDraftName);
     await replaceDraftText('ເລືອກສູງສຸດ', '2');
