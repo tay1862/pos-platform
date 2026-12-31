@@ -10,6 +10,7 @@ use pos_application::{
 };
 use serde::Serialize;
 use serde_json::Value;
+use sqlx::{Postgres, QueryBuilder};
 use uuid::Uuid;
 
 use crate::authorization::{StoreAuthorization, Target, unavailable};
@@ -175,7 +176,11 @@ impl StoreAuthorization<'_> {
             .as_deref()
             .map(str::trim)
             .filter(|term| !term.is_empty());
-        sqlx::query_as(
+        // Build only the fixed predicates actually requested, with bound
+        // values. This lets PostgreSQL plan the category/cursor index and
+        // avoids generic optional-OR predicates; existing RLS and current
+        // Owner capability remain unchanged.
+        let mut statement=QueryBuilder::<Postgres>::new(
             "SELECT p.id, jsonb_build_object('id',p.id,'name',p.name,'sku',p.normalized_sku,
                     'category_id',p.category_id,'barcode',p.barcode,'image_key',p.image_key,
                     'base_price_lak',p.base_price,'tax_profile_id',p.tax_profile_id,
@@ -189,26 +194,43 @@ impl StoreAuthorization<'_> {
                  FROM pos.products p
                  LEFT JOIN pos.store_products sp ON (sp.tenant_id,sp.product_id) = (p.tenant_id,p.id)
                     AND sp.store_id = current_setting('app.store_id')::uuid
-                 WHERE p.tenant_id = $1 AND ($2::uuid IS NULL OR p.id > $2)
-                    AND ($3::uuid IS NULL OR p.id = $3)
-                    AND ($5::text IS NULL OR strpos(lower(p.name),lower($5)) > 0
-                        OR strpos(lower(p.normalized_sku),lower($5)) > 0
-                        OR strpos(p.barcode,$5) > 0)
-                    AND ($6::uuid IS NULL OR p.category_id = $6)
-                    AND ($7::boolean IS NULL OR (p.archived_at IS NOT NULL) = $7)
-                    AND ($8::boolean IS NULL OR COALESCE(sp.availability,true) = $8)
-                 ORDER BY p.id LIMIT $4",
-        )
-        .bind(self.actor.tenant_id)
-        .bind(query.after)
-        .bind(only)
-        .bind(limit)
-        .bind(search)
-        .bind(query.category_id)
-        .bind(query.archived)
-        .bind(query.available)
-        .fetch_all(self.tx.as_mut())
-        .await
-        .map_err(|error| unavailable(error).into())
+                 WHERE p.tenant_id = "
+        );
+        statement.push_bind(self.actor.tenant_id);
+        if let Some(after) = query.after {
+            statement.push(" AND p.id > ").push_bind(after);
+        }
+        if let Some(id) = only {
+            statement.push(" AND p.id = ").push_bind(id);
+        }
+        if let Some(search) = search {
+            statement
+                .push(" AND (strpos(lower(p.name),lower(")
+                .push_bind(search)
+                .push(")) > 0 OR strpos(lower(p.normalized_sku),lower(")
+                .push_bind(search)
+                .push(")) > 0 OR strpos(p.barcode,")
+                .push_bind(search)
+                .push(") > 0)");
+        }
+        if let Some(category) = query.category_id {
+            statement.push(" AND p.category_id = ").push_bind(category);
+        }
+        if let Some(archived) = query.archived {
+            statement
+                .push(" AND (p.archived_at IS NOT NULL) = ")
+                .push_bind(archived);
+        }
+        if let Some(available) = query.available {
+            statement
+                .push(" AND COALESCE(sp.availability,true) = ")
+                .push_bind(available);
+        }
+        statement.push(" ORDER BY p.id LIMIT ").push_bind(limit);
+        statement
+            .build_query_as::<(Uuid, Value)>()
+            .fetch_all(self.tx.as_mut())
+            .await
+            .map_err(|error| unavailable(error).into())
     }
 }
