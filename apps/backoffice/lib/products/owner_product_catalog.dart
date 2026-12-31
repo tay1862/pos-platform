@@ -29,13 +29,14 @@ final class ProductRow {
     required this.sku,
     required this.category,
     required this.effectivePrice,
+    required this.branchVersion,
     required this.archived,
     required this.available,
     this.barcode,
   });
 
   final String id, name, sku, category;
-  final int effectivePrice;
+  final int effectivePrice, branchVersion;
   final bool archived, available;
   final String? barcode;
 }
@@ -97,6 +98,7 @@ final class OwnerProductCatalog implements OwnerProductReader {
               category: _text(row['category_id']),
               barcode: _optionalText(row['barcode']),
               effectivePrice: _lak(override ?? row['base_price_lak']),
+              branchVersion: _lak(branch['version']),
               archived: _flag(row['archived']),
               available: _flag(branch['available']),
             );

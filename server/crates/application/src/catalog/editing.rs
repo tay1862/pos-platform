@@ -298,14 +298,25 @@ pub struct BulkProductRow {
 }
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
+pub struct BulkExpectedScope {
+    pub tenant_id: Uuid,
+    pub store_id: Uuid,
+}
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct BulkProductUpdate {
     pub command_id: Uuid,
     pub rows: Vec<BulkProductRow>,
     pub patch: BulkProductPatch,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_scope: Option<BulkExpectedScope>,
 }
 impl BulkProductUpdate {
     pub fn normalize(&mut self) -> CatalogResult<()> {
         if self.command_id.is_nil()
+            || self.expected_scope.as_ref().is_some_and(|scope| {
+                scope.tenant_id.is_nil() || scope.store_id.is_nil() || !self.patch.is_branch()
+            })
             || !(1..=50).contains(&self.rows.len())
             || !distinct_ids(self.rows.iter().map(|row| row.id))
             || self.rows.iter().any(|r| {
@@ -338,6 +349,7 @@ mod bulk_tests {
     fn input(ids: Vec<Uuid>) -> BulkProductUpdate {
         BulkProductUpdate {
             command_id: Uuid::new_v4(),
+            expected_scope: None,
             rows: ids
                 .into_iter()
                 .map(|id| BulkProductRow {
@@ -353,6 +365,33 @@ mod bulk_tests {
                 available: None,
             },
         }
+    }
+    #[test]
+    fn bulk_intended_scope_is_optional_for_legacy_and_valid_only_for_branch_patch() {
+        let first = Uuid::from_u128(1);
+        let tenant = Uuid::from_u128(2);
+        let store = Uuid::from_u128(3);
+        let mut command = input(vec![first]);
+        assert!(
+            serde_json::to_value(&command)
+                .unwrap()
+                .get("expected_scope")
+                .is_none()
+        );
+        command.expected_scope = Some(BulkExpectedScope {
+            tenant_id: tenant,
+            store_id: store,
+        });
+        assert!(command.normalize().is_err());
+        command.patch.base_price_lak = None;
+        command.patch.available = Some(false);
+        assert!(command.normalize().is_ok());
+        assert_eq!(
+            serde_json::to_value(&command).unwrap()["expected_scope"]["store_id"],
+            serde_json::json!(store)
+        );
+        command.expected_scope.as_mut().unwrap().store_id = Uuid::nil();
+        assert!(command.normalize().is_err());
     }
     #[test]
     fn bulk_selection_is_bounded_nonempty_unique_and_canonical() {

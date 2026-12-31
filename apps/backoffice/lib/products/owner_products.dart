@@ -4,14 +4,24 @@ import 'package:material_ui/material_ui.dart';
 import 'package:pos_design_system/pos_design_system.dart';
 import 'package:pos_localization/pos_localization.dart';
 
+import '../auth/owner_gateway.dart';
+import '../auth/owner_business_catalog.dart';
+import 'owner_bulk_availability.dart';
 import 'owner_product_catalog.dart';
 
 enum _StatusFilter { all, yes, no }
 
 class OwnerProducts extends StatefulWidget {
-  const OwnerProducts({super.key, required this.reader});
+  const OwnerProducts({
+    super.key,
+    required this.reader,
+    this.scope,
+    this.branchLabel,
+  });
 
   final OwnerProductReader reader;
+  final StoreRef? scope;
+  final String? branchLabel;
 
   @override
   State<OwnerProducts> createState() => _OwnerProductsState();
@@ -21,6 +31,7 @@ class _OwnerProductsState extends State<OwnerProducts> {
   final _search = TextEditingController();
   final _cursors = <String?>[null];
   final _categories = <String, String>{};
+  final _selected = <String, ProductRow>{};
   ProductPage? _page;
   String? _category, _categoryCursor;
   String _submittedSearch = '';
@@ -30,6 +41,10 @@ class _OwnerProductsState extends State<OwnerProducts> {
   bool _ascending = true;
   bool _failed = false;
   bool _searchInvalid = false;
+  bool _saving = false;
+  bool _confirming = false;
+  bool? _lastSaveConfirmed;
+  bool get _editingLocked => _saving || _confirming;
   bool _categoryLoading = false, _categoryFailed = false;
   int _limit = 25, _generation = 0;
 
@@ -65,6 +80,7 @@ class _OwnerProductsState extends State<OwnerProducts> {
       after: _cursors.last,
     );
     setState(() {
+      _selected.clear();
       _page = null;
       _failed = false;
     });
@@ -103,6 +119,8 @@ class _OwnerProductsState extends State<OwnerProducts> {
   }
 
   void _change(VoidCallback change) {
+    if (_editingLocked) return;
+    _lastSaveConfirmed = null;
     change();
     _cursors
       ..clear()
@@ -131,6 +149,8 @@ class _OwnerProductsState extends State<OwnerProducts> {
   });
 
   void _nextPage() {
+    if (_editingLocked) return;
+    _lastSaveConfirmed = null;
     if (_page?.next case final cursor?) {
       _cursors.add(cursor);
       unawaited(_load());
@@ -138,9 +158,157 @@ class _OwnerProductsState extends State<OwnerProducts> {
   }
 
   void _previousPage() {
+    if (_editingLocked) return;
+    _lastSaveConfirmed = null;
     _cursors.removeLast();
     unawaited(_load());
   }
+
+  OwnerBulkAvailabilityWriter? get _bulkWriter {
+    final reader = widget.reader;
+    return widget.scope != null && reader is OwnerBulkAvailabilityWriter
+        ? reader as OwnerBulkAvailabilityWriter
+        : null;
+  }
+
+  bool _canSelect(ProductRow row) =>
+      _bulkWriter != null &&
+      !_editingLocked &&
+      !row.archived &&
+      row.branchVersion < 9007199254740991 &&
+      (_selected.containsKey(row.id) || _selected.length < 50);
+
+  void _toggle(ProductRow row, bool selected) {
+    if (!_canSelect(row)) return;
+    setState(() {
+      _lastSaveConfirmed = null;
+      if (selected) {
+        _selected[row.id] = row;
+      } else {
+        _selected.remove(row.id);
+      }
+    });
+  }
+
+  Future<void> _bulkSave(bool available) async {
+    final writer = _bulkWriter;
+    final scope = widget.scope;
+    if (writer == null ||
+        scope == null ||
+        _selected.isEmpty ||
+        _saving ||
+        _confirming) {
+      return;
+    }
+    final rows = List<ProductRow>.of(_selected.values);
+    var branch = widget.branchLabel ?? scope.storeId;
+    final label = available
+        ? context.tr('ພ້ອມຂາຍ', 'Available', 'พร้อมขาย')
+        : context.tr('ໝົດ', 'Sold out', 'หมด');
+    setState(() => _confirming = true);
+    try {
+      if (widget.branchLabel == null &&
+          widget.reader is OwnerStoreProfileReader) {
+        try {
+          branch = await (widget.reader as OwnerStoreProfileReader)
+              .readSelectedStoreName(scope);
+        } catch (_) {
+          // The existing confirmed ID remains an unambiguous fallback.
+        }
+      }
+      if (!mounted || widget.scope != scope) return;
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (dialog) => AlertDialog(
+          title: Text(
+            dialog.tr(
+              'ຢືນຢັນປ່ຽນສະຖານະ',
+              'Confirm availability change',
+              'ยืนยันเปลี่ยนสถานะ',
+            ),
+          ),
+          content: Text(
+            dialog.tr(
+              'ປ່ຽນ ${rows.length} ລາຍການເປັນ "$label" ສະເພາະສາຂາ $branch',
+              'Set ${rows.length} products to "$label" only for branch $branch.',
+              'เปลี่ยน ${rows.length} รายการเป็น "$label" เฉพาะสาขา $branch',
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(dialog).pop(false),
+              child: Text(dialog.tr('ຍົກເລີກ', 'Cancel', 'ยกเลิก')),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(dialog).pop(true),
+              child: Text(dialog.tr('ຢືນຢັນ', 'Confirm', 'ยืนยัน')),
+            ),
+          ],
+        ),
+      );
+      if (!mounted || widget.scope != scope || confirmed != true) return;
+      setState(() => _saving = true);
+      final command = BulkAvailabilityCommand(
+        commandId: newCatalogCommandId(),
+        scope: scope,
+        rows: rows,
+        available: available,
+      );
+      bool ok;
+      try {
+        await writer.saveAvailability(command);
+        ok = true;
+      } catch (_) {
+        ok = false;
+      }
+      if (!mounted) return;
+      setState(() {
+        _lastSaveConfirmed = ok;
+        _cursors
+          ..clear()
+          ..add(null);
+      });
+      // Do not automatically retry an unconfirmed mutation with a new ID.
+      // Always reload actual states and versions before permitting a new selection.
+      await _load();
+    } finally {
+      if (mounted) {
+        setState(() {
+          _saving = false;
+          _confirming = false;
+        });
+      }
+    }
+  }
+
+  Widget _bulkActions(BuildContext context) => Wrap(
+    spacing: PosSpace.sm,
+    runSpacing: PosCompact.gap,
+    crossAxisAlignment: WrapCrossAlignment.center,
+    children: [
+      Text(
+        context.tr(
+          'ເລືອກ ${_selected.length}/50',
+          '${_selected.length}/50 selected',
+          'เลือก ${_selected.length}/50',
+        ),
+      ),
+      PosButton(
+        context.tr('ຕັ້ງພ້ອມຂາຍ', 'Set available', 'ตั้งพร้อมขาย'),
+        onPressed: _editingLocked || _selected.isEmpty
+            ? null
+            : () => unawaited(_bulkSave(true)),
+      ),
+      PosButton(
+        context.tr('ຕັ້ງໝົດ', 'Set sold out', 'ตั้งหมด'),
+        kind: PosButtonKind.secondary,
+        onPressed: _editingLocked || _selected.isEmpty
+            ? null
+            : () => unawaited(_bulkSave(false)),
+      ),
+      if (_saving) const CircularProgressIndicator(),
+    ],
+  );
 
   String _sortLabel(BuildContext context, ProductSort value) => switch (value) {
     ProductSort.id => context.tr(
@@ -330,10 +498,23 @@ class _OwnerProductsState extends State<OwnerProducts> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(
-                        row.name,
-                        style: Theme.of(context).textTheme.titleMedium,
-                      ),
+                      if (_bulkWriter != null)
+                        CheckboxListTile(
+                          value: _selected.containsKey(row.id),
+                          onChanged: _canSelect(row)
+                              ? (value) => _toggle(row, value == true)
+                              : null,
+                          title: Text(
+                            row.name,
+                            style: Theme.of(context).textTheme.titleMedium,
+                          ),
+                          controlAffinity: ListTileControlAffinity.leading,
+                        )
+                      else
+                        Text(
+                          row.name,
+                          style: Theme.of(context).textTheme.titleMedium,
+                        ),
                       Text(row.sku),
                       if (row.barcode case final barcode?) Text(barcode),
                       if (_categories[row.category] case final category?)
@@ -361,7 +542,27 @@ class _OwnerProductsState extends State<OwnerProducts> {
           child: ConstrainedBox(
             constraints: BoxConstraints(minWidth: size.maxWidth),
             child: DataTable(
-              showCheckboxColumn: false,
+              showCheckboxColumn: _bulkWriter != null,
+              onSelectAll: _bulkWriter == null || _editingLocked
+                  ? null
+                  : (selected) {
+                      setState(() {
+                        _lastSaveConfirmed = null;
+                        _selected.clear();
+                        if (selected == true) {
+                          for (final row
+                              in rows
+                                  .where(
+                                    (row) =>
+                                        !row.archived &&
+                                        row.branchVersion < 9007199254740991,
+                                  )
+                                  .take(50)) {
+                            _selected[row.id] = row;
+                          }
+                        }
+                      });
+                    },
               dataRowMinHeight: PosCompact.tableRow,
               dataRowMaxHeight: PosCompact.tableRowMax,
               headingRowHeight: PosLayout.target,
@@ -411,6 +612,10 @@ class _OwnerProductsState extends State<OwnerProducts> {
                 for (final row in rows)
                   DataRow(
                     key: ValueKey(row.id),
+                    selected: _selected.containsKey(row.id),
+                    onSelectChanged: _canSelect(row)
+                        ? (value) => _toggle(row, value == true)
+                        : null,
                     cells: [
                       DataCell(
                         ConstrainedBox(
@@ -449,8 +654,26 @@ class _OwnerProductsState extends State<OwnerProducts> {
           style: Theme.of(context).textTheme.headlineSmall,
         ),
         const SizedBox(height: PosCompact.gap),
-        _filters(context),
+        IgnorePointer(ignoring: _editingLocked, child: _filters(context)),
         const SizedBox(height: PosSpace.sm),
+        if (_bulkWriter != null) _bulkActions(context),
+        if (_lastSaveConfirmed case final ok?)
+          Semantics(
+            liveRegion: true,
+            child: Text(
+              ok
+                  ? context.tr(
+                      'ບັນທຶກແລ້ວ. ກວດສະຖານະລາຍການທີ່ໂຫຼດຄືນ.',
+                      'Saved. Check the refreshed product list.',
+                      'บันทึกแล้ว ตรวจสอบรายการที่โหลดใหม่',
+                    )
+                  : context.tr(
+                      'ບໍ່ສາມາດຢືນຢັນຜົນ. ກວດລາຍການທີ່ໂຫຼດຄືນກ່ອນລອງໃໝ່.',
+                      'Update not confirmed. Check the refreshed list before trying again.',
+                      'ยังยืนยันผลไม่ได้ ตรวจสอบรายการที่โหลดใหม่ก่อนลองอีกครั้ง',
+                    ),
+            ),
+          ),
         if (loading)
           Semantics(
             liveRegion: true,
@@ -486,7 +709,9 @@ class _OwnerProductsState extends State<OwnerProducts> {
             PosButton(
               context.tr('ໜ້າກ່ອນ', 'Previous page', 'หน้าก่อนหน้า'),
               kind: PosButtonKind.secondary,
-              onPressed: !loading && _cursors.length > 1 ? _previousPage : null,
+              onPressed: !_editingLocked && !loading && _cursors.length > 1
+                  ? _previousPage
+                  : null,
             ),
             Text(
               context.tr(
@@ -498,7 +723,9 @@ class _OwnerProductsState extends State<OwnerProducts> {
             PosButton(
               context.tr('ໜ້າຕໍ່ໄປ', 'Next page', 'หน้าถัดไป'),
               kind: PosButtonKind.secondary,
-              onPressed: page?.next == null ? null : _nextPage,
+              onPressed: _editingLocked || page?.next == null
+                  ? null
+                  : _nextPage,
             ),
           ],
         ),
