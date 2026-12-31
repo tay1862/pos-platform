@@ -225,16 +225,19 @@ async function captureOwnerWebDiagnostic() {
   } catch (error) { console.log('Owner web diagnostic unavailable:', String(error)); }
 }
 
-async function api(path, expected, payload) {
+async function api(path, expected, payload, method = 'POST') {
   const options = payload === undefined ? {} : {
-    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
+    method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
   };
   const response = await evaluate(`(async () => {
     const response = await fetch(${JSON.stringify(path)}, ${JSON.stringify(options)});
-    return { status: response.status, body: await response.json() };
+    // Retain status on non-JSON responses (for example, a missing fixture route).
+    // Never expose the response body when parsing fails.
+    const body = await response.json().catch(() => null);
+    return { status: response.status, body };
   })()`);
   assert.equal(response.status, expected, path);
-  assert(typeof response.body.request_id === 'string', path);
+  assert(typeof response.body?.request_id === 'string', `${method} ${path} returned no JSON request ID`);
   return response.body.data;
 }
 
@@ -678,6 +681,82 @@ try {
       'Reopened local product draft made a mutating request');
     await captureOwnerWebDiagnostic();
     console.log('PASS compiled B03 local product draft retained name and whole-LAK price through B02 price override/reset and B04 navigation without modifying either synthetic product');
+
+    // Separate configured-route rehearsal. Only disposable fixture setup uses
+    // the existing ordinary station/route commands; every visible inspection
+    // below must be read-only and leave the actual configuration unchanged.
+    const kitchen = randomUUID(), bar = randomUUID(), cafe = randomUUID();
+    for (const [id, name, icon] of [[kitchen, 'Fixture Kitchen', 'kitchen'],
+      [bar, 'Fixture Bar', 'bar'], [cafe, 'Fixture Cafe', 'cafe']]) {
+      const saved = await api('/v1/stations', 201, {
+        command_id: randomUUID(), id,
+        data: {name, icon_key: icon, target_seconds: 300, kds_enabled: true, active: true},
+      });
+      assert.equal(saved.id, id);
+    }
+    const setFixtureRoute = (target, target_id, expected_version, route) =>
+      api('/v1/station-routes', 200,
+        {command_id: randomUUID(), target, target_id, expected_version, route}, 'PUT');
+    const routeState = () => api('/v1/station-routes', 200);
+    await setFixtureRoute('category', category, 0, {kind:'station',station_id:kitchen});
+    await setFixtureRoute('product', second, 0, {kind:'station',station_id:bar});
+    const initialRoutes = await routeState();
+    assert(initialRoutes.category_routes.some(row => row.target_id === category && row.station_id === kitchen && row.version === 1));
+    assert(initialRoutes.product_routes.some(row => row.target_id === second && row.station_id === bar && row.version === 1 && !row.inherit_category));
+    for (const id of [kitchen, bar, cafe]) assert(initialRoutes.stations.some(row => row.id === id && row.active));
+
+    const inspectDestination = async (action, labels, expectedRoutes) => {
+      const from = events.length;
+      await clickVisibleSemantics(action, 'button');
+      await poll(() => events.slice(from).some(event => event.path === '/v1/station-routes'
+        && event.method === 'GET' && event.status === 200),
+        'B03 configured route did not retrieve current actual configuration', 400);
+      await poll(() => draftShows(labels), 'B03 configured route did not display the expected current destination/source', 400);
+      assert.deepEqual(await routeState(), expectedRoutes);
+      assert(!events.slice(from).some(event => ['POST','PATCH','PUT','DELETE'].includes(event.method)),
+        'Configured route inspection made a mutating request');
+      await captureOwnerWebDiagnostic();
+    };
+    const openProduct = async name => {
+      await clickVisibleSemantics(name, 'button');
+      await poll(() => draftShows(['ລາຍລະອຽດສິນຄ້າ', name, 'ເບິ່ງຈຸດຜະລິດ']), 'B03 configured route detail did not open', 400);
+      await delay(100);
+    };
+    const returnProducts = async () => {
+      await clickVisibleSemantics('ກັບຫາລາຍການ', 'button');
+      await poll(async () => {
+        const tree = await cdp('Accessibility.getFullAXTree');
+        return tree.nodes.some(node => !node.ignored && node.role?.value === 'checkbox'
+          && node.name?.value?.includes('Synthetic Product A'))
+          && !tree.nodes.some(node => !node.ignored && node.name?.value === 'ລາຍລະອຽດສິນຄ້າ');
+      }, 'B03 configured route did not return to product list', 400);
+      await delay(100);
+    };
+    await clickVisibleSemantics('ກັບຫາລາຍລະອຽດ', 'button');
+    await poll(() => draftShows(['ລາຍລະອຽດສິນຄ້າ','Synthetic Product A','ເບິ່ງຈຸດຜະລິດ']), 'B03 category destination detail did not open', 400);
+    await delay(100);
+    await inspectDestination('ເບິ່ງຈຸດຜະລິດ', ['ຕາມໝວດໝູ່','Fixture Kitchen','ສະບັບ: 1'], initialRoutes);
+    await returnProducts();
+    await openProduct('Synthetic Product B');
+    await inspectDestination('ເບິ່ງຈຸດຜະລິດ', ['ກຳນົດຕາມເມນູ','Fixture Bar','ສະບັບ: 1'], initialRoutes);
+    await returnProducts();
+    await openProduct('Synthetic Product A');
+    await inspectDestination('ເບິ່ງຈຸດຜະລິດ', ['ຕາມໝວດໝູ່','Fixture Kitchen'], initialRoutes);
+    await setFixtureRoute('product', first, 0, {kind:'station',station_id:cafe});
+    const cafeRoutes = await routeState();
+    assert(cafeRoutes.product_routes.some(row => row.target_id === first && row.station_id === cafe && row.version === 1));
+    await inspectDestination('ໂຫຼດຈຸດຜະລິດຄືນ', ['ກຳນົດຕາມເມນູ','Fixture Cafe','ສະບັບ: 1'], cafeRoutes);
+    await setFixtureRoute('product', first, 1, {kind:'no_production'});
+    const noProductionRoutes = await routeState();
+    assert(noProductionRoutes.product_routes.some(row => row.target_id === first && row.production_required === false && row.version === 2 && !row.inherit_category));
+    await inspectDestination('ໂຫຼດຈຸດຜະລິດຄືນ', ['ກຳນົດຕາມເມນູ','ບໍ່ຕ້ອງຜະລິດ','ສະບັບ: 2'], noProductionRoutes);
+    await setFixtureRoute('product', first, 2, {kind:'inherit_category'});
+    const inheritedRoutes = await routeState();
+    assert(inheritedRoutes.product_routes.some(row => row.target_id === first && row.inherit_category === true && row.version === 3));
+    await inspectDestination('ໂຫຼດຈຸດຜະລິດຄືນ', ['ຕາມໝວດໝູ່','Fixture Kitchen','ສະບັບ: 1'], inheritedRoutes);
+    assert.deepEqual(await api(`/v1/products/${first}`, 200), restored);
+    assert.deepEqual(await api(`/v1/products/${second}`, 200), afterSecond);
+    console.log('PASS compiled B03 configured production destinations Kitchen category, Bar and Cafe overrides, explicit no-production and inheritance, current actual configuration unchanged by read-only inspection');
     serveOwnerWeb = false;
   }
 

@@ -64,7 +64,15 @@ async fn owner_passkeys_and_session_cookies_work_in_chromium() {
             .merge(pos_api::owner_auth::sessions(None, Some(auth.clone())));
     if let Ok(dsn) = env::var("CORE02_CATALOG_DSN") {
         let catalog = PgAuthorization::connect(&dsn).await.unwrap();
-        router = router.merge(pos_api::catalog::routes(catalog, None, Some(auth)));
+        // The connected catalog fixture also needs the ordinary station endpoints
+        // for its disposable configured-destination rehearsal.
+        router = router
+            .merge(pos_api::catalog::routes(
+                catalog.clone(),
+                None,
+                Some(auth.clone()),
+            ))
+            .merge(pos_api::tickets::routes(catalog, None, Some(auth)));
     }
     let router = pos_api::with_trusted_auth_proxy(router, "127.0.0.1".parse().unwrap());
     let api = tokio::spawn(async move {
