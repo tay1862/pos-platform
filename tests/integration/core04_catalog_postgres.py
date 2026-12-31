@@ -159,7 +159,7 @@ def verify_product_scope_equivalence(db, unchanged_write_check):
           flush=True)
 
 
-def verify_current_schema_restore(source, restored, migrations, media_audit):
+def verify_current_schema_restore(source, restored, migrations, media_audit, media_history):
     # All contents are synthetic. Keep the logical dump only in memory in
     # this dedicated cluster and restore into the separately created empty DB.
     ledger = ("SELECT version,encode(checksum,'hex') "
@@ -177,6 +177,7 @@ def verify_current_schema_restore(source, restored, migrations, media_audit):
     original_ledger = core.sql(source, ledger)
     original_counts = core.sql(source, counts)
     original_media = core.sql(source, media_audit)
+    original_history = core.sql(source, media_history)
     started = time.monotonic()
     # Match the existing fixture's explicit loopback connection parameters;
     # never allow the CLI to fall back to a system Unix socket.
@@ -199,6 +200,7 @@ def verify_current_schema_restore(source, restored, migrations, media_audit):
     core.value(restored, ledger, original_ledger)
     core.value(restored, counts, original_counts)
     core.value(restored, media_audit, original_media)
+    core.value(restored, media_history, original_history)
     core.value(restored, "SELECT id FROM public.fnd01_upgrade_marker;", 17)
     # Preserve source data; the later normal worker smoke is the only
     # deliberate change to source outbox state.
@@ -297,6 +299,29 @@ def main():
     core.value(core.CLEAN,f"SELECT image_key FROM pos.products WHERE (tenant_id,id)=({legacy_tenant},{retained_media_product});","qa-retained-legacy")
     core.value(core.CLEAN,f"SELECT image_key FROM pos.products WHERE (tenant_id,id)=({legacy_tenant},{retained_canonical_product});",retained_canonical_key)
     print("PASS read-only database media readiness flags retained references without modifying them",flush=True)
+    media_history=(core.ROOT / "server/db/audit-product-media-history.sql").read_text()
+    # Retained synthetic data-quality cases; malformed receipts must be counted
+    # for review without casts failing or classifying them as valid history.
+    bad_receipt, ahead_receipt, same_version_receipt = map(core.id_, (899, 900, 901))
+    core.sql(core.CLEAN, f"""INSERT INTO pos.processed_commands
+        (tenant_id,store_id,actor_id,command_id,action,request_hash,result)
+        VALUES ({legacy_tenant},{core.id_(803)},{core.id_(807)},{bad_receipt},'catalog.product_image_saved',
+                sha256('malformed synthetic media receipt'::bytea),
+                '{{"id":"not-a-uuid","image_key":"synthetic","version":"2"}}'),
+               ({legacy_tenant},{core.id_(803)},{core.id_(807)},{ahead_receipt},'catalog.product_image_saved',
+                sha256('ahead synthetic media receipt'::bytea),
+                jsonb_build_object('id',{retained_canonical_product}::uuid,'version',999999,
+                   'image_key',format('tenants/%s/products/%s/assets/%s/thumbnail.jpg',
+                   {legacy_tenant}::uuid,{retained_canonical_product}::uuid,{ahead_receipt}::uuid))),
+               ({legacy_tenant},{core.id_(803)},{core.id_(807)},{same_version_receipt},'catalog.product_image_saved',
+                sha256('same-version mismatch synthetic media receipt'::bytea),
+                jsonb_build_object('id',{retained_canonical_product}::uuid,
+                   'version',(SELECT version FROM pos.products WHERE (tenant_id,id)=({legacy_tenant},{retained_canonical_product})),
+                   'image_key',format('tenants/%s/products/%s/assets/%s/thumbnail.jpg',
+                   {legacy_tenant}::uuid,{retained_canonical_product}::uuid,{same_version_receipt}::uuid)));""")
+    core.value(core.CLEAN,media_history,"3|0|0|3")
+    core.value(core.CLEAN,media_audit,"2|1|1")
+    print("PASS media receipt history counts malformed and inconsistent retained receipts without modifying current references",flush=True)
 
     core.value(core.UPGRADE, "SELECT id FROM public.fnd01_upgrade_marker;", 17)
     core.value(core.UPGRADE, f"""
@@ -349,7 +374,9 @@ def main():
     # receipt. Reports contain aggregate counts only; no provider is contacted.
     core.value(core.UPGRADE,media_audit,"1|0|0")
     print("PASS read-only database media readiness verifies current API upload receipt",flush=True)
-    verify_current_schema_restore(core.UPGRADE, core.RESTORE, migrations, media_audit)
+    core.value(core.UPGRADE,media_history,"2|1|1|0")
+    print("PASS actual synthetic image replacement produces one current and one valid historical receipt",flush=True)
+    verify_current_schema_restore(core.UPGRADE, core.RESTORE, migrations, media_audit, media_history)
     # Build and launch the real process, not the in-process Axum test router.
     subprocess.run(["cargo", "build", "--manifest-path", str(core.ROOT / "server/Cargo.toml"),
                     "--locked", "-p", "pos-api", "--bin", "pos-api",

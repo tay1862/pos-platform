@@ -1790,7 +1790,7 @@ async fn owner_catalog_commands_conflict_replay_scope_and_availability_controls(
         image_saved
     );
     expect_status(
-        image_upload(&app, &owner, &upload_path, different_png).await,
+        image_upload(&app, &owner, &upload_path, different_png.clone()).await,
         StatusCode::CONFLICT,
     );
     // A known replay targeting a different expected version is rejected
@@ -1998,7 +1998,7 @@ async fn owner_catalog_commands_conflict_replay_scope_and_availability_controls(
         })),
     );
     expect_status(
-        image_upload(&flipping, &owner, &new_upload, png).await,
+        image_upload(&flipping, &owner, &new_upload, png.clone()).await,
         StatusCode::FORBIDDEN,
     );
     // The object's write has occurred but the current DB attach must not.
@@ -2072,8 +2072,49 @@ async fn owner_catalog_commands_conflict_replay_scope_and_availability_controls(
         .select_store(&owner_access, new_tenant, branch_id, Uuid::new_v4())
         .await
         .unwrap();
+    // Replace the actual synthetic image through the ordinary versioned
+    // API. The prior immutable receipt remains recoverable without changing
+    // the current reference, even after a later version has committed.
+    let replacement_path = format!(
+        "{download_path}?command_id={}&expected_version=2",
+        Uuid::new_v4()
+    );
+    let replaced = expect_status(
+        image_upload(&app, &owner, &replacement_path, different_png).await,
+        StatusCode::OK,
+    )["data"]
+        .clone();
+    assert_eq!(replaced["version"], 3);
+    assert_ne!(replaced["image_key"], image_saved["image_key"]);
+    assert_eq!(
+        expect_status(
+            image_upload(&no_provider, &owner, &upload_path, png).await,
+            StatusCode::OK,
+        )["data"],
+        image_saved
+    );
+    let current = expect_status(
+        catalog_request(&app, &owner, Method::GET, &download_path, None).await,
+        StatusCode::OK,
+    )["data"]
+        .clone();
+    assert_eq!(current["image_key"], replaced["image_key"]);
+    if real_s3 {
+        let response = reqwest::get(current["url"].as_str().unwrap())
+            .await
+            .unwrap();
+        assert!(response.status().is_success());
+        let bytes = response.bytes().await.unwrap();
+        assert!(bytes.starts_with(&[0xff, 0xd8]));
+    }
+    let replaced_media_audits:i64=sqlx::query_scalar("SELECT count(*) FROM pos.audit_events WHERE tenant_id=$1 AND target_id=$2 AND action='catalog.product_image_saved'")
+        .bind(new_tenant).bind(media_product).fetch_one(&admin).await.unwrap();
+    assert_eq!(replaced_media_audits, media_audit + 1);
+    let replacement_fanout:i64=sqlx::query_scalar("SELECT count(*) FROM pos.store_event_stream WHERE tenant_id=$1 AND event_type='catalog.updated' AND payload->>'resource_id'=$2 AND payload->>'change'='catalog.product_saved'")
+        .bind(new_tenant).bind(media_product.to_string()).fetch_one(&admin).await.unwrap();
+    assert_eq!(replacement_fanout, product_events + 2);
     println!(
-        "PASS product upload/attachment/replay and scoped thumbnail route; real S3 backend={real_s3}"
+        "PASS product upload/attachment/replacement/immutable old replay and scoped thumbnail route; real S3 backend={real_s3}"
     );
 
     let branch_records:(i64,i64,i64)=sqlx::query_as("SELECT
@@ -2851,12 +2892,13 @@ async fn owner_catalog_commands_conflict_replay_scope_and_availability_controls(
     assert_eq!(foreign_event_count, 0);
     let newly_seeded_media_events:i64=sqlx::query_scalar("SELECT count(*) FROM pos.store_event_stream WHERE tenant_id=$1 AND event_type='catalog.updated'")
         .bind(new_tenant).fetch_one(&admin).await.unwrap();
-    // Six original media/config events plus two fanout events for the
-    // prospective category that committed only after entitlement was restored.
+    // Six original media/config events, two fanout events for the
+    // successful replacement, and two for the prospective category that
+    // committed only after entitlement was restored. Replays add none.
     let restored_category_events:i64=sqlx::query_scalar("SELECT count(*) FROM pos.store_event_stream WHERE tenant_id=$1 AND event_type='catalog.updated' AND payload->>'resource_id'=$2 AND payload->>'change'='catalog.category_saved'")
         .bind(new_tenant).bind(prospective_id.to_string()).fetch_one(&admin).await.unwrap();
     assert_eq!(restored_category_events, 2);
-    assert_eq!(newly_seeded_media_events, 6 + restored_category_events);
+    assert_eq!(newly_seeded_media_events, 6 + 2 + restored_category_events);
 
     let register_id = Uuid::new_v4();
     let command = json!({"id":register_id,"command_id":Uuid::new_v4(),"name":"ຈຸດຊຳລະ QA"});
