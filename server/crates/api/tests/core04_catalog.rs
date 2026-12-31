@@ -397,12 +397,75 @@ fn product_ids(page: &Value) -> Vec<Value> {
         .collect()
 }
 
+/// Compare old and optimized full projections on exactly the same ordinary
+/// verified synthetic Owner scope and database read snapshot. This helper
+/// exists only in the integration fixture; no legacy route is exposed.
+async fn equivalent_snapshot_projection(owner_auth: &PgOwnerAuth, owner: &Session<'_>) -> Value {
+    let Session::Owner { access, .. } = owner else {
+        panic!("Expected verified Owner fixture");
+    };
+    let identity = owner_auth.identify(access).await.unwrap();
+    let scope = identity.scope.expect("Fixture selected a store");
+    let runtime = PgPool::connect(&env::var("CORE04_RUNTIME_DSN").unwrap())
+        .await
+        .unwrap();
+    let mut tx = runtime.begin().await.unwrap();
+    sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
+        .execute(tx.as_mut())
+        .await
+        .unwrap();
+    sqlx::query(
+        "SELECT set_config('app.tenant_id',$1::uuid::text,true),
+        set_config('app.store_id',$2::uuid::text,true),
+        set_config('app.membership_id',$3::uuid::text,true),
+        set_config('app.user_id',$4::uuid::text,true)",
+    )
+    .bind(scope.tenant_id)
+    .bind(scope.store_id)
+    .bind(scope.membership_id)
+    .bind(identity.user_id)
+    .execute(tx.as_mut())
+    .await
+    .unwrap();
+    let previous: Value = sqlx::query_scalar(include_str!(
+        "../../infrastructure/src/authorization/catalog/sales_catalog.sql"
+    ))
+    .bind(scope.tenant_id)
+    .bind(scope.store_id)
+    .bind(scope.membership_id)
+    .bind(scope.permission_epoch)
+    .bind(Option::<Uuid>::None)
+    .bind(Option::<Uuid>::None)
+    .fetch_one(tx.as_mut())
+    .await
+    .unwrap();
+    let current: Value = sqlx::query_scalar(include_str!(
+        "../../infrastructure/src/authorization/catalog/sales_snapshot.sql"
+    ))
+    .bind(scope.tenant_id)
+    .bind(scope.store_id)
+    .bind(scope.membership_id)
+    .bind(scope.permission_epoch)
+    .bind(Option::<Uuid>::None)
+    .fetch_one(tx.as_mut())
+    .await
+    .unwrap();
+    assert!(
+        previous == current,
+        "Previous and optimized full catalog projections differ"
+    );
+    tx.rollback().await.unwrap();
+    runtime.close().await;
+    current
+}
+
 /// Optional local full snapshot measurement. Uses the ordinary application
 /// route and parses its actual response; the larger body limit is restricted
 /// to this test helper, not the production handler.
 async fn benchmark_catalog_snapshot(
     app: &Router,
     owner: &Session<'_>,
+    owner_auth: &PgOwnerAuth,
     tenant: Uuid,
     store: Uuid,
     category: Uuid,
@@ -449,6 +512,14 @@ async fn benchmark_catalog_snapshot(
             total as usize
         );
     };
+    let expected = equivalent_snapshot_projection(owner_auth, owner).await;
+    let (_, actual) = one(app, owner).await;
+    validate(&actual);
+    assert!(
+        serde_json::to_value(&actual).unwrap() == expected,
+        "Ordinary full snapshot response differs from verified projection"
+    );
+    println!("PASS snapshot projection equality at {total} synthetic products");
     for _ in 0..3 {
         let (_, catalog) = one(app, owner).await;
         validate(&catalog);
@@ -479,6 +550,7 @@ async fn benchmark_owner_product_filters(
     app: &Router,
     admin: &PgPool,
     owner: &Session<'_>,
+    owner_auth: &PgOwnerAuth,
     tenant: Uuid,
     store: Uuid,
 ) {
@@ -570,7 +642,8 @@ async fn benchmark_owner_product_filters(
             );
         }
         if env::var("POS_QA_SNAPSHOT_BENCHMARK").as_deref() == Ok("1") {
-            benchmark_catalog_snapshot(app, owner, tenant, store, category, total).await;
+            benchmark_catalog_snapshot(app, owner, owner_auth, tenant, store, category, total)
+                .await;
         }
     }
 }
@@ -2276,6 +2349,10 @@ async fn owner_catalog_commands_conflict_replay_scope_and_availability_controls(
     );
 
     assert_owner_product_filters(&app, &admin, &owner, &owner_auth, &owner_access, category).await;
+    // Normal fixture contains archived products, options, taxes, branch
+    // prices and production routes; old/full new JSON must be identical.
+    equivalent_snapshot_projection(&owner_auth, &owner).await;
+    println!("PASS normal fixture full snapshot projection equality");
 
     let route = |version, route| {
         json!({
@@ -4662,7 +4739,7 @@ async fn owner_catalog_commands_conflict_replay_scope_and_availability_controls(
             .select_store(&recipient_access, tenant, store, Uuid::new_v4())
             .await
             .unwrap();
-        benchmark_owner_product_filters(&app, &admin, &recipient, tenant, store).await;
+        benchmark_owner_product_filters(&app, &admin, &recipient, &owner_auth, tenant, store).await;
     }
 }
 

@@ -40,13 +40,25 @@ impl StoreAuthorization<'_> {
             return Err(AuthError::Forbidden.into());
         }
         // Read the branch revision and every projected row in one database snapshot.
-        let payload: Option<Value> = sqlx::query_scalar(include_str!("catalog/sales_catalog.sql"))
+        // Full snapshots reuse scoped configuration rows and grouped links.
+        // Keep the existing selective query for sale/thumbnail resolution.
+        let sql = if product.is_some() {
+            include_str!("catalog/sales_catalog.sql")
+        } else {
+            include_str!("catalog/sales_snapshot.sql")
+        };
+        let query = sqlx::query_scalar(sql)
             .bind(self.actor.tenant_id)
             .bind(self.actor.store_id)
             .bind(self.actor.membership_id)
             .bind(self.actor.permission_epoch)
-            .bind(self.actor.device_id)
-            .bind(product)
+            .bind(self.actor.device_id);
+        let query = if let Some(product) = product {
+            query.bind(product)
+        } else {
+            query
+        };
+        let payload: Option<Value> = query
             .fetch_optional(self.tx.as_mut())
             .await
             .map_err(unavailable)?;
