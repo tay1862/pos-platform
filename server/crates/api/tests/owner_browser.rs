@@ -5,7 +5,9 @@ use pos_application::{
     owner_enrollment::{EnrollmentError, OwnerEnrollment, VerificationMail},
     owner_factors::{OwnerFactors, PasskeySetupMail, RecoveryMail},
 };
-use pos_infrastructure::{owner_auth::PgOwnerAuth, owner_enrollment::PgEnrollment};
+use pos_infrastructure::{
+    authorization::PgAuthorization, owner_auth::PgOwnerAuth, owner_enrollment::PgEnrollment,
+};
 use tokio::net::TcpListener;
 
 #[derive(Clone)]
@@ -56,9 +58,14 @@ async fn owner_passkeys_and_session_cookies_work_in_chromium() {
     )
     .await
     .unwrap();
-    let router = pos_api::owner_enrollment::routes(OwnerEnrollment::new(enrollment, mail.clone()))
-        .merge(pos_api::owner_auth::routes(auth.clone(), mail))
-        .merge(pos_api::owner_auth::sessions(None, Some(auth)));
+    let mut router =
+        pos_api::owner_enrollment::routes(OwnerEnrollment::new(enrollment, mail.clone()))
+            .merge(pos_api::owner_auth::routes(auth.clone(), mail))
+            .merge(pos_api::owner_auth::sessions(None, Some(auth.clone())));
+    if let Ok(dsn) = env::var("CORE02_CATALOG_DSN") {
+        let catalog = PgAuthorization::connect(&dsn).await.unwrap();
+        router = router.merge(pos_api::catalog::routes(catalog, None, Some(auth)));
+    }
     let router = pos_api::with_trusted_auth_proxy(router, "127.0.0.1".parse().unwrap());
     let api = tokio::spawn(async move {
         axum::serve(
@@ -81,6 +88,12 @@ async fn owner_passkeys_and_session_cookies_work_in_chromium() {
             .env("PATH", env::var_os("PATH").unwrap_or_default());
         if let Some(chromium) = env::var_os("POS_TEST_CHROMIUM") {
             browser.env("POS_TEST_CHROMIUM", chromium);
+        }
+        if let Some(dist) = env::var_os("POS_TEST_OWNER_WEB_DIST") {
+            browser.env("POS_TEST_OWNER_WEB_DIST", dist);
+        }
+        if let Some(report) = env::var_os("POS_TEST_OWNER_WEB_REPORT") {
+            browser.env("POS_TEST_OWNER_WEB_REPORT", report);
         }
         browser.status()
     })
