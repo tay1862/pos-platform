@@ -5,6 +5,7 @@ import 'dart:js_interop';
 import 'package:web/web.dart' as browser;
 
 import 'owner_business_catalog.dart';
+import '../catalog/owner_catalog_configuration.dart';
 import '../products/owner_product_catalog.dart';
 import '../products/owner_bulk_availability.dart';
 import '../products/owner_product_detail.dart';
@@ -37,7 +38,8 @@ final class _BrowserOwnerGateway
         OwnerStoreProfileReader,
         OwnerBulkAvailabilityWriter,
         OwnerBulkBranchPriceWriter,
-        OwnerProductDetailReader {
+        OwnerProductDetailReader,
+        OwnerCatalogConfigurationReader {
   static const _signOutIntent = 'pos.owner.sign-out-pending.v1';
 
   @override
@@ -184,6 +186,15 @@ final class _BrowserOwnerGateway
   @override
   Future<String> readModifierGroupName(String id) =>
       OwnerProductDetail(_request).readModifierGroupName(id);
+
+  @override
+  Future<CatalogConfigurationPage> readCatalogConfiguration(
+    CatalogConfigurationKind kind, {
+    String? after,
+    int? limit,
+  }) =>
+      OwnerCatalogConfiguration(_request)
+          .readCatalogConfiguration(kind, after: after, limit: limit);
 
   Future<Map<String, Object?>> _request(
     String path, {

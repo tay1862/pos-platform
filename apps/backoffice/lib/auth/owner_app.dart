@@ -5,7 +5,7 @@ import 'package:pos_design_system/pos_design_system.dart';
 import 'package:pos_localization/pos_localization.dart';
 
 import '../products/owner_product_catalog.dart';
-import '../products/owner_products.dart';
+import '../catalog/owner_catalog_workspace.dart';
 import 'owner_branch_label.dart';
 import 'owner_business_catalog.dart';
 import 'owner_gateway.dart';
@@ -427,7 +427,7 @@ class _OwnerAppState extends State<OwnerApp> {
           final OwnerProductReader reader,
         )) ...[
           const SizedBox(height: PosSpace.lg),
-          OwnerProducts(
+          OwnerCatalogWorkspace(
             key: ValueKey(store),
             reader: reader,
             scope: store,
