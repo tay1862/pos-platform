@@ -6,6 +6,7 @@ import 'package:web/web.dart' as browser;
 
 import 'owner_business_catalog.dart';
 import '../products/owner_product_catalog.dart';
+import '../products/owner_bulk_availability.dart';
 import 'owner_gateway.dart';
 
 @JS('PublicKeyCredential.parseCreationOptionsFromJSON')
@@ -29,7 +30,11 @@ OwnerGateway? createOwnerGateway() =>
     : null;
 
 final class _BrowserOwnerGateway
-    implements OwnerGateway, OwnerProductReader, OwnerStoreProfileReader {
+    implements
+        OwnerGateway,
+        OwnerProductReader,
+        OwnerStoreProfileReader,
+        OwnerBulkAvailabilityWriter {
   static const _signOutIntent = 'pos.owner.sign-out-pending.v1';
 
   @override
@@ -155,7 +160,17 @@ final class _BrowserOwnerGateway
   Future<ProductCategoryPage> readProductCategories({String? after}) =>
       OwnerProductCatalog(_request).readProductCategories(after: after);
 
+  @override
+  Future<void> saveAvailability(BulkAvailabilityCommand command) =>
+      OwnerBulkAvailability((path, body) => _requestData(path, body: body))
+          .saveAvailability(command);
+
   Future<Map<String, Object?>> _request(
+    String path, {
+    Map<String, Object?>? body,
+  }) async => _object(await _requestData(path, body: body));
+
+  Future<Object?> _requestData(
     String path, {
     Map<String, Object?>? body,
   }) async {
@@ -191,7 +206,7 @@ final class _BrowserOwnerGateway
       if (payload.length > 131072) {
         throw const OwnerAuthFailure(OwnerAuthIssue.unavailable);
       }
-      return _object(_object(jsonDecode(payload))['data']);
+      return _object(jsonDecode(payload))['data'];
     } on OwnerAuthFailure {
       rethrow;
     } catch (_) {

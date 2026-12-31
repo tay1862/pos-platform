@@ -427,7 +427,12 @@ class _OwnerAppState extends State<OwnerApp> {
           final OwnerProductReader reader,
         )) ...[
           const SizedBox(height: PosSpace.lg),
-          OwnerProducts(key: ValueKey(store), reader: reader),
+          OwnerProducts(
+            key: ValueKey(store),
+            reader: reader,
+            scope: store,
+            branchLabel: _selected?.storeName,
+          ),
         ],
       ],
       _AccessStep.signOutPending => [

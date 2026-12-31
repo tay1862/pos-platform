@@ -157,6 +157,7 @@ ProductRow _product(String name) => ProductRow(
   sku: 'SKU-FIXTURE',
   category: 'food',
   effectivePrice: 27000,
+  branchVersion: 0,
   archived: false,
   available: false,
 );

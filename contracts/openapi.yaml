@@ -5058,6 +5058,14 @@ components:
       required: [command_id, rows, patch]
       properties:
         command_id: {type: string, format: uuid}
+        expected_scope:
+          type: object
+          description: Optional intended business and branch for a branch-only batch; new branch editors send it. Rejected if the selected branch differs. Legacy requests may omit it.
+          additionalProperties: false
+          required: [tenant_id, store_id]
+          properties:
+            tenant_id: {type: string, format: uuid, not: {const: '00000000-0000-0000-0000-000000000000'}}
+            store_id: {type: string, format: uuid, not: {const: '00000000-0000-0000-0000-000000000000'}}
         rows:
           type: array
           minItems: 1
@@ -5112,6 +5120,7 @@ components:
                 - required: [available]
                   properties: {available: {type: boolean}}
       then:
+        not: {required: [expected_scope]}
         properties:
           rows:
             items:

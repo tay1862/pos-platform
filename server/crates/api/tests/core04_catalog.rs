@@ -4192,7 +4192,15 @@ async fn owner_catalog_commands_conflict_replay_scope_and_availability_controls(
     );
     let no_override = fixture(720);
     let new_branch = json!({"command_id":Uuid::new_v4(),"rows":[{"id":no_override,"expected_version":0}],
-        "patch":{"available":false}});
+        "expected_scope":{"tenant_id":tenant,"store_id":store},"patch":{"available":false}});
+    let mut stale_target = new_branch.clone();
+    stale_target["expected_scope"]["store_id"] = json!(other_store);
+    expect_status(
+        catalog_request(&app, &owner, Method::POST, path, Some(&stale_target)).await,
+        StatusCode::CONFLICT,
+    );
+    // Same intended active branch command can proceed; a rejected stale scope
+    // did not reserve a receipt. Other legacy batches above omit expected_scope.
     sqlx::query(
         "UPDATE pos.tenant_modules SET enabled=false WHERE tenant_id=$1 AND module_key='CATALOG'",
     )

@@ -14,7 +14,7 @@ void main() {
         'category_id': 'category-a',
         'base_price_lak': 20000,
         'archived': true,
-        'branch': {'price_override_lak': 0, 'available': false},
+        'branch': {'version': 7, 'price_override_lak': 0, 'available': false},
       };
       final catalog = OwnerProductCatalog((path) async {
         final uri = Uri.parse(path);
@@ -35,7 +35,11 @@ void main() {
             {
               ...row,
               'id': 'product-b',
-              'branch': {'price_override_lak': null, 'available': true},
+              'branch': {
+                'version': 0,
+                'price_override_lak': null,
+                'available': true,
+              },
             },
           ],
           'next': 'next-product',
@@ -56,6 +60,7 @@ void main() {
       expect(page.next, 'next-product');
       expect(page.items.map((row) => row.effectivePrice), [0, 20000]);
       expect(page.items.map((row) => row.available), [false, true]);
+      expect(page.items.map((row) => row.branchVersion), [7, 0]);
       expect(page.items.first.archived, isTrue);
       expect(page.items.first.barcode, '100');
     },

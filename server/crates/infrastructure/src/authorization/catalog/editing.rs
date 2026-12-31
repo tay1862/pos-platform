@@ -461,6 +461,13 @@ impl StoreAuthorization<'_> {
         input.normalize()?;
         self.authorize_catalog_change(Capability::CatalogWrite)
             .await?;
+        // A new branch editor may bind its intended scope to the command.
+        // Reject a stale selection before any receipt reservation or row change.
+        if input.expected_scope.as_ref().is_some_and(|expected| {
+            expected.tenant_id != self.actor.tenant_id || expected.store_id != self.actor.store_id
+        }) {
+            return Err(CatalogError::VersionConflict);
+        }
         let result: Vec<_> = input
             .rows
             .iter()
