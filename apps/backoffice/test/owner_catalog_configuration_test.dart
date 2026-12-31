@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pos_backoffice/auth/owner_app.dart';
@@ -844,4 +845,30 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+
+  testWidgets('catalog shortcut cannot focus the hidden Products section', (
+    tester,
+  ) async {
+    final gateway = _Gateway();
+    await _open(tester, gateway);
+    final search = find.byType(TextField).first;
+    final node = tester.widget<TextField>(search).focusNode!;
+    await tester.enterText(search, 'Unsubmitted fixture');
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('ໝວດໝູ່').first);
+    await tester.pumpAndSettle();
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyK);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.pumpAndSettle();
+    expect(node.hasFocus, isFalse);
+    expect(find.text('Fixture category'), findsOneWidget);
+    await tester.tap(find.text('ສິນຄ້າ').first);
+    await tester.pumpAndSettle();
+    expect(
+      tester.widget<TextField>(search).controller!.text,
+      'Unsubmitted fixture',
+    );
+    expect(tester.takeException(), isNull);
+  });
 }

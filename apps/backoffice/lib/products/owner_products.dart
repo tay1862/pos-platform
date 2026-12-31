@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pos_design_system/pos_design_system.dart';
 import 'package:pos_localization/pos_localization.dart';
@@ -34,6 +35,7 @@ class OwnerProducts extends StatefulWidget {
 
 class _OwnerProductsState extends State<OwnerProducts> {
   final _search = TextEditingController();
+  final _searchFocus = FocusNode(debugLabel: 'Catalog search');
   final _cursors = <String?>[null];
   final _categories = <String, String>{};
   final _selected = <String, ProductRow>{};
@@ -78,6 +80,7 @@ class _OwnerProductsState extends State<OwnerProducts> {
 
   @override
   void dispose() {
+    _searchFocus.dispose();
     _search.dispose();
     super.dispose();
   }
@@ -311,6 +314,13 @@ class _OwnerProductsState extends State<OwnerProducts> {
         ),
     ],
   );
+
+  void _focusSearch() {
+    if (_editingLocked || _detailId != null || !_searchFocus.canRequestFocus) {
+      return;
+    }
+    _searchFocus.requestFocus();
+  }
 
   void _submitSearch() {
     final search = _search.text.trim();
@@ -698,6 +708,7 @@ class _OwnerProductsState extends State<OwnerProducts> {
             constraints: const BoxConstraints(maxWidth: 320),
             child: TextField(
               controller: _search,
+              focusNode: _searchFocus,
               textInputAction: TextInputAction.search,
               onSubmitted: (_) => _submitSearch(),
               onChanged: (_) {
@@ -709,6 +720,13 @@ class _OwnerProductsState extends State<OwnerProducts> {
                   'Name, SKU or barcode',
                   'ชื่อ SKU หรือบาร์โค้ด',
                 ),
+                helperText: MediaQuery.sizeOf(context).width >= 640
+                    ? context.tr(
+                        'ທາງລັດໃນລາຍການ: Ctrl/⌘+K',
+                        'List shortcut: Ctrl/⌘+K',
+                        'ทางลัดในรายการ: Ctrl/⌘+K',
+                      )
+                    : null,
                 errorText: _searchInvalid
                     ? context.tr(
                         'ໃຊ້ໄດ້ສູງສຸດ 100 ຕົວອັກສອນໃນແຖວດຽວ',
@@ -1059,92 +1077,103 @@ class _OwnerProductsState extends State<OwnerProducts> {
     }
     final page = _page;
     final loading = page == null && !_failed;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Text(
-          context.tr('ສິນຄ້າ', 'Products', 'สินค้า'),
-          style: Theme.of(context).textTheme.headlineSmall,
-        ),
-        const SizedBox(height: PosCompact.gap),
-        IgnorePointer(ignoring: _editingLocked, child: _filters(context)),
-        const SizedBox(height: PosSpace.sm),
-        _savedViewControls(context),
-        const SizedBox(height: PosSpace.sm),
-        if (_bulkWriter != null) _bulkActions(context),
-        if (_lastSaveConfirmed case final ok?)
-          Semantics(
-            liveRegion: true,
-            child: Text(
-              ok
-                  ? context.tr(
-                      'ບັນທຶກແລ້ວ. ກວດສະຖານະລາຍການທີ່ໂຫຼດຄືນ.',
-                      'Saved. Check the refreshed product list.',
-                      'บันทึกแล้ว ตรวจสอบรายการที่โหลดใหม่',
-                    )
-                  : context.tr(
-                      'ບໍ່ສາມາດຢືນຢັນຜົນ. ກວດລາຍການທີ່ໂຫຼດຄືນກ່ອນລອງໃໝ່.',
-                      'Update not confirmed. Check the refreshed list before trying again.',
-                      'ยังยืนยันผลไม่ได้ ตรวจสอบรายการที่โหลดใหม่ก่อนลองอีกครั้ง',
-                    ),
-            ),
+    // Scope the shortcut to this visible list, not detail/draft/other tabs.
+    return CallbackShortcuts(
+      bindings: {
+        if (!_editingLocked)
+          const SingleActivator(LogicalKeyboardKey.keyK, control: true):
+              _focusSearch,
+        if (!_editingLocked)
+          const SingleActivator(LogicalKeyboardKey.keyK, meta: true):
+              _focusSearch,
+      },
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            context.tr('ສິນຄ້າ', 'Products', 'สินค้า'),
+            style: Theme.of(context).textTheme.headlineSmall,
           ),
-        if (loading)
-          Semantics(
-            liveRegion: true,
-            label: context.tr(
-              'ກຳລັງໂຫຼດສິນຄ້າ',
-              'Loading products',
-              'กำลังโหลดสินค้า',
-            ),
-            child: const LinearProgressIndicator(),
-          )
-        else if (_failed)
-          PosErrorState(
-            reference: context.tr('ສິນຄ້າ', 'Products', 'สินค้า'),
-            retry: () => unawaited(_load()),
-          )
-        else if (page!.items.isEmpty)
-          PosEmptyState(
-            context.tr('ບໍ່ພົບສິນຄ້າ', 'No products found', 'ไม่พบสินค้า'),
-            context.tr(
-              'ປ່ຽນຄຳຄົ້ນ ຫຼື ຕົວກອງ',
-              'Change the search or filters.',
-              'เปลี่ยนคำค้นหรือตัวกรอง',
-            ),
-          )
-        else
-          _results(context, page.items),
-        const SizedBox(height: PosSpace.sm),
-        Wrap(
-          crossAxisAlignment: WrapCrossAlignment.center,
-          spacing: PosSpace.sm,
-          runSpacing: PosCompact.gap,
-          children: [
-            PosButton(
-              context.tr('ໜ້າກ່ອນ', 'Previous page', 'หน้าก่อนหน้า'),
-              kind: PosButtonKind.secondary,
-              onPressed: !_editingLocked && !loading && _cursors.length > 1
-                  ? _previousPage
-                  : null,
-            ),
-            Text(
-              context.tr(
-                'ໜ້າ ${_cursors.length}',
-                'Page ${_cursors.length}',
-                'หน้า ${_cursors.length}',
+          const SizedBox(height: PosCompact.gap),
+          IgnorePointer(ignoring: _editingLocked, child: _filters(context)),
+          const SizedBox(height: PosSpace.sm),
+          _savedViewControls(context),
+          const SizedBox(height: PosSpace.sm),
+          if (_bulkWriter != null) _bulkActions(context),
+          if (_lastSaveConfirmed case final ok?)
+            Semantics(
+              liveRegion: true,
+              child: Text(
+                ok
+                    ? context.tr(
+                        'ບັນທຶກແລ້ວ. ກວດສະຖານະລາຍການທີ່ໂຫຼດຄືນ.',
+                        'Saved. Check the refreshed product list.',
+                        'บันทึกแล้ว ตรวจสอบรายการที่โหลดใหม่',
+                      )
+                    : context.tr(
+                        'ບໍ່ສາມາດຢືນຢັນຜົນ. ກວດລາຍການທີ່ໂຫຼດຄືນກ່ອນລອງໃໝ່.',
+                        'Update not confirmed. Check the refreshed list before trying again.',
+                        'ยังยืนยันผลไม่ได้ ตรวจสอบรายการที่โหลดใหม่ก่อนลองอีกครั้ง',
+                      ),
               ),
             ),
-            PosButton(
-              context.tr('ໜ້າຕໍ່ໄປ', 'Next page', 'หน้าถัดไป'),
-              kind: PosButtonKind.secondary,
-              onPressed: _editingLocked || page?.next == null
-                  ? null
-                  : _nextPage,
-            ),
-          ],
-        ),
-      ],
+          if (loading)
+            Semantics(
+              liveRegion: true,
+              label: context.tr(
+                'ກຳລັງໂຫຼດສິນຄ້າ',
+                'Loading products',
+                'กำลังโหลดสินค้า',
+              ),
+              child: const LinearProgressIndicator(),
+            )
+          else if (_failed)
+            PosErrorState(
+              reference: context.tr('ສິນຄ້າ', 'Products', 'สินค้า'),
+              retry: () => unawaited(_load()),
+            )
+          else if (page!.items.isEmpty)
+            PosEmptyState(
+              context.tr('ບໍ່ພົບສິນຄ້າ', 'No products found', 'ไม่พบสินค้า'),
+              context.tr(
+                'ປ່ຽນຄຳຄົ້ນ ຫຼື ຕົວກອງ',
+                'Change the search or filters.',
+                'เปลี่ยนคำค้นหรือตัวกรอง',
+              ),
+            )
+          else
+            _results(context, page.items),
+          const SizedBox(height: PosSpace.sm),
+          Wrap(
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: PosSpace.sm,
+            runSpacing: PosCompact.gap,
+            children: [
+              PosButton(
+                context.tr('ໜ້າກ່ອນ', 'Previous page', 'หน้าก่อนหน้า'),
+                kind: PosButtonKind.secondary,
+                onPressed: !_editingLocked && !loading && _cursors.length > 1
+                    ? _previousPage
+                    : null,
+              ),
+              Text(
+                context.tr(
+                  'ໜ້າ ${_cursors.length}',
+                  'Page ${_cursors.length}',
+                  'หน้า ${_cursors.length}',
+                ),
+              ),
+              PosButton(
+                context.tr('ໜ້າຕໍ່ໄປ', 'Next page', 'หน้าถัดไป'),
+                kind: PosButtonKind.secondary,
+                onPressed: _editingLocked || page?.next == null
+                    ? null
+                    : _nextPage,
+              ),
+            ],
+          ),
+        ],
+      ),
     );
   }
 }
