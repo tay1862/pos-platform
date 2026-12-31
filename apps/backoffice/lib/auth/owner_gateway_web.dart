@@ -7,6 +7,7 @@ import 'package:web/web.dart' as browser;
 import 'owner_business_catalog.dart';
 import '../products/owner_product_catalog.dart';
 import '../products/owner_bulk_availability.dart';
+import '../products/owner_product_detail.dart';
 import 'owner_gateway.dart';
 
 @JS('PublicKeyCredential.parseCreationOptionsFromJSON')
@@ -34,7 +35,8 @@ final class _BrowserOwnerGateway
         OwnerGateway,
         OwnerProductReader,
         OwnerStoreProfileReader,
-        OwnerBulkAvailabilityWriter {
+        OwnerBulkAvailabilityWriter,
+        OwnerProductDetailReader {
   static const _signOutIntent = 'pos.owner.sign-out-pending.v1';
 
   @override
@@ -164,6 +166,18 @@ final class _BrowserOwnerGateway
   Future<void> saveAvailability(BulkAvailabilityCommand command) =>
       OwnerBulkAvailability((path, body) => _requestData(path, body: body))
           .saveAvailability(command);
+
+  @override
+  Future<ProductSettings> readProductDetail(String id) =>
+      OwnerProductDetail(_request).readProductDetail(id);
+
+  @override
+  Future<String> readProductCategoryName(String id) =>
+      OwnerProductDetail(_request).readProductCategoryName(id);
+
+  @override
+  Future<String> readModifierGroupName(String id) =>
+      OwnerProductDetail(_request).readModifierGroupName(id);
 
   Future<Map<String, Object?>> _request(
     String path, {
