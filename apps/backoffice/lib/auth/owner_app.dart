@@ -4,6 +4,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:pos_design_system/pos_design_system.dart';
 import 'package:pos_localization/pos_localization.dart';
 
+import '../products/owner_product_catalog.dart';
+import '../products/owner_products.dart';
 import 'owner_gateway.dart';
 
 enum _AccessStep {
@@ -292,7 +294,14 @@ class _OwnerAppState extends State<OwnerApp> {
         body: SafeArea(
           child: Center(
             child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 504),
+              constraints: BoxConstraints(
+                maxWidth:
+                    _step == _AccessStep.office &&
+                        !_scopeNeedsCheck &&
+                        widget.gateway is OwnerProductReader
+                    ? PosLayout.desktop
+                    : 504,
+              ),
               child: ListView(
                 shrinkWrap: true,
                 padding: const EdgeInsets.all(PosSpace.xl),
@@ -398,6 +407,13 @@ class _OwnerAppState extends State<OwnerApp> {
           () => _run(_chooseBusinesses),
         ),
         _signOutButton(context),
+        if ((_identity?.store, widget.gateway) case (
+          final store?,
+          final OwnerProductReader reader,
+        )) ...[
+          const SizedBox(height: PosSpace.lg),
+          OwnerProducts(key: ValueKey(store), reader: reader),
+        ],
       ],
       _AccessStep.signOutPending => [
         _title(

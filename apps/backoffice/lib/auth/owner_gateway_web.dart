@@ -5,6 +5,7 @@ import 'dart:js_interop';
 import 'package:web/web.dart' as browser;
 
 import 'owner_business_catalog.dart';
+import '../products/owner_product_catalog.dart';
 import 'owner_gateway.dart';
 
 @JS('PublicKeyCredential.parseCreationOptionsFromJSON')
@@ -27,7 +28,7 @@ OwnerGateway? createOwnerGateway() =>
     ? _BrowserOwnerGateway()
     : null;
 
-final class _BrowserOwnerGateway implements OwnerGateway {
+final class _BrowserOwnerGateway implements OwnerGateway, OwnerProductReader {
   static const _signOutIntent = 'pos.owner.sign-out-pending.v1';
 
   @override
@@ -140,6 +141,14 @@ final class _BrowserOwnerGateway implements OwnerGateway {
       throw const OwnerAuthFailure(OwnerAuthIssue.storageUnavailable);
     }
   }
+
+  @override
+  Future<ProductPage> readProducts(ProductQuery query) =>
+      OwnerProductCatalog(_request).readProducts(query);
+
+  @override
+  Future<ProductCategoryPage> readProductCategories({String? after}) =>
+      OwnerProductCatalog(_request).readProductCategories(after: after);
 
   Future<Map<String, Object?>> _request(
     String path, {

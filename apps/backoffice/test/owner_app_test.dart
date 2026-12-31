@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pos_backoffice/auth/owner_app.dart';
 import 'package:pos_backoffice/auth/owner_gateway.dart';
+import 'package:pos_backoffice/products/owner_product_catalog.dart';
 
 const _business = OwnerBusiness('tenant-a', 'Synthetic business');
 const _otherBusiness = OwnerBusiness('tenant-b', 'Other business');
@@ -116,6 +117,56 @@ class _OwnerGateway implements OwnerGateway {
     selected = null;
     signOutPending = false;
   }
+}
+
+class _ProductGateway extends _OwnerGateway implements OwnerProductReader {
+  final queries = <ProductQuery>[];
+  Future<ProductPage> Function(ProductQuery)? response;
+
+  @override
+  Future<ProductPage> readProducts(ProductQuery query) async {
+    queries.add(query);
+    if (response case final load?) return load(query);
+    if (query.after != null) {
+      return ProductPage([_product('Second product')], null);
+    }
+    return ProductPage([_product('First product')], 'first-cursor');
+  }
+
+  @override
+  Future<ProductCategoryPage> readProductCategories({String? after}) async =>
+      const ProductCategoryPage([
+        ProductCategory('food', 'Fixture category'),
+      ], null);
+}
+
+ProductRow _product(String name) => ProductRow(
+  id: name,
+  name: name,
+  sku: 'SKU-FIXTURE',
+  category: 'food',
+  effectivePrice: 27000,
+  archived: false,
+  available: false,
+);
+
+void _desktop(WidgetTester tester) {
+  tester.view.physicalSize = const Size(1280, 950);
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.resetPhysicalSize);
+  addTearDown(tester.view.resetDevicePixelRatio);
+}
+
+Future<void> _pick(WidgetTester tester, String label, String option) async {
+  final field = find.byWidgetPredicate(
+    (widget) =>
+        widget is InputDecorator && widget.decoration.labelText == label,
+  );
+  await tester.ensureVisible(field);
+  await tester.tap(field);
+  await tester.pumpAndSettle();
+  await tester.tap(find.text(option).last);
+  await tester.pumpAndSettle();
 }
 
 Future<void> _password(WidgetTester tester) async {
@@ -328,5 +379,146 @@ void main() {
     expect(gateway.identityChecks, before + 1);
     expect(find.text('Back Office'), findsNothing);
     expect(find.byType(TextField), findsNWidgets(2));
+  });
+
+  testWidgets('selected Owner catalog pages and resets on order and filters', (
+    tester,
+  ) async {
+    _desktop(tester);
+    final gateway = _ProductGateway()
+      ..signedIn = true
+      ..selected = _branch.id;
+    await tester.pumpWidget(OwnerApp(gateway: gateway));
+    await tester.pumpAndSettle();
+    expect(find.byType(DataTable), findsOneWidget);
+    expect(find.text('First product'), findsOneWidget);
+    expect(find.text('27.000 ₭'), findsOneWidget);
+    expect(gateway.queries.single.after, isNull);
+
+    await tester.tap(find.text('ໜ້າຕໍ່ໄປ'));
+    await tester.pumpAndSettle();
+    expect(gateway.queries.last.after, 'first-cursor');
+    expect(find.text('Second product'), findsOneWidget);
+
+    await tester.tap(find.text('ໜ້າກ່ອນ'));
+    await tester.pumpAndSettle();
+    expect(gateway.queries.last.after, isNull);
+    expect(find.text('First product'), findsOneWidget);
+
+    await tester.tap(find.text('ໜ້າຕໍ່ໄປ'));
+    await tester.pumpAndSettle();
+    await _pick(tester, 'ຈັດລຽງ', 'ລາຄາສາຂາ');
+    expect(gateway.queries.last.sort, ProductSort.price);
+    expect(gateway.queries.last.after, isNull);
+    await _pick(tester, 'ລຳດັບ', 'ລົງ');
+    await _pick(tester, 'ໝວດໝູ່', 'Fixture category');
+    await _pick(tester, 'ສະຖານະລາຍການ', 'ເກັບໄວ້');
+    await _pick(tester, 'ສະຖານະສາຂາ', 'ໝົດ');
+    final query = gateway.queries.last;
+    expect(query.ascending, isFalse);
+    expect(query.category, 'food');
+    expect(query.archived, isTrue);
+    expect(query.available, isFalse);
+    expect(query.after, isNull);
+  });
+
+  testWidgets('a superseded catalog read cannot replace the current search', (
+    tester,
+  ) async {
+    _desktop(tester);
+    final late = Completer<ProductPage>();
+    final gateway = _ProductGateway()
+      ..signedIn = true
+      ..selected = _branch.id
+      ..response = (query) async {
+        if (query.search == 'old') return late.future;
+        return const ProductPage([], null);
+      };
+    await tester.pumpWidget(OwnerApp(gateway: gateway));
+    await tester.pumpAndSettle();
+    final field = find.byType(TextField);
+    final submit = find.text('ຄົ້ນຫາ');
+    await tester.enterText(field, 'old');
+    await tester.tap(submit);
+    await tester.pump();
+    expect(find.byType(LinearProgressIndicator), findsOneWidget);
+    await tester.enterText(field, '  ອາຫານ  ');
+    await tester.tap(submit);
+    await tester.pumpAndSettle();
+    expect(gateway.queries.last.search, 'ອາຫານ');
+    expect(find.text('ບໍ່ພົບສິນຄ້າ'), findsOneWidget);
+
+    late.complete(ProductPage([_product('Stale product')], null));
+    await tester.pumpAndSettle();
+    expect(find.text('Stale product'), findsNothing);
+    expect(find.text('ບໍ່ພົບສິນຄ້າ'), findsOneWidget);
+  });
+
+  testWidgets('compact catalog falls back to readable cards at 200% text', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    final gateway = _ProductGateway()
+      ..signedIn = true
+      ..selected = _branch.id;
+    await tester.pumpWidget(OwnerApp(gateway: gateway));
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(
+      find.text('First product'),
+      250,
+      scrollable: find
+          .descendant(
+            of: find.byType(ListView),
+            matching: find.byType(Scrollable),
+          )
+          .first,
+    );
+    expect(find.byType(DataTable), findsNothing);
+    expect(find.text('First product'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+  testWidgets('changing branch clears the old Products viewport and cursor', (
+    tester,
+  ) async {
+    _desktop(tester);
+    final gateway = _ProductGateway()
+      ..signedIn = true
+      ..multipleBranches = true
+      ..selected = _branch.id;
+    final oldRead = Completer<ProductPage>();
+    gateway.response = (query) async {
+      if (gateway.selected == _branch2.id) {
+        return ProductPage([_product('New branch product')], null);
+      }
+      if (query.after != null) return oldRead.future;
+      return ProductPage([_product('Old branch product')], 'old-cursor');
+    };
+    await tester.pumpWidget(OwnerApp(gateway: gateway));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('ໜ້າຕໍ່ໄປ'));
+    await tester.pump();
+    expect(gateway.queries.last.after, 'old-cursor');
+
+    await tester.tap(find.text('ປ່ຽນສາຂາ'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(_business.name));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('ເບິ່ງສາຂາເພີ່ມ'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(_branch2.storeName));
+    await tester.pumpAndSettle();
+    expect(gateway.queries.last.after, isNull);
+    expect(find.text('New branch product'), findsOneWidget);
+    expect(find.text('Old branch product'), findsNothing);
+
+    oldRead.complete(ProductPage([_product('Late old branch product')], null));
+    await tester.pumpAndSettle();
+    expect(find.text('Late old branch product'), findsNothing);
+    expect(find.text('New branch product'), findsOneWidget);
   });
 }
