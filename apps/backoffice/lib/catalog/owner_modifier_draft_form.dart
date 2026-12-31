@@ -28,9 +28,9 @@ class OwnerModifierDraftForm extends StatelessWidget {
   Widget build(BuildContext context) {
     final preview = draft.preview();
     final problems = draft.validate().map((issue) => issue.problem).toSet();
-    final invalidIdentities = problems.contains(
-      CatalogDraftProblem.duplicateOption,
-    );
+    final invalidIdentities =
+        problems.contains(CatalogDraftProblem.duplicateOption) ||
+        problems.contains(CatalogDraftProblem.missingRetainedOption);
     return PosPanel(
       child: Form(
         autovalidateMode: AutovalidateMode.always,
@@ -113,9 +113,9 @@ class OwnerModifierDraftForm extends StatelessWidget {
             if (invalidIdentities)
               Text(
                 context.tr(
-                  'ຕົວເລືອກຊ້ຳກັນ · ກວດແບບຮ່າງ',
-                  'Duplicate or missing option identity · check draft',
-                  'รหัสตัวเลือกซ้ำหรือหาย · ตรวจสอบฉบับร่าง',
+                  'ຕົວເລືອກຊ້ຳ ຫຼືຂາດຫາຍ · ກູ້ແບບຮ່າງເດີມກ່ອນແກ້ໄຂ',
+                  'Duplicate or missing option identity · restore the original draft before editing options',
+                  'รหัสตัวเลือกซ้ำหรือหาย · กู้คืนฉบับร่างเดิมก่อนแก้ไขตัวเลือก',
                 ),
                 key: const ValueKey('modifier-invalid-identities'),
               )

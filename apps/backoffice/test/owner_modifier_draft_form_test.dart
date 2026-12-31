@@ -170,4 +170,47 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+  testWidgets(
+    'missing retained option is visible and blocks edits until caller restores draft',
+    (tester) async {
+      final original = ModifierGroupFormDraft.fromExisting(_scope, _group);
+      final draft = ValueNotifier(
+        original.copyWith(
+          options: [original.options.first],
+          maxSelectText: '1',
+        ),
+      );
+      addTearDown(draft.dispose);
+      await tester.pumpWidget(_app(draft));
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('modifier-invalid-identities')),
+        findsOneWidget,
+      );
+      expect(find.byKey(const ValueKey(('modifier-row', 'a'))), findsNothing);
+      expect(
+        tester
+            .widget<PosButton>(
+              find.byKey(const ValueKey('modifier-add-option')),
+            )
+            .onPressed,
+        isNull,
+      );
+      expect(
+        find.byKey(const ValueKey('modifier-draft-preview')),
+        findsNothing,
+      );
+      draft.value = original;
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('modifier-invalid-identities')),
+        findsNothing,
+      );
+      expect(find.byKey(const ValueKey(('modifier-row', 'b'))), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('modifier-draft-preview')),
+        findsOneWidget,
+      );
+    },
+  );
 }
