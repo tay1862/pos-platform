@@ -1,0 +1,82 @@
+name: Owner web B02 catalog availability rehearsal
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/owner-web-rehearsal.yml'
+      - 'apps/backoffice/**'
+      - 'server/crates/api/tests/owner_browser.rs'
+      - 'tests/integration/core02_browser.mjs'
+      - 'tests/integration/core02_enrollment_postgres.py'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CI: 'true'
+  FLUTTER_SUPPRESS_ANALYTICS: 'true'
+  DART_SUPPRESS_ANALYTICS: 'true'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_INCREMENTAL: '0'
+
+jobs:
+  connected-owner-web:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Read Flutter version
+        id: sdk
+        run: printf 'version=%s\n' "$(cat .flutter-version)" >> "$GITHUB_OUTPUT"
+      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2.24.0
+        with:
+          flutter-version: ${{ steps.sdk.outputs.version }}
+      - uses: actions/setup-node@53b83947a5a98c8d113130e565377fae1a50d02f # v6.3.0
+        with:
+          node-version: '24.24.0'
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12.14'
+      - name: Compile the connected owner web entry point
+        working-directory: apps/backoffice
+        run: |
+          flutter --suppress-analytics pub get --enforce-lockfile
+          flutter --suppress-analytics build web --release --no-pub --no-web-resources-cdn --dart-define=POS_OWNER_LIVE=true --output "$RUNNER_TEMP/pos-owner-web"
+      - name: Prepare exact Rust integration tests and CLI
+        run: |
+          cargo install sqlx-cli --version 0.9.1 --locked --no-default-features --features postgres,rustls
+          cargo test --manifest-path server/Cargo.toml --locked -p pos-api --test owner_enrollment --test device_auth --test owner_auth --test owner_browser --no-run
+      - name: Browser B02 catalog availability on disposable PostgreSQL
+        run: |
+          set -euo pipefail
+          image="$(docker compose -f deploy/compose/development.yaml config --images)"
+          export PGPASSWORD="$(openssl rand -hex 24)" PGUSER=postgres PGHOST=127.0.0.1
+          export POS_CORE01_PG_CONTAINER="owner-web-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          trap 'docker rm -f "$POS_CORE01_PG_CONTAINER" >/dev/null 2>&1 || true' EXIT
+          docker run --rm -d --name "$POS_CORE01_PG_CONTAINER" -e "POSTGRES_PASSWORD=$PGPASSWORD" -p 127.0.0.1::5432 "$image"
+          for attempt in $(seq 1 45); do
+            docker exec "$POS_CORE01_PG_CONTAINER" pg_isready -h 127.0.0.1 -U postgres && break
+            sleep 1
+          done
+          docker exec "$POS_CORE01_PG_CONTAINER" pg_isready -h 127.0.0.1 -U postgres
+          export PGPORT="$(docker port "$POS_CORE01_PG_CONTAINER" 5432/tcp | cut -d: -f2)"
+          export POS_TEST_CHROMIUM="$(command -v google-chrome || command -v chromium)"
+          export POS_TEST_OWNER_WEB_DIST="$RUNNER_TEMP/pos-owner-web"
+          export POS_TEST_OWNER_WEB_REPORT="$RUNNER_TEMP/pos-owner-web-report"
+          "$POS_TEST_CHROMIUM" --version
+          python tests/integration/core02_enrollment_postgres.py --browser
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: synthetic-owner-web-visible-diagnostic
+          path: |
+            ${{ runner.temp }}/pos-owner-web-report/owner-web.png
+            ${{ runner.temp }}/pos-owner-web-report/visible-accessibility.json
+          if-no-files-found: ignore
+          retention-days: 3
+      - name: Verify build preserves source
+        run: git diff --exit-code
