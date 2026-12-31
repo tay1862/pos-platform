@@ -2598,6 +2598,25 @@ async fn owner_catalog_commands_conflict_replay_scope_and_availability_controls(
         )["data"],
         created
     );
+    let create_audit:Uuid=sqlx::query_scalar("SELECT id FROM pos.audit_events WHERE tenant_id=$1 AND store_id=$2 AND target_id=$3 AND action='EMPLOYEE_CREATED'")
+        .bind(tenant).bind(store).bind(employee_id).fetch_one(&admin).await.unwrap();
+    let summary = expect_status(
+        catalog_request(
+            &app,
+            &owner,
+            Method::GET,
+            &format!("{audit_path}/{create_audit}"),
+            None,
+        )
+        .await,
+        StatusCode::OK,
+    );
+    assert_eq!(
+        summary["data"]["change"],
+        json!({"kind":"employee_state","before":null,
+       "after":{"version":1,"role":"STAFF","status":"ACTIVE"}})
+    );
+    assert!(!summary.to_string().contains("QA Employee"));
     let mut changed = employee.clone();
     changed["display_name"] = json!("Changed payload");
     expect_status(
@@ -3074,6 +3093,26 @@ async fn owner_catalog_commands_conflict_replay_scope_and_availability_controls(
         .clone();
     assert_eq!(inactive["status"], "INACTIVE");
     assert_eq!(inactive["version"], 2);
+    let edit_audit:Uuid=sqlx::query_scalar("SELECT id FROM pos.audit_events WHERE tenant_id=$1 AND store_id=$2 AND target_id=$3 AND action='EMPLOYEE_EDITED' AND after_redacted->>'version'='2'")
+        .bind(tenant).bind(store).bind(employee_id).fetch_one(&admin).await.unwrap();
+    let summary = expect_status(
+        catalog_request(
+            &app,
+            &owner,
+            Method::GET,
+            &format!("{audit_path}/{edit_audit}"),
+            None,
+        )
+        .await,
+        StatusCode::OK,
+    );
+    assert_eq!(
+        summary["data"]["change"],
+        json!({"kind":"employee_state",
+        "before":{"version":1,"role":"STAFF","status":"ACTIVE"},
+        "after":{"version":2,"role":"STAFF","status":"INACTIVE"}})
+    );
+    assert!(!summary.to_string().contains("QA renamed"));
     assert!(
         device
             .identify(&native.access.expose_for_delivery())

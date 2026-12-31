@@ -207,6 +207,15 @@ def check_contracts(openapi):
     assert not detail.is_valid(audit_change({**register,"after_active":"true"}))
     assert not detail.is_valid(audit_change({"kind":"raw","after_redacted":{}}))
     print("PASS typed audit detail response, metadata-only and 5 invalid variants",flush=True)
+    employee_change={"kind":"employee_state","before":None,"after":{"version":1,"role":"STAFF","status":"ACTIVE"}}
+    detail.validate(audit_change(employee_change))
+    detail.validate(audit_change({"kind":"employee_state","before":{"version":2,"role":"STAFF","status":"INACTIVE"},
+                                  "after":{"version":3,"role":"KITCHEN","status":"INACTIVE"}}))
+    assert not detail.is_valid(audit_change({**employee_change,"after":{"version":1,"role":"OWNER","status":"ACTIVE"}}))
+    assert not detail.is_valid(audit_change({**employee_change,"after":{"version":1,"role":"STAFF","status":"REVOKED"}}))
+    assert not detail.is_valid(audit_change({**employee_change,"after":{"version":1,"role":"STAFF","status":"ACTIVE","display_name":"hidden"}}))
+    print("PASS typed employee audit response and 3 invalid variants",flush=True)
+
 
 
     employee_stations = Draft202012Validator({"$ref":"#/components/schemas/EmployeeStationEdit",
