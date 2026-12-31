@@ -32,134 +32,130 @@ class OwnerModifierDraftForm extends StatelessWidget {
         problems.contains(CatalogDraftProblem.duplicateOption) ||
         problems.contains(CatalogDraftProblem.missingRetainedOption);
     return PosPanel(
-      child: Form(
-        autovalidateMode: AutovalidateMode.always,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Text(
-              draft.original == null
-                  ? context.tr(
-                      'ກຸ່ມຕົວເລືອກໃໝ່',
-                      'New modifier group',
-                      'กลุ่มตัวเลือกใหม่',
-                    )
-                  : context.tr(
-                      'ແກ້ໄຂກຸ່ມຕົວເລືອກ',
-                      'Edit modifier group',
-                      'แก้ไขกลุ่มตัวเลือก',
-                    ),
-              style: Theme.of(context).textTheme.headlineSmall,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            draft.original == null
+                ? context.tr(
+                    'ກຸ່ມຕົວເລືອກໃໝ່',
+                    'New modifier group',
+                    'กลุ่มตัวเลือกใหม่',
+                  )
+                : context.tr(
+                    'ແກ້ໄຂກຸ່ມຕົວເລືອກ',
+                    'Edit modifier group',
+                    'แก้ไขกลุ่มตัวเลือก',
+                  ),
+            style: Theme.of(context).textTheme.headlineSmall,
+          ),
+          Text(
+            "${context.tr('ທຸລະກິດ: ', 'Business: ', 'ธุรกิจ: ')}$businessLabel",
+          ),
+          Text(
+            context.tr(
+              'ແບບຮ່າງເທົ່ານັ້ນ · ຍັງບໍ່ໄດ້ບັນທຶກ',
+              'Local draft only · not saved',
+              'ฉบับร่างเท่านั้น · ยังไม่บันทึก',
             ),
-            Text(
-              "${context.tr('ທຸລະກິດ: ', 'Business: ', 'ธุรกิจ: ')}$businessLabel",
+          ),
+          const SizedBox(height: PosSpace.md),
+          _ControlledDraftField(
+            key: const ValueKey('modifier-group-name'),
+            label: context.tr('ຊື່ກຸ່ມ', 'Group name', 'ชื่อกลุ่ม'),
+            value: draft.name,
+            onChanged: (value) => onChanged(draft.copyWith(name: value)),
+            validator: (value) => catalogDraftName(value ?? '') == null
+                ? _nameError(context)
+                : null,
+          ),
+          const SizedBox(height: PosSpace.md),
+          _ControlledDraftField(
+            key: const ValueKey('modifier-group-min'),
+            label: context.tr(
+              'ເລືອກຕ່ຳສຸດ',
+              'Minimum selections',
+              'เลือกขั้นต่ำ',
             ),
+            value: draft.minSelectText,
+            onChanged: (value) =>
+                onChanged(draft.copyWith(minSelectText: value)),
+            validator: (value) =>
+                catalogDraftSelectionCount(value ?? '') == null
+                ? _countError(context)
+                : null,
+            keyboardType: TextInputType.number,
+          ),
+          const SizedBox(height: PosSpace.md),
+          _ControlledDraftField(
+            key: const ValueKey('modifier-group-max'),
+            label: context.tr(
+              'ເລືອກສູງສຸດ',
+              'Maximum selections',
+              'เลือกสูงสุด',
+            ),
+            value: draft.maxSelectText,
+            onChanged: (value) =>
+                onChanged(draft.copyWith(maxSelectText: value)),
+            validator: (value) =>
+                catalogDraftSelectionCount(value ?? '') == null
+                ? _countError(context)
+                : null,
+            keyboardType: TextInputType.number,
+          ),
+          const SizedBox(height: PosSpace.md),
+          Text(
+            context.tr('ຕົວເລືອກ', 'Options', 'ตัวเลือก'),
+            style: Theme.of(context).textTheme.titleMedium,
+          ),
+          if (invalidIdentities)
             Text(
               context.tr(
-                'ແບບຮ່າງເທົ່ານັ້ນ · ຍັງບໍ່ໄດ້ບັນທຶກ',
-                'Local draft only · not saved',
-                'ฉบับร่างเท่านั้น · ยังไม่บันทึก',
+                'ຕົວເລືອກຊ້ຳ ຫຼືຂາດຫາຍ · ກູ້ແບບຮ່າງເດີມກ່ອນແກ້ໄຂ',
+                'Duplicate or missing option identity · restore the original draft before editing options',
+                'รหัสตัวเลือกซ้ำหรือหาย · กู้คืนฉบับร่างเดิมก่อนแก้ไขตัวเลือก',
               ),
-            ),
-            const SizedBox(height: PosSpace.md),
-            _ControlledDraftField(
-              key: const ValueKey('modifier-group-name'),
-              label: context.tr('ຊື່ກຸ່ມ', 'Group name', 'ชื่อกลุ่ม'),
-              value: draft.name,
-              onChanged: (value) => onChanged(draft.copyWith(name: value)),
-              validator: (value) => catalogDraftName(value ?? '') == null
-                  ? _nameError(context)
-                  : null,
-            ),
-            const SizedBox(height: PosSpace.md),
-            _ControlledDraftField(
-              key: const ValueKey('modifier-group-min'),
-              label: context.tr(
-                'ເລືອກຕ່ຳສຸດ',
-                'Minimum selections',
-                'เลือกขั้นต่ำ',
-              ),
-              value: draft.minSelectText,
-              onChanged: (value) =>
-                  onChanged(draft.copyWith(minSelectText: value)),
-              validator: (value) =>
-                  catalogDraftSelectionCount(value ?? '') == null
-                  ? _countError(context)
-                  : null,
-              keyboardType: TextInputType.number,
-            ),
-            const SizedBox(height: PosSpace.md),
-            _ControlledDraftField(
-              key: const ValueKey('modifier-group-max'),
-              label: context.tr(
-                'ເລືອກສູງສຸດ',
-                'Maximum selections',
-                'เลือกสูงสุด',
-              ),
-              value: draft.maxSelectText,
-              onChanged: (value) =>
-                  onChanged(draft.copyWith(maxSelectText: value)),
-              validator: (value) =>
-                  catalogDraftSelectionCount(value ?? '') == null
-                  ? _countError(context)
-                  : null,
-              keyboardType: TextInputType.number,
-            ),
-            const SizedBox(height: PosSpace.md),
+              key: const ValueKey('modifier-invalid-identities'),
+            )
+          else
+            for (var i = 0; i < draft.options.length; i++) _option(context, i),
+          const SizedBox(height: PosSpace.sm),
+          PosButton(
+            context.tr('ເພີ່ມຕົວເລືອກ', 'Add option', 'เพิ่มตัวเลือก'),
+            key: const ValueKey('modifier-add-option'),
+            kind: PosButtonKind.secondary,
+            onPressed: invalidIdentities ? null : onAddOption,
+          ),
+          const SizedBox(height: PosSpace.sm),
+          if (problems.contains(CatalogDraftProblem.selectionRange))
             Text(
-              context.tr('ຕົວເລືອກ', 'Options', 'ตัวเลือก'),
-              style: Theme.of(context).textTheme.titleMedium,
-            ),
-            if (invalidIdentities)
-              Text(
-                context.tr(
-                  'ຕົວເລືອກຊ້ຳ ຫຼືຂາດຫາຍ · ກູ້ແບບຮ່າງເດີມກ່ອນແກ້ໄຂ',
-                  'Duplicate or missing option identity · restore the original draft before editing options',
-                  'รหัสตัวเลือกซ้ำหรือหาย · กู้คืนฉบับร่างเดิมก่อนแก้ไขตัวเลือก',
-                ),
-                key: const ValueKey('modifier-invalid-identities'),
-              )
-            else
-              for (var i = 0; i < draft.options.length; i++)
-                _option(context, i),
-            const SizedBox(height: PosSpace.sm),
-            PosButton(
-              context.tr('ເພີ່ມຕົວເລືອກ', 'Add option', 'เพิ่มตัวเลือก'),
-              key: const ValueKey('modifier-add-option'),
-              kind: PosButtonKind.secondary,
-              onPressed: invalidIdentities ? null : onAddOption,
-            ),
-            const SizedBox(height: PosSpace.sm),
-            if (problems.contains(CatalogDraftProblem.selectionRange))
-              Text(
-                context.tr(
-                  'ຕ່ຳສຸດຕ້ອງບໍ່ເກີນສູງສຸດ ແລະສູງສຸດບໍ່ເກີນຈຳນວນຕົວເລືອກ',
-                  'Minimum must not exceed maximum; maximum must not exceed option count',
-                  'ขั้นต่ำต้องไม่เกินขั้นสูง และขั้นสูงต้องไม่เกินจำนวนตัวเลือก',
-                ),
+              context.tr(
+                'ຕ່ຳສຸດຕ້ອງບໍ່ເກີນສູງສຸດ ແລະສູງສຸດບໍ່ເກີນຈຳນວນຕົວເລືອກ',
+                'Minimum must not exceed maximum; maximum must not exceed option count',
+                'ขั้นต่ำต้องไม่เกินขั้นสูง และขั้นสูงต้องไม่เกินจำนวนตัวเลือก',
               ),
-            if (problems.contains(CatalogDraftProblem.inactiveRequirement))
-              Text(
-                context.tr(
-                  'ເປີດໃຊ້ຕົວເລືອກໃຫ້ພໍຕາມຈຳນວນຕ່ຳສຸດ',
-                  'Enable enough options to meet the minimum',
-                  'เปิดตัวเลือกให้พอสำหรับจำนวนขั้นต่ำ',
-                ),
+            ),
+          if (problems.contains(CatalogDraftProblem.inactiveRequirement))
+            Text(
+              context.tr(
+                'ເປີດໃຊ້ຕົວເລືອກໃຫ້ພໍຕາມຈຳນວນຕ່ຳສຸດ',
+                'Enable enough options to meet the minimum',
+                'เปิดตัวเลือกให้พอสำหรับจำนวนขั้นต่ำ',
               ),
-            if (preview == null)
-              Text(
-                context.tr(
-                  'ກວດຊື່, ລາຄາ ແລະຈຳນວນທີ່ເລືອກ',
-                  'Correct names, prices and selection limits',
-                  'ตรวจสอบชื่อ ราคา และจำนวนที่เลือก',
-                ),
-                key: const ValueKey('modifier-draft-invalid'),
-                style: TextStyle(color: Theme.of(context).colorScheme.error),
-              )
-            else
-              _preview(context, preview),
-          ],
-        ),
+            ),
+          if (preview == null)
+            Text(
+              context.tr(
+                'ກວດຊື່, ລາຄາ ແລະຈຳນວນທີ່ເລືອກ',
+                'Correct names, prices and selection limits',
+                'ตรวจสอบชื่อ ราคา และจำนวนที่เลือก',
+              ),
+              key: const ValueKey('modifier-draft-invalid'),
+              style: TextStyle(color: Theme.of(context).colorScheme.error),
+            )
+          else
+            _preview(context, preview),
+        ],
       ),
     );
   }
@@ -370,12 +366,19 @@ class _ControlledDraftFieldState extends State<_ControlledDraftField> {
     super.dispose();
   }
 
+  // Each field owns its validation Form below this controller state. An
+  // external controlled-value replacement can notify that descendant Form
+  // during didUpdateWidget without marking an ancestor Form during its build.
+  // Cross-field and identity constraints are still checked by draft.preview.
   @override
-  Widget build(BuildContext context) => PosTextField(
-    label: widget.label,
-    controller: _controller,
-    onChanged: widget.onChanged,
-    validator: widget.validator,
-    keyboardType: widget.keyboardType,
+  Widget build(BuildContext context) => Form(
+    autovalidateMode: AutovalidateMode.always,
+    child: PosTextField(
+      label: widget.label,
+      controller: _controller,
+      onChanged: widget.onChanged,
+      validator: widget.validator,
+      keyboardType: widget.keyboardType,
+    ),
   );
 }

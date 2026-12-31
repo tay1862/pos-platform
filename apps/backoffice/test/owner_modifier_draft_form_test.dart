@@ -211,6 +211,7 @@ void main() {
         find.byKey(const ValueKey('modifier-draft-preview')),
         findsOneWidget,
       );
+      expect(tester.takeException(), isNull);
     },
   );
 }
