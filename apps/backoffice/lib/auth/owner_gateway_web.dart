@@ -28,7 +28,8 @@ OwnerGateway? createOwnerGateway() =>
     ? _BrowserOwnerGateway()
     : null;
 
-final class _BrowserOwnerGateway implements OwnerGateway, OwnerProductReader {
+final class _BrowserOwnerGateway
+    implements OwnerGateway, OwnerProductReader, OwnerStoreProfileReader {
   static const _signOutIntent = 'pos.owner.sign-out-pending.v1';
 
   @override
@@ -141,6 +142,10 @@ final class _BrowserOwnerGateway implements OwnerGateway, OwnerProductReader {
       throw const OwnerAuthFailure(OwnerAuthIssue.storageUnavailable);
     }
   }
+
+  @override
+  Future<String> readSelectedStoreName(StoreRef store) =>
+      OwnerBusinessCatalog(_request).readSelectedStoreName(store);
 
   @override
   Future<ProductPage> readProducts(ProductQuery query) =>

@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pos_backoffice/auth/owner_app.dart';
+import 'package:pos_backoffice/auth/owner_business_catalog.dart';
 import 'package:pos_backoffice/auth/owner_gateway.dart';
 import 'package:pos_backoffice/products/owner_product_catalog.dart';
 
@@ -119,9 +120,19 @@ class _OwnerGateway implements OwnerGateway {
   }
 }
 
-class _ProductGateway extends _OwnerGateway implements OwnerProductReader {
+class _ProductGateway extends _OwnerGateway
+    implements OwnerProductReader, OwnerStoreProfileReader {
   final queries = <ProductQuery>[];
   Future<ProductPage> Function(ProductQuery)? response;
+  final profileReads = <StoreRef>[];
+  Future<String> Function(StoreRef)? profileResponse;
+
+  @override
+  Future<String> readSelectedStoreName(StoreRef store) async {
+    profileReads.add(store);
+    if (profileResponse case final load?) return load(store);
+    return 'Restored fixture branch';
+  }
 
   @override
   Future<ProductPage> readProducts(ProductQuery query) async {
@@ -482,6 +493,64 @@ void main() {
     expect(find.text('First product'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
+  testWidgets('restored Owner branch shows the profile name after loading', (
+    tester,
+  ) async {
+    _desktop(tester);
+    final profile = Completer<String>();
+    final gateway = _ProductGateway()
+      ..signedIn = true
+      ..selected = _branch.id
+      ..profileResponse = (_) => profile.future;
+    await tester.pumpWidget(OwnerApp(gateway: gateway));
+    await tester.pumpAndSettle();
+    expect(gateway.profileReads, [_branch.id]);
+    expect(find.text('ກຳລັງໂຫຼດຊື່ສາຂາ'), findsOneWidget);
+    expect(find.text('First product'), findsOneWidget);
+    profile.complete('Restored fixture branch');
+    await tester.pumpAndSettle();
+    expect(find.text('ສາຂາທີ່ເລືອກ · Restored fixture branch'), findsOneWidget);
+    expect(find.text('ກຳລັງໂຫຼດຊື່ສາຂາ'), findsNothing);
+    expect(gateway.profileReads, [_branch.id]);
+  });
+
+  testWidgets('profile failure shows only the confirmed branch ID', (
+    tester,
+  ) async {
+    _desktop(tester);
+    final gateway = _ProductGateway()
+      ..signedIn = true
+      ..selected = _branch.id
+      ..profileResponse = (_) async =>
+          throw const OwnerAuthFailure(OwnerAuthIssue.unavailable);
+    await tester.pumpWidget(OwnerApp(gateway: gateway));
+    await tester.pumpAndSettle();
+    expect(find.text('ລະຫັດສາຂາທີ່ເລືອກ · branch-a'), findsOneWidget);
+    expect(find.text('ສາຂາທີ່ເລືອກ · Restored fixture branch'), findsNothing);
+    expect(find.text('First product'), findsOneWidget);
+    expect(gateway.selected, _branch.id);
+  });
+
+  testWidgets('sign-out discards a pending branch label', (tester) async {
+    _desktop(tester);
+    final profile = Completer<String>();
+    final gateway = _ProductGateway()
+      ..signedIn = true
+      ..selected = _branch.id
+      ..profileResponse = (_) => profile.future;
+    await tester.pumpWidget(OwnerApp(gateway: gateway));
+    await tester.pumpAndSettle();
+    expect(find.text('ກຳລັງໂຫຼດຊື່ສາຂາ'), findsOneWidget);
+
+    await tester.tap(find.text('ອອກຈາກລະບົບ'));
+    await tester.pumpAndSettle();
+    profile.complete('Discarded fixture branch');
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Discarded fixture branch'), findsNothing);
+    expect(find.text('First product'), findsNothing);
+    expect(gateway.signedIn, isFalse);
+  });
+
   testWidgets('changing branch clears the old Products viewport and cursor', (
     tester,
   ) async {
@@ -491,6 +560,8 @@ void main() {
       ..multipleBranches = true
       ..selected = _branch.id;
     final oldRead = Completer<ProductPage>();
+    final oldProfile = Completer<String>();
+    gateway.profileResponse = (_) => oldProfile.future;
     gateway.response = (query) async {
       if (gateway.selected == _branch2.id) {
         return ProductPage([_product('New branch product')], null);
@@ -514,11 +585,18 @@ void main() {
     await tester.pumpAndSettle();
     expect(gateway.queries.last.after, isNull);
     expect(find.text('New branch product'), findsOneWidget);
+    expect(
+      find.text('${_branch2.storeName} · ${_business.name}'),
+      findsOneWidget,
+    );
     expect(find.text('Old branch product'), findsNothing);
 
+    oldProfile.complete('Late old branch name');
     oldRead.complete(ProductPage([_product('Late old branch product')], null));
     await tester.pumpAndSettle();
     expect(find.text('Late old branch product'), findsNothing);
+    expect(find.textContaining('Late old branch name'), findsNothing);
+    expect(gateway.profileReads, [_branch.id]);
     expect(find.text('New branch product'), findsOneWidget);
   });
 }
