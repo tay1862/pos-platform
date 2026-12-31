@@ -6,6 +6,12 @@ The [Master Blueprint v1.0](blueprint/POS_Master_Blueprint_v1.0.md) is the appro
 
 Codex PR50 exact `22add1f9b07b4eebb847753c0a20dee4bac8a4d3`, tree `a6918cb9608a73f64763a8a840042a1e108f9219`, resolves the independently reproduced duplicate transfer recovery defect. Dot cross-tested exact source via fresh PostgreSQL17.12 full OPS, pinned contracts and strict Clippy; exact hosted Foundation and image CI 5/5. [Independent acceptance](https://github.com/tay1862/pos-platform/issues/13#issuecomment-8237813640). FIN-02 is VERIFIED on that backend source. FIN-03 is dependency-eligible and [Codex has claimed the isolated work](https://github.com/tay1862/pos-platform/issues/13#issuecomment-8237835424), not production. Unknown-outcome local FIN04 recovery and physical/release gates remain required.
 
+## Latest local management checkpoint — 31 December 2026, 08:15 Laos
+
+The stable Owner list now supports optional ID/name/SKU/effective branch price order; default UUID ascending and existing filters retained. Local first-page p95 for name/price sorting is 17.38/14.59 ms at 157 and 27.31/29.32 ms at 5,000 synthetic rows. Stable cursor ties, selected-branch price and pagination passed. [QA](qa/MGT-01-product-list-sort.md). Full five fresh native PostgreSQL suites, restored processes, strict/Rust52/contracts passed; separate static review no issue. Exact hosted CI and external runtime review pending.
+
+PR71 ten concurrent read-only synthetic refresh p95 302.12/5,134.51 ms at 157/5,000 with exact JSON parity; configured image CI passed. PR69 Foundation iOS was cancelled, not a successful iOS build. MGT01/03 remain IN_PROGRESS; 11/32 VERIFIED reviewed development, no production deployment or phone/printer acceptance.
+
 ## Latest backend checkpoint — 31 December 2026, 08:05 Laos
 
 [PR69](https://github.com/tay1862/pos-platform/pull/69) exact full snapshot projection equality at 157/5,000 synthetic rows, p95 80.89/803.21 ms vs PR68 baseline 475.31/10,284.90 ms. Full JSON bytes unchanged; native CORE04 3/3, OPS01/03 1/1, Rust52 strict/contracts and source/restored API/worker passed. PR67/68 exact hosted CI5/5. PR69 original image passed, Foundation queued at this checkpoint. [Local QA](qa/MGT-01-sales-snapshot-plan.md).
@@ -54,7 +60,7 @@ Across development branches, 11/32 tasks are VERIFIED on their independently rev
 | OPS-02 | VERIFIED on the reviewed backend source | Independent cross-test approved exact head 1cbafa7a26d396830144d43ffb921a6d9416d7a6, including PostgreSQL operations, exact quote conservation and rollback; hosted CI 4/4. [Evidence](qa/OPS-02.md) |
 | FIN-02 | VERIFIED on reviewed backend PR50 | Checkout/receipt and duplicate-transfer durable review independently checked via native actual PG and exact hosted CI; FIN04 local unknown-outcome integration pending. [Evidence](qa/FIN-02.md) |
 | FIN-03 | REVIEW, separate PR55 | Full refund/shift backend candidate passed native tests; independent corrections and exact hosted CI outstanding. No dependent task unlocked. |
-| MGT-01 and MGT-03 | IN_PROGRESS | Bulk catalog, private media, Owner business/store/employee/register/device settings, module metadata and audit metadata backend slices. UI, sync and remaining reviewed management policy still pending. |
+| MGT-01 and MGT-03 | IN_PROGRESS | Bulk catalog, private media, product filters/sort, full snapshot, Owner business/store/employee/register/device/station/settings, baseline modules, narrow CATALOG policy and typed audit details have backend slices. UI, sync and remaining reviewed management policy still pending. |
 | Later tasks | TODO | Sync, printing, reports, imports and release readiness follow dependency gates. |
 
 The development branches demonstrate the Lao-first gallery, synthetic local drafts, scoped backend identity and catalog, named tickets and the independently reviewed kitchen workflow. Payment, production sync to devices, printer dispatch and reporting remain scheduled in the backlog.

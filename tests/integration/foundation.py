@@ -262,7 +262,7 @@ def check_contracts(openapi):
 
     product_list = openapi["paths"]["/v1/products"]["get"]
     inline_filters = {param["name"]: param for param in product_list["parameters"] if "name" in param}
-    assert set(inline_filters) == {"query", "category_id", "archived", "available"}
+    assert set(inline_filters) == {"query", "category_id", "archived", "available", "sort", "order"}
     assert all(param["in"] == "query" and not param.get("required") for param in inline_filters.values())
     filters = Draft202012Validator({"type": "object", "additionalProperties": False,
         "properties": {name: param["schema"] for name, param in inline_filters.items()}},
@@ -270,10 +270,14 @@ def check_contracts(openapi):
     filters.validate({})
     filters.validate({"query": "ປີກ 100%_ ชา", "category_id": reg["id"], "archived": True, "available": False})
     filters.validate({"query": "ກ" * 100})
+    for sort in ("id", "name", "sku", "price"):
+        for order in ("asc", "desc"):
+            filters.validate({"sort": sort, "order": order})
     for bad in ({"query": "ກ" * 101}, {"category_id": "00000000-0000-0000-0000-000000000000"},
-                {"available": "sold-out"}, {"store_id": reg["id"]}):
+                {"available": "sold-out"}, {"store_id": reg["id"]},
+                {"sort": "unsupported"}, {"order": "unsupported"}):
         assert not filters.is_valid(bad)
-    print("PASS MGT-01 optional product list filters, literal multilingual search and 4 invalid variants",flush=True)
+    print("PASS MGT-01 optional product list filters/sort, literal multilingual search and 6 invalid variants",flush=True)
 
     employee = Draft202012Validator({"$ref":"#/components/schemas/EmployeeCreate","components":openapi["components"]},
                                     format_checker=FormatChecker())

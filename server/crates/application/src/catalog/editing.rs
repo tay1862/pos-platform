@@ -15,7 +15,26 @@ use super::{CatalogError, CatalogResult, MAX_LAK};
 
 pub const MAX_PRODUCT_SEARCH_CHARS: usize = 100;
 
-/// Optional filters for the Owner's existing product configuration page.
+/// Stable product table ordering. ID remains the backwards-compatible default.
+#[derive(Clone, Copy, Default, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ProductSort {
+    #[default]
+    Id,
+    Name,
+    Sku,
+    Price,
+}
+
+#[derive(Clone, Copy, Default, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProductOrder {
+    #[default]
+    Asc,
+    Desc,
+}
+
+/// Optional filters and ordering for the Owner's existing product configuration page.
 #[derive(Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ProductListQuery {
@@ -25,6 +44,8 @@ pub struct ProductListQuery {
     pub category_id: Option<Uuid>,
     pub archived: Option<bool>,
     pub available: Option<bool>,
+    pub sort: Option<ProductSort>,
+    pub order: Option<ProductOrder>,
 }
 
 #[derive(Deserialize, Serialize)]
