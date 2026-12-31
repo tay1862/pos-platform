@@ -122,6 +122,38 @@ class _PriceCatalog extends _Catalog implements OwnerBulkBranchPriceWriter {
   }
 }
 
+class _IntegratedCatalog extends _PriceCatalog {
+  @override
+  Future<ProductSettings> readProductDetail(String id) async {
+    details.add(id);
+    final row = rows.singleWhere((row) => row.id == id);
+    return ProductSettings(
+      id: id,
+      name: row.name,
+      sku: row.sku,
+      categoryId: row.category,
+      basePriceLak: 20000,
+      hasImage: false,
+      modifierGroupIds: const [],
+      archived: row.archived,
+      version: 1,
+      branch: BranchProductSettings(
+        version: row.branchVersion,
+        available: row.available,
+        priceOverrideLak: row.effectivePrice == 20000
+            ? null
+            : row.effectivePrice,
+      ),
+    );
+  }
+
+  @override
+  Future<ProductCategoryPage> readProductCategories({String? after}) async =>
+      const ProductCategoryPage([
+        ProductCategory('food', 'Food', archived: false),
+      ], null);
+}
+
 Widget _app(_Catalog catalog, {String? branchLabel = 'Branch A'}) =>
     MaterialApp(
       locale: const Locale('en'),
@@ -413,6 +445,75 @@ void main() {
       expect(catalog.rows.first.effectivePrice, 20000);
       expect(catalog.rows.first.available, true);
       expect(catalog.commands, isEmpty);
+    },
+  );
+  testWidgets(
+    'local product draft survives confirmed branch availability and price without writing shared fields',
+    (tester) async {
+      tester.view.physicalSize = const Size(1280, 1250);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final catalog = _IntegratedCatalog();
+      await tester.pumpWidget(_app(catalog));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.widgetWithText(TextButton, 'Food A'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Open edit draft'));
+      await tester.pumpAndSettle();
+      final fields = find.byType(TextFormField);
+      await tester.enterText(fields.at(0), 'Local curry');
+      await tester.enterText(fields.at(3), '12345');
+      await tester.tap(find.text('Review draft'));
+      await tester.pumpAndSettle();
+      expect(find.text('Local curry'), findsOneWidget);
+      expect(find.text('Save'), findsNothing);
+      expect(catalog.commands, isEmpty);
+      expect(catalog.priceCommands, isEmpty);
+
+      await tester.tap(find.text('Back to details'));
+      await tester.pumpAndSettle();
+      expect(find.text('Local curry'), findsNothing);
+      await tester.tap(find.text('Back to products'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byType(Checkbox).first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Set sold out'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Confirm'));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byType(Checkbox).first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Set branch price'));
+      await tester.pumpAndSettle();
+      final priceField = find.descendant(
+        of: find.byType(AlertDialog),
+        matching: find.byType(TextField),
+      );
+      await tester.enterText(priceField, '25000');
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Confirm'));
+      await tester.pumpAndSettle();
+      expect(catalog.commands.single.rows, {'Food A': 0, 'Food B': 4});
+      expect(catalog.priceCommands.single.rows, {'Food A': 1, 'Food B': 5});
+      expect(catalog.rows.first.name, 'Food A');
+      expect(catalog.rows.first.effectivePrice, 25000);
+      expect(catalog.rows.first.available, isFalse);
+      expect(catalog.rows.first.branchVersion, 2);
+
+      await tester.tap(find.widgetWithText(TextButton, 'Food A'));
+      await tester.pumpAndSettle();
+      expect(find.text('Local curry'), findsNothing);
+      expect(find.text('Product details'), findsOneWidget);
+      await tester.tap(find.text('Open edit draft'));
+      await tester.pumpAndSettle();
+      expect(find.text('Local curry'), findsOneWidget);
+      expect(find.text('12345'), findsOneWidget);
+      expect(catalog.commands, hasLength(1));
+      expect(catalog.priceCommands, hasLength(1));
+      expect(tester.takeException(), isNull);
     },
   );
   testWidgets(

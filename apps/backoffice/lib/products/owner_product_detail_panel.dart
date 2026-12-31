@@ -11,11 +11,13 @@ class OwnerProductDetailPanel extends StatefulWidget {
     required this.id,
     required this.reader,
     required this.close,
+    this.openDraft,
   });
 
   final String id;
   final OwnerProductDetailReader reader;
   final VoidCallback close;
+  final ValueChanged<ProductSettings>? openDraft;
 
   @override
   State<OwnerProductDetailPanel> createState() =>
@@ -113,6 +115,15 @@ class _OwnerProductDetailPanelState extends State<OwnerProductDetailPanel> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Text(product.name, style: Theme.of(context).textTheme.titleLarge),
+        if (widget.openDraft case final open?)
+          Align(
+            alignment: AlignmentDirectional.centerStart,
+            child: PosButton(
+              context.tr('ຮ່າງແກ້ໄຂ', 'Open edit draft', 'เปิดฉบับร่างแก้ไข'),
+              kind: PosButtonKind.secondary,
+              onPressed: () => open(product),
+            ),
+          ),
         const SizedBox(height: PosSpace.sm),
         Wrap(
           spacing: PosSpace.lg,

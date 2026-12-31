@@ -7,9 +7,11 @@ import 'package:pos_localization/pos_localization.dart';
 import '../auth/owner_gateway.dart';
 import '../auth/owner_business_catalog.dart';
 import 'owner_bulk_availability.dart';
+import 'owner_product_basic_draft.dart';
 import 'owner_product_catalog.dart';
 import 'owner_product_detail.dart';
 import 'owner_product_detail_panel.dart';
+import 'owner_product_draft_form.dart';
 
 enum _StatusFilter { all, yes, no }
 
@@ -36,6 +38,8 @@ class _OwnerProductsState extends State<OwnerProducts> {
   final _selected = <String, ProductRow>{};
   ProductPage? _page;
   String? _detailId;
+  ProductSettings? _activeDraft;
+  final _drafts = <String, ProductBasicDraft>{};
   double? _catalogOffset;
   String? _category, _categoryCursor;
   String _submittedSearch = '';
@@ -663,7 +667,10 @@ class _OwnerProductsState extends State<OwnerProducts> {
   void _closeDetails() {
     final offset = _catalogOffset;
     _catalogOffset = null;
-    setState(() => _detailId = null);
+    setState(() {
+      _detailId = null;
+      _activeDraft = null;
+    });
     if (offset == null) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || _detailId != null) return;
@@ -856,11 +863,22 @@ class _OwnerProductsState extends State<OwnerProducts> {
       final id?,
       final OwnerProductDetailReader reader,
     )) {
+      if (_activeDraft case final product?) {
+        return OwnerProductDraftForm(
+          key: ValueKey(('draft', id)),
+          initial: _drafts[id] ?? ProductBasicDraft.fromProduct(product),
+          currentVersion: product.version,
+          catalog: widget.reader,
+          onChanged: (draft) => _drafts[id] = draft,
+          close: () => setState(() => _activeDraft = null),
+        );
+      }
       return OwnerProductDetailPanel(
         key: ValueKey(id),
         id: id,
         reader: reader,
         close: _closeDetails,
+        openDraft: (product) => setState(() => _activeDraft = product),
       );
     }
     final page = _page;
