@@ -39,3 +39,8 @@ bootstrap stopped before package resolution and widget execution. Check the
 exact draft PR workflow for hosted Flutter evidence.
 
 Backend-driven browser E2E and device checks are **NOT_RUN**.
+
+
+The preview displays the SKU trimmed and lowercased while keeping the raw
+input. Category status differentiates active, archived, unknown, off-page,
+failed and missing reads. An unresolved selection is labelled as such.

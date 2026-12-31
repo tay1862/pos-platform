@@ -29,7 +29,7 @@ class OwnerProductDraftForm extends StatefulWidget {
 
 class _OwnerProductDraftFormState extends State<OwnerProductDraftForm> {
   final _form = GlobalKey<FormState>();
-  final _categories = <String, String>{};
+  final _categories = <String, ProductCategory>{};
   late final _name = TextEditingController(text: widget.initial.name);
   late final _sku = TextEditingController(text: widget.initial.sku);
   late final _barcode = TextEditingController(text: widget.initial.barcode);
@@ -71,7 +71,7 @@ class _OwnerProductDraftFormState extends State<OwnerProductDraftForm> {
       if (!mounted) return;
       setState(() {
         for (final row in page.items) {
-          _categories[row.id] = row.name;
+          _categories[row.id] = row;
         }
         _next = page.next;
       });
@@ -102,9 +102,56 @@ class _OwnerProductDraftFormState extends State<OwnerProductDraftForm> {
           ),
   );
 
+  String _categoryStatus(BuildContext context) {
+    return switch (_categories[_category]?.archived) {
+      true => context.tr(
+        'ໝວດໝູ່ຖືກເກັບໄວ້',
+        'Selected category is archived',
+        'หมวดหมู่ที่เลือกถูกเก็บถาวร',
+      ),
+      false => context.tr(
+        'ໝວດໝູ່ຍັງໃຊ້ງານ',
+        'Selected category is active',
+        'หมวดหมู่ที่เลือกยังใช้งาน',
+      ),
+      null when _categories.containsKey(_category) => context.tr(
+        'ບໍ່ຮູ້ສະຖານະໝວດໝູ່',
+        'Selected category status is unavailable',
+        'ไม่ทราบสถานะหมวดหมู่ที่เลือก',
+      ),
+      null when _loading => context.tr(
+        'ກຳລັງໂຫຼດໝວດໝູ່',
+        'Loading the selected category',
+        'กำลังโหลดหมวดหมู่ที่เลือก',
+      ),
+      null when _failed => context.tr(
+        'ໂຫຼດໝວດໝູ່ບໍ່ສຳເລັດ',
+        'Selected category could not be loaded',
+        'โหลดหมวดหมู่ที่เลือกไม่สำเร็จ',
+      ),
+      null when _next != null => context.tr(
+        'ໂຫຼດໝວດໝູ່ເພີ່ມເພື່ອກວດສອບ',
+        'Load more categories to identify the selection',
+        'โหลดหมวดหมู่เพิ่มเติมเพื่อตรวจสอบรายการที่เลือก',
+      ),
+      null => context.tr(
+        'ບໍ່ພົບໝວດໝູ່ທີ່ເລືອກ',
+        'Selected category was not found',
+        'ไม่พบหมวดหมู่ที่เลือก',
+      ),
+    };
+  }
+
   @override
   Widget build(BuildContext context) {
-    final categories = {_category: _category, ..._categories};
+    final categories = {
+      _category: context.tr(
+        'ໝວດໝູ່ລໍຖ້າກວດສອບ',
+        'Unresolved category',
+        'หมวดหมู่ที่รอตรวจสอบ',
+      ),
+      for (final category in _categories.values) category.id: category.name,
+    };
     final draft = _draft;
     return PosPanel(
       padding: const EdgeInsets.all(PosCompact.panel),
@@ -137,10 +184,11 @@ class _OwnerProductDraftFormState extends State<OwnerProductDraftForm> {
             ),
           if (_review) ...[
             Text(draft.name.trim()),
-            Text(draft.sku.trim()),
+            Text(draft.normalizedSku),
             Text(draft.barcode.trim().isEmpty ? '—' : draft.barcode.trim()),
             Text(context.lak(draft.wholeLak!)),
             Text(categories[draft.categoryId]!),
+            Text(_categoryStatus(context)),
             PosButton(
               context.tr('ແກ້ໄຂຕໍ່', 'Keep editing', 'แก้ไขต่อ'),
               onPressed: () => setState(() => _review = false),
@@ -207,6 +255,7 @@ class _OwnerProductDraftFormState extends State<OwnerProductDraftForm> {
                       widget.onChanged(_draft);
                     },
                   ),
+                  Text(_categoryStatus(context)),
                   if (_loading)
                     const LinearProgressIndicator()
                   else if (_failed || _next != null)

@@ -24,6 +24,8 @@ final class ProductBasicDraft {
   final int version;
   final String name, sku, barcode, price, categoryId;
 
+  String get normalizedSku => sku.trim().toLowerCase();
+
   int? get wholeLak {
     if (!RegExp(r'^[0-9]+$').hasMatch(price)) return null;
     final amount = int.tryParse(price);
