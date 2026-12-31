@@ -4,6 +4,7 @@ import 'package:pos_backoffice/auth/owner_gateway.dart';
 import 'package:pos_backoffice/auth/owner_business_catalog.dart';
 import 'package:pos_backoffice/products/owner_bulk_availability.dart';
 import 'package:pos_backoffice/products/owner_product_catalog.dart';
+import 'package:pos_backoffice/products/owner_product_detail.dart';
 import 'package:pos_backoffice/products/owner_products.dart';
 import 'package:pos_design_system/pos_design_system.dart';
 
@@ -29,7 +30,8 @@ class _Catalog
     implements
         OwnerProductReader,
         OwnerBulkAvailabilityWriter,
-        OwnerStoreProfileReader {
+        OwnerStoreProfileReader,
+        OwnerProductDetailReader {
   int reads = 0;
   bool fail = false, nameFail = false;
   @override
@@ -40,6 +42,33 @@ class _Catalog
   }
 
   final commands = <BulkAvailabilityCommand>[];
+  final details = <String>[];
+  @override
+  Future<ProductSettings> readProductDetail(String id) async {
+    details.add(id);
+    final product = rows.singleWhere((row) => row.id == id);
+    return ProductSettings(
+      id: product.id,
+      name: product.name,
+      sku: product.sku,
+      categoryId: product.category,
+      basePriceLak: product.effectivePrice,
+      hasImage: false,
+      modifierGroupIds: const [],
+      archived: product.archived,
+      version: 1,
+      branch: BranchProductSettings(
+        version: product.branchVersion,
+        available: product.available,
+        priceOverrideLak: null,
+      ),
+    );
+  }
+
+  @override
+  Future<String> readProductCategoryName(String id) async => 'Food';
+  @override
+  Future<String> readModifierGroupName(String id) async => 'Options';
   final rows = <ProductRow>[
     _row('Food A', 0),
     _row('Food B', 4),
@@ -234,4 +263,27 @@ void main() {
       expect(catalog.commands, isEmpty);
     },
   );
+  testWidgets('mobile checkbox and product details are separate actions', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(420, 1500);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final catalog = _Catalog();
+    await tester.pumpWidget(_app(catalog));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(Checkbox).first);
+    await tester.pumpAndSettle();
+    expect(find.text('1/50 selected'), findsOneWidget);
+    expect(catalog.details, isEmpty);
+    await tester.tap(find.widgetWithText(TextButton, 'Food A'));
+    await tester.pumpAndSettle();
+    expect(find.text('Product details'), findsOneWidget);
+    expect(catalog.details, ['Food A']);
+    await tester.tap(find.text('Back to products'));
+    await tester.pumpAndSettle();
+    expect(find.text('0/50 selected'), findsOneWidget);
+    expect(catalog.commands, isEmpty);
+  });
 }
