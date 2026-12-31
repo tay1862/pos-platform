@@ -1,0 +1,7 @@
+# B04 restored business context
+
+Independent ordinary UI slice based on green PR97 `ab51d66e4c9237a3515d8a903d6c04c7c32f4d94`; PR98 configured-route browser evidence remains separately incomplete. Blueprint §10 requires tenant/store context in Back Office. Previously both B04 draft forms showed a raw UUID after reload, when the selected name was no longer held in memory.
+
+When opening either B04 section without a known name, resolve only the exact confirmed tenant ID using the existing business discovery reader, up to 20 pages, stopping on missing/repeated cursor. Explicit loading/unavailable ID fallback retains draft editing; no scope selection, command, new endpoint, server/authority change, or persistent cache. The resolved display label is shared across the sections, known labels avoid a discovery request, and stale scope/reader results are ignored. The card and form state remain keyed by current configuration scope/kind.
+
+Widget coverage: delayed second-page exact match and retained category text, shared label on modifier editor without duplicate requests, known label without request, failure and repeated-cursor fallback, changed workspace with late response. Existing compiled-browser test now requires the actual successful discovery GET and expected fixture business name after reload, retaining prior unchanged snapshots/no-mutation assertions. Local full Flutter and browser not run; hosted validation pending publication.
