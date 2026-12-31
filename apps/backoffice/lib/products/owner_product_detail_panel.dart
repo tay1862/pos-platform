@@ -160,6 +160,21 @@ class _OwnerProductDetailPanelState extends State<OwnerProductDetailPanel> {
             ),
             _textField(
               context,
+              context.tr('ທີ່ມາຂອງລາຄາ', 'Price source', 'ที่มาของราคา'),
+              product.branch.priceOverrideLak == null
+                  ? context.tr(
+                      'ໃຊ້ລາຄາພື້ນຖານ',
+                      'Uses shared base price',
+                      'ใช้ราคาพื้นฐาน',
+                    )
+                  : context.tr(
+                      'ໃຊ້ລາຄາສະເພາະສາຂາ',
+                      'Uses branch override',
+                      'ใช้ราคาเฉพาะสาขา',
+                    ),
+            ),
+            _textField(
+              context,
               context.tr('ຮູບສິນຄ້າ', 'Product image', 'รูปสินค้า'),
               product.hasImage
                   ? context.tr('ມີຮູບແນບ', 'Image attached', 'แนบรูปแล้ว')
@@ -266,20 +281,47 @@ class _ProductReferenceName extends StatefulWidget {
 }
 
 class _ProductReferenceNameState extends State<_ProductReferenceName> {
-  late final _name = widget.read(widget.id);
+  late var _name = widget.read(widget.id);
+
+  void _retry() {
+    final request = widget.read(widget.id);
+    setState(() {
+      _name = request;
+    });
+  }
 
   @override
   Widget build(BuildContext context) => FutureBuilder<String>(
     future: _name,
-    builder: (context, snapshot) => Text(
-      snapshot.data ??
-          (snapshot.connectionState == ConnectionState.waiting
-              ? context.tr('ກຳລັງໂຫຼດຊື່', 'Loading name', 'กำลังโหลดชื่อ')
-              : context.tr(
-                  'ລະຫັດ · ${widget.id}',
-                  'ID · ${widget.id}',
-                  'รหัส · ${widget.id}',
-                )),
-    ),
+    builder: (context, snapshot) {
+      if (snapshot.connectionState != ConnectionState.done) {
+        return Text(
+          context.tr('ກຳລັງໂຫຼດຊື່', 'Loading name', 'กำลังโหลดชื่อ'),
+        );
+      }
+      if (snapshot.data case final name?) return Text(name);
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            context.tr(
+              'ລະຫັດ · ${widget.id}',
+              'ID · ${widget.id}',
+              'รหัส · ${widget.id}',
+            ),
+          ),
+          TextButton(
+            key: ValueKey(('retry-reference', widget.id)),
+            style: TextButton.styleFrom(
+              minimumSize: const Size(PosLayout.target, PosLayout.target),
+            ),
+            onPressed: _retry,
+            child: Text(
+              context.tr('ໂຫຼດຊື່ຄືນ', 'Retry name', 'โหลดชื่ออีกครั้ง'),
+            ),
+          ),
+        ],
+      );
+    },
   );
 }

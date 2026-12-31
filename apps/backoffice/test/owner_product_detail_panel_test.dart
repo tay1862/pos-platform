@@ -22,29 +22,33 @@ const _replacement = OwnerStore(
 const _heading = 'ລາຍລະອຽດສິນຄ້າ';
 const _back = 'ກັບຫາລາຍການ';
 
-ProductSettings _detail(String name, {int groups = 1}) => ProductSettings(
-  id: 'curry',
-  name: name,
-  sku: 'fixture-curry',
-  barcode: '010409',
-  categoryId: 'prepared-food',
-  basePriceLak: 25000,
-  hasImage: true,
-  modifierGroupIds: [for (var i = 1; i <= groups; i++) 'modifier-$i'],
-  archived: true,
-  version: 7,
-  branch: const BranchProductSettings(
-    version: 2,
-    available: false,
-    priceOverrideLak: 0,
-  ),
-);
+ProductSettings _detail(String name, {int groups = 1, int? override = 0}) =>
+    ProductSettings(
+      id: 'curry',
+      name: name,
+      sku: 'fixture-curry',
+      barcode: '010409',
+      categoryId: 'prepared-food',
+      basePriceLak: 25000,
+      hasImage: true,
+      modifierGroupIds: [for (var i = 1; i <= groups; i++) 'modifier-$i'],
+      archived: true,
+      version: 7,
+      branch: BranchProductSettings(
+        version: 2,
+        available: false,
+        priceOverrideLak: override,
+      ),
+    );
 
 class _Gateway extends Fake
     implements OwnerGateway, OwnerProductReader, OwnerProductDetailReader {
   StoreRef selected = _original.id;
   final productReads = <String>[];
   final groupReads = <String>[];
+  final categoryNameReads = <String>[];
+  Future<String> Function(String)? categoryNameResponse;
+  Future<String> Function(String)? groupNameResponse;
   Future<ProductSettings> Function(String)? response;
   Future<ProductCategoryPage> Function(String?)? categoryResponse;
 
@@ -113,11 +117,16 @@ class _Gateway extends Fake
   }
 
   @override
-  Future<String> readProductCategoryName(String id) async => 'Prepared food';
+  Future<String> readProductCategoryName(String id) async {
+    categoryNameReads.add(id);
+    if (categoryNameResponse case final read?) return read(id);
+    return 'Prepared food';
+  }
 
   @override
   Future<String> readModifierGroupName(String id) async {
     groupReads.add(id);
+    if (groupNameResponse case final read?) return read(id);
     return 'Group $id';
   }
 }
@@ -151,6 +160,7 @@ void main() {
         'Prepared food',
         '25.000 ₭',
         '0 ₭',
+        'ໃຊ້ລາຄາສະເພາະສາຂາ',
         'ມີຮູບແນບ',
         'ເກັບໄວ້',
         'ໝົດ',
@@ -173,6 +183,76 @@ void main() {
       expect(find.text('Fixture curry'), findsOneWidget);
     },
   );
+
+  testWidgets('price source distinguishes no override from equal override', (
+    tester,
+  ) async {
+    final gateway = _Gateway()
+      ..response = (_) async => _detail('Base detail', override: null);
+    await _desktop(tester, gateway);
+    final row = find.widgetWithText(TextButton, 'Fixture curry');
+    await tester.tap(row);
+    await tester.pumpAndSettle();
+    expect(find.text('ໃຊ້ລາຄາພື້ນຖານ'), findsOneWidget);
+    expect(find.text('ໃຊ້ລາຄາສະເພາະສາຂາ'), findsNothing);
+    await tester.tap(find.text(_back));
+    await tester.pumpAndSettle();
+
+    gateway.response = (_) async => _detail('Equal override', override: 25000);
+    await tester.tap(row);
+    await tester.pumpAndSettle();
+    expect(find.text('ໃຊ້ລາຄາສະເພາະສາຂາ'), findsOneWidget);
+    expect(find.text('ໃຊ້ລາຄາພື້ນຖານ'), findsNothing);
+    expect(find.text('25.000 ₭'), findsNWidgets(2));
+  });
+
+  testWidgets('failed reference names retry independently in the detail', (
+    tester,
+  ) async {
+    final gateway = _Gateway();
+    gateway.categoryNameResponse = (_) async {
+      if (gateway.categoryNameReads.length == 1) {
+        throw const OwnerAuthFailure(OwnerAuthIssue.unavailable);
+      }
+      return 'Recovered category';
+    };
+    gateway.groupNameResponse = (_) async {
+      if (gateway.groupReads.length == 1) {
+        throw const OwnerAuthFailure(OwnerAuthIssue.unavailable);
+      }
+      return 'Recovered group';
+    };
+    await _desktop(tester, gateway);
+    await tester.tap(find.widgetWithText(TextButton, 'Fixture curry'));
+    await tester.pumpAndSettle();
+    expect(find.text('ລະຫັດ · prepared-food'), findsOneWidget);
+    expect(find.text('ລະຫັດ · modifier-1'), findsOneWidget);
+
+    final categoryRetry = find.byKey(
+      const ValueKey(('retry-reference', 'prepared-food')),
+    );
+    await tester.ensureVisible(categoryRetry);
+    await tester.pumpAndSettle();
+    await tester.tap(categoryRetry);
+    await tester.pumpAndSettle();
+    expect(find.text('Recovered category'), findsOneWidget);
+    expect(gateway.groupReads, ['modifier-1']);
+    expect(find.text('ລະຫັດ · modifier-1'), findsOneWidget);
+
+    final groupRetry = find.byKey(
+      const ValueKey(('retry-reference', 'modifier-1')),
+    );
+    await tester.ensureVisible(groupRetry);
+    await tester.pumpAndSettle();
+    await tester.tap(groupRetry);
+    await tester.pumpAndSettle();
+    expect(find.text('Recovered group'), findsOneWidget);
+    expect(gateway.categoryNameReads, ['prepared-food', 'prepared-food']);
+    expect(gateway.groupReads, ['modifier-1', 'modifier-1']);
+    expect(gateway.productReads, ['curry']);
+    expect(find.text('ໂຫຼດຊື່ຄືນ'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets(
     'closing a detail ignores its pending result before opening another product',
