@@ -90,4 +90,38 @@ void main() {
       );
     },
   );
+  test('reads the selected store profile from the existing GET path', () async {
+    const store = (
+      tenantId: 'tenant-a',
+      storeId: '2b6e687d-2ab9-4285-839a-3c4835c2dc17',
+    );
+    final reader = OwnerBusinessCatalog((path) async {
+      expect(path, '/v1/stores/${store.storeId}');
+      return {
+        'id': store.storeId,
+        'name': 'ສາຂາຕົວຢ່າງ',
+        'currency': 'LAK',
+        'timezone': 'Asia/Vientiane',
+        'day_cutoff': '04:00:00',
+        'version': 1,
+        'business_time_version': 1,
+      };
+    });
+    expect(await reader.readSelectedStoreName(store), 'ສາຂາຕົວຢ່າງ');
+  });
+
+  test('rejects a different profile ID or missing or blank name', () async {
+    const store = (tenantId: 'tenant-a', storeId: 'branch-a');
+    for (final data in <Map<String, Object?>>[
+      {'id': 'other-branch', 'name': 'Other name'},
+      {'id': store.storeId},
+      {'id': store.storeId, 'name': '  '},
+    ]) {
+      final reader = OwnerBusinessCatalog((_) async => data);
+      await expectLater(
+        reader.readSelectedStoreName(store),
+        throwsA(isA<OwnerAuthFailure>()),
+      );
+    }
+  });
 }

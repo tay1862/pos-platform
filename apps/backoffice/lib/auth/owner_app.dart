@@ -6,6 +6,8 @@ import 'package:pos_localization/pos_localization.dart';
 
 import '../products/owner_product_catalog.dart';
 import '../products/owner_products.dart';
+import 'owner_branch_label.dart';
+import 'owner_business_catalog.dart';
 import 'owner_gateway.dart';
 
 enum _AccessStep {
@@ -400,6 +402,19 @@ class _OwnerAppState extends State<OwnerApp> {
         if (_selected case final store?) ...[
           const SizedBox(height: PosSpace.md),
           Text('${store.storeName} · ${store.tenantName}'),
+        ] else if (_identity case OwnerIdentity(
+          :final userId,
+          store: final store?,
+        )) ...[
+          const SizedBox(height: PosSpace.md),
+          OwnerBranchLabel(
+            key: ValueKey((userId, store)),
+            store: store,
+            reader: switch (widget.gateway) {
+              final OwnerStoreProfileReader profiles => profiles,
+              _ => null,
+            },
+          ),
         ],
         const SizedBox(height: PosSpace.lg),
         _button(

@@ -1,5 +1,9 @@
 import 'owner_gateway.dart';
 
+abstract interface class OwnerStoreProfileReader {
+  Future<String> readSelectedStoreName(StoreRef store);
+}
+
 /// Current business/branch discovery contract. The supplied reader is the
 /// existing same-origin Owner transport; it returns the server's data object.
 final class OwnerBusinessCatalog {
@@ -33,6 +37,19 @@ final class OwnerBusinessCatalog {
           .toList(growable: false),
       _next(data),
     );
+  }
+
+  Future<String> readSelectedStoreName(StoreRef store) async {
+    final path = Uri(pathSegments: ['', 'v1', 'stores', store.storeId]);
+    final data = await read(path.toString());
+    if (data['id'] != store.storeId) {
+      throw const OwnerAuthFailure(OwnerAuthIssue.unavailable);
+    }
+    final name = _text(data['name']).trim();
+    if (name.isEmpty) {
+      throw const OwnerAuthFailure(OwnerAuthIssue.unavailable);
+    }
+    return name;
   }
 
   static String _path(String path, {String? tenantId, String? after}) => Uri(
