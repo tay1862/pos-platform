@@ -5,6 +5,8 @@ import 'package:pos_design_system/pos_design_system.dart';
 import 'package:pos_localization/pos_localization.dart';
 
 import 'owner_product_catalog.dart';
+import 'owner_product_detail.dart';
+import 'owner_product_detail_panel.dart';
 
 enum _StatusFilter { all, yes, no }
 
@@ -22,6 +24,8 @@ class _OwnerProductsState extends State<OwnerProducts> {
   final _cursors = <String?>[null];
   final _categories = <String, String>{};
   ProductPage? _page;
+  String? _detailId;
+  double? _catalogOffset;
   String? _category, _categoryCursor;
   String _submittedSearch = '';
   ProductSort _sort = ProductSort.id;
@@ -315,6 +319,58 @@ class _OwnerProductsState extends State<OwnerProducts> {
     row.available ? PosTone.success : PosTone.warning,
   );
 
+  void _openDetails(String id) {
+    _catalogOffset = Scrollable.maybeOf(context)?.position.pixels;
+    setState(() => _detailId = id);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _detailId == id) {
+        unawaited(
+          Scrollable.ensureVisible(
+            context,
+            alignmentPolicy: ScrollPositionAlignmentPolicy.keepVisibleAtStart,
+          ),
+        );
+      }
+    });
+  }
+
+  void _closeDetails() {
+    final offset = _catalogOffset;
+    _catalogOffset = null;
+    setState(() => _detailId = null);
+    if (offset == null) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _detailId != null) return;
+      final position = Scrollable.maybeOf(context)?.position;
+      if (position != null && position.hasContentDimensions) {
+        position.jumpTo(
+          offset.clamp(position.minScrollExtent, position.maxScrollExtent),
+        );
+      }
+    });
+  }
+
+  Widget _productName(BuildContext context, ProductRow row) {
+    final name = Text(row.name, maxLines: 2, overflow: TextOverflow.ellipsis);
+    if (widget.reader is! OwnerProductDetailReader) return name;
+    return Tooltip(
+      message: context.tr(
+        'ລາຍລະອຽດ · ${row.name}',
+        'Details · ${row.name}',
+        'รายละเอียด · ${row.name}',
+      ),
+      child: TextButton(
+        style: TextButton.styleFrom(
+          alignment: AlignmentDirectional.centerStart,
+          padding: EdgeInsets.zero,
+          minimumSize: const Size(PosLayout.target, PosLayout.target),
+        ),
+        onPressed: () => _openDetails(row.id),
+        child: name,
+      ),
+    );
+  }
+
   Widget _results(BuildContext context, List<ProductRow> rows) => LayoutBuilder(
     builder: (context, size) {
       if (size.maxWidth < PosLayout.expanded || PosCompact.largeText(context)) {
@@ -330,10 +386,7 @@ class _OwnerProductsState extends State<OwnerProducts> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(
-                        row.name,
-                        style: Theme.of(context).textTheme.titleMedium,
-                      ),
+                      _productName(context, row),
                       Text(row.sku),
                       if (row.barcode case final barcode?) Text(barcode),
                       if (_categories[row.category] case final category?)
@@ -415,11 +468,7 @@ class _OwnerProductsState extends State<OwnerProducts> {
                       DataCell(
                         ConstrainedBox(
                           constraints: const BoxConstraints(maxWidth: 240),
-                          child: Text(
-                            row.name,
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                          ),
+                          child: _productName(context, row),
                         ),
                       ),
                       DataCell(Text(row.sku)),
@@ -439,6 +488,17 @@ class _OwnerProductsState extends State<OwnerProducts> {
 
   @override
   Widget build(BuildContext context) {
+    if ((_detailId, widget.reader) case (
+      final id?,
+      final OwnerProductDetailReader reader,
+    )) {
+      return OwnerProductDetailPanel(
+        key: ValueKey(id),
+        id: id,
+        reader: reader,
+        close: _closeDetails,
+      );
+    }
     final page = _page;
     final loading = page == null && !_failed;
     return Column(

@@ -1,0 +1,284 @@
+import 'dart:async';
+
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:pos_backoffice/auth/owner_app.dart';
+import 'package:pos_backoffice/auth/owner_gateway.dart';
+import 'package:pos_backoffice/products/owner_product_catalog.dart';
+import 'package:pos_backoffice/products/owner_product_detail.dart';
+
+const _business = OwnerBusiness('tenant-fixture', 'Fixture business');
+const _original = OwnerStore(
+  (tenantId: 'tenant-fixture', storeId: 'branch-a'),
+  'Fixture business',
+  'Original branch',
+);
+const _replacement = OwnerStore(
+  (tenantId: 'tenant-fixture', storeId: 'branch-b'),
+  'Fixture business',
+  'Replacement branch',
+);
+const _heading = 'ລາຍລະອຽດສິນຄ້າ';
+const _back = 'ກັບຫາລາຍການ';
+
+ProductSettings _detail(String name, {int groups = 1}) => ProductSettings(
+  id: 'curry',
+  name: name,
+  sku: 'fixture-curry',
+  barcode: '010409',
+  categoryId: 'prepared-food',
+  basePriceLak: 25000,
+  hasImage: true,
+  modifierGroupIds: [for (var i = 1; i <= groups; i++) 'modifier-$i'],
+  archived: true,
+  version: 7,
+  branch: const BranchProductSettings(
+    version: 2,
+    available: false,
+    priceOverrideLak: 0,
+  ),
+);
+
+class _Gateway extends Fake
+    implements OwnerGateway, OwnerProductReader, OwnerProductDetailReader {
+  StoreRef selected = _original.id;
+  final productReads = <String>[];
+  final groupReads = <String>[];
+  Future<ProductSettings> Function(String)? response;
+
+  @override
+  bool get signOutPending => false;
+
+  @override
+  Future<OwnerIdentity> identity() async =>
+      OwnerIdentity('fixture-owner', selected);
+
+  @override
+  Future<OwnerBusinessPage> businesses({String? after}) async =>
+      const OwnerBusinessPage([_business], null);
+
+  @override
+  Future<OwnerStorePage> stores(
+    OwnerBusiness business, {
+    String? after,
+  }) async => const OwnerStorePage([_original, _replacement], null);
+
+  @override
+  Future<OwnerIdentity> selectStore(StoreRef store) async {
+    selected = store;
+    return identity();
+  }
+
+  @override
+  Future<ProductPage> readProducts(ProductQuery query) async =>
+      const ProductPage([
+        ProductRow(
+          id: 'curry',
+          name: 'Fixture curry',
+          sku: 'fixture-curry',
+          category: 'prepared-food',
+          effectivePrice: 0,
+          archived: true,
+          available: false,
+        ),
+        ProductRow(
+          id: 'noodles',
+          name: 'Fixture noodles',
+          sku: 'fixture-noodles',
+          category: 'prepared-food',
+          effectivePrice: 10000,
+          archived: false,
+          available: true,
+        ),
+      ], null);
+
+  @override
+  Future<ProductCategoryPage> readProductCategories({String? after}) async =>
+      const ProductCategoryPage([
+        ProductCategory('prepared-food', 'Prepared food'),
+      ], null);
+
+  @override
+  Future<ProductSettings> readProductDetail(String id) async {
+    productReads.add(id);
+    if (response case final load?) return load(id);
+    return _detail('Fixture details');
+  }
+
+  @override
+  Future<String> readProductCategoryName(String id) async => 'Prepared food';
+
+  @override
+  Future<String> readModifierGroupName(String id) async {
+    groupReads.add(id);
+    return 'Group $id';
+  }
+}
+
+Future<void> _desktop(WidgetTester tester, _Gateway gateway) async {
+  tester.view.physicalSize = const Size(1280, 950);
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.resetPhysicalSize);
+  addTearDown(tester.view.resetDevicePixelRatio);
+  await tester.pumpWidget(OwnerApp(gateway: gateway));
+  await tester.pumpAndSettle();
+}
+
+void main() {
+  testWidgets(
+    'product name opens the read-only detail with independent prices and statuses',
+    (tester) async {
+      final gateway = _Gateway()
+        ..response = (_) async => _detail('Fixture details', groups: 7);
+      await _desktop(tester, gateway);
+
+      await tester.tap(find.widgetWithText(TextButton, 'Fixture curry'));
+      await tester.pumpAndSettle();
+
+      expect(gateway.productReads, ['curry']);
+      expect(find.text(_heading), findsOneWidget);
+      for (final value in [
+        'Fixture details',
+        'fixture-curry',
+        '010409',
+        'Prepared food',
+        '25.000 ₭',
+        '0 ₭',
+        'ມີຮູບແນບ',
+        'ເກັບໄວ້',
+        'ໝົດ',
+        '7',
+        '2',
+        'Group modifier-1',
+      ]) {
+        expect(find.text(value), findsOneWidget);
+      }
+      expect(find.text('ບັນທຶກ'), findsNothing);
+      expect(gateway.groupReads, List.generate(6, (i) => 'modifier-${i + 1}'));
+      await tester.tap(find.text('ເບິ່ງເພີ່ມ'));
+      await tester.pumpAndSettle();
+      expect(gateway.groupReads.last, 'modifier-7');
+      expect(find.text('Group modifier-7'), findsOneWidget);
+
+      await tester.tap(find.text(_back));
+      await tester.pumpAndSettle();
+      expect(find.text(_heading), findsNothing);
+      expect(find.text('Fixture curry'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'closing a detail ignores its pending result before opening another product',
+    (tester) async {
+      final pending = Completer<ProductSettings>();
+      final gateway = _Gateway()
+        ..response = (id) async =>
+            id == 'curry' ? pending.future : _detail('Other detail');
+      await _desktop(tester, gateway);
+
+      await tester.tap(find.widgetWithText(TextButton, 'Fixture curry'));
+      await tester.pump();
+      expect(find.byType(LinearProgressIndicator), findsOneWidget);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(TextButton, 'Fixture noodles'));
+      await tester.pumpAndSettle();
+
+      pending.complete(_detail('Late curry details'));
+      await tester.pumpAndSettle();
+      expect(gateway.productReads, ['curry', 'noodles']);
+      expect(find.text('Late curry details'), findsNothing);
+      expect(find.text('Other detail'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'a branch switch discards pending detail even for the same product ID',
+    (tester) async {
+      final pending = Completer<ProductSettings>();
+      final gateway = _Gateway();
+      gateway.response = (_) async => gateway.selected == _original.id
+          ? pending.future
+          : _detail('Replacement detail');
+      await _desktop(tester, gateway);
+
+      await tester.tap(find.widgetWithText(TextButton, 'Fixture curry'));
+      await tester.pump();
+      await tester.tap(find.text('ປ່ຽນສາຂາ'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(_business.name));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(_replacement.storeName));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.widgetWithText(TextButton, 'Fixture curry'));
+      await tester.pumpAndSettle();
+      pending.complete(_detail('Obsolete branch detail'));
+      await tester.pumpAndSettle();
+      expect(gateway.productReads, ['curry', 'curry']);
+      expect(find.text('Replacement detail'), findsOneWidget);
+      expect(find.text('Obsolete branch detail'), findsNothing);
+    },
+  );
+
+  testWidgets(
+    'detail load error can be retried without leaving the selected branch',
+    (tester) async {
+      final gateway = _Gateway();
+      gateway.response = (_) async {
+        if (gateway.productReads.length == 1) {
+          throw const OwnerAuthFailure(OwnerAuthIssue.unavailable);
+        }
+        return _detail('Recovered details');
+      };
+      await _desktop(tester, gateway);
+      await tester.tap(find.widgetWithText(TextButton, 'Fixture curry'));
+      await tester.pumpAndSettle();
+      expect(find.text('ໂຫຼດບໍ່ສຳເລັດ'), findsOneWidget);
+      await tester.tap(find.text('ລອງໃໝ່'));
+      await tester.pumpAndSettle();
+      expect(gateway.selected, _original.id);
+      expect(gateway.productReads, ['curry', 'curry']);
+      expect(find.text('Recovered details'), findsOneWidget);
+    },
+  );
+  testWidgets('narrow Owner catalog opens a readable detail at 200% text', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    final gateway = _Gateway();
+    await tester.pumpWidget(OwnerApp(gateway: gateway));
+    await tester.pumpAndSettle();
+
+    final action = find.widgetWithText(TextButton, 'Fixture curry');
+    final viewport = find
+        .descendant(
+          of: find.byType(ListView),
+          matching: find.byType(Scrollable),
+        )
+        .first;
+    await tester.scrollUntilVisible(
+      action.hitTestable(),
+      200,
+      scrollable: viewport,
+    );
+    await tester.tap(action);
+    await tester.pumpAndSettle();
+
+    await tester.scrollUntilVisible(
+      find.text('25.000 ₭').hitTestable(),
+      200,
+      scrollable: viewport,
+    );
+    expect(find.text(_heading), findsOneWidget);
+    expect(find.text('Fixture details'), findsOneWidget);
+    expect(find.text('25.000 ₭'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+}
