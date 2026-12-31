@@ -1,0 +1,7 @@
+# Integrated B02–B04 compiled browser rehearsal
+
+Test-only follow-up to PR92 exact `7fe2f97e846fdaecaeafc6969d4e3a374ce6c401` / `0e306ea476e9c454a1a12c11ea169a21c375b691`. Foundation 52944951281 passed 4/4 including clean analyzers, 30 design/5 mobile/65 Back Office tests, Android and Web builds and iOS simulator job. Prior exact PR87 `53eb927825897c695be995527204d69e62e3350f` compiled browser 52920920825 passed real disposable PostgreSQL availability, branch-price/reset and product/category/modifier reads. Its test harness and workflow are reused unchanged except the ordinary catalog browser interactions described here.
+
+After the existing confirmed B02 availability and B03 reference read, use the visible B03 product name and base-price fields, review locally, verify actual synthetic product remains unchanged and no mutating request, then return to baseline. Run the prior confirmed B02 branch-price override/reset and the B04 read-only navigation, then reopen the same B03 draft, review retained name/whole-LAK amount, and verify both synthetic product records remain unchanged from their expected post-B02 snapshots. No connected draft writer, backend, API contract, real business data or production changes. B04 category/modifier draft components still not connected to the runtime navigation.
+
+Node and Python syntax, workflow YAML parse and diff checks locally; hosted browser and combined CI NOT_RUN at publication, physical device and release gates remain NOT_RUN.

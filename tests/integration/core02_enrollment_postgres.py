@@ -153,6 +153,8 @@ def main():
     if args.browser:
         with tempfile.TemporaryDirectory(prefix="core02-browser-") as temporary:
             env["CORE02_BROWSER_TEMP"] = temporary
+            if os.environ.get("POS_TEST_OWNER_WEB_DIST"):
+                env["CORE02_CATALOG_DSN"] = dsn(core.APP, core.PASSWORD, core.UPGRADE)
             print(core.run(
                 [
                     "cargo", "test", "--manifest-path", str(core.ROOT / "server/Cargo.toml"),
