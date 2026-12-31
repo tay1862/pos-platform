@@ -41,7 +41,8 @@ final class _BrowserOwnerGateway
         OwnerBulkBranchPriceWriter,
         OwnerProductDetailReader,
         OwnerProductRouteReader,
-        OwnerCatalogConfigurationReader {
+        OwnerCatalogConfigurationReader,
+        OwnerModifierGroupDetailReader {
   static const _signOutIntent = 'pos.owner.sign-out-pending.v1';
 
   @override
@@ -203,6 +204,10 @@ final class _BrowserOwnerGateway
   }) =>
       OwnerCatalogConfiguration(_request)
           .readCatalogConfiguration(kind, after: after, limit: limit);
+
+  @override
+  Future<ModifierGroupSettings> readModifierGroupDetails(String id) =>
+      OwnerCatalogConfiguration(_request).readModifierGroupDetails(id);
 
   Future<Map<String, Object?>> _request(
     String path, {

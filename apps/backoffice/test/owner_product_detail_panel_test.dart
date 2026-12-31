@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pos_backoffice/auth/owner_app.dart';
 import 'package:pos_backoffice/auth/owner_gateway.dart';
+import 'package:pos_backoffice/catalog/owner_catalog_configuration.dart';
 import 'package:pos_backoffice/products/owner_product_catalog.dart';
 import 'package:pos_backoffice/products/owner_product_detail.dart';
 import 'package:pos_backoffice/products/owner_product_route.dart';
@@ -132,6 +133,32 @@ class _Gateway extends Fake
   }
 }
 
+class _ModifierGateway extends _Gateway
+    implements OwnerModifierGroupDetailReader {
+  final detailReads = <String>[];
+  Future<ModifierGroupSettings> Function(String)? detailResponse;
+
+  @override
+  Future<ModifierGroupSettings> readModifierGroupDetails(String id) async {
+    detailReads.add(id);
+    if (detailResponse case final read?) return read(id);
+    return _modifierDetails(id);
+  }
+}
+
+ModifierGroupSettings _modifierDetails(String id) => ModifierGroupSettings(
+  id,
+  'Current $id',
+  3,
+  minSelect: 0,
+  maxSelect: 2,
+  options: const [
+    ModifierOptionSettings('a', 'Free fixture option', 0, true),
+    ModifierOptionSettings('b', 'Retired fixture option', -2000, false),
+    ModifierOptionSettings('c', 'Extra fixture option', 5000, true),
+  ],
+);
+
 class _RouteGateway extends _Gateway implements OwnerProductRouteReader {
   final routeReads = <(String, String)>[];
 
@@ -204,6 +231,81 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text(_heading), findsNothing);
       expect(find.text('Fixture curry'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'assigned modifier details read on demand, retry independently, and close safely',
+    (tester) async {
+      final pending = Completer<ModifierGroupSettings>();
+      final gateway = _ModifierGateway()
+        ..response = (_) async => _detail('Fixture details', groups: 2);
+      gateway.detailResponse = (id) async {
+        if (id == 'modifier-1' && gateway.detailReads.length == 1) {
+          throw const OwnerAuthFailure(OwnerAuthIssue.unavailable);
+        }
+        if (id == 'modifier-2') return pending.future;
+        return _modifierDetails(id);
+      };
+      await _desktop(tester, gateway);
+      await tester.tap(find.widgetWithText(TextButton, 'Fixture curry'));
+      await tester.pumpAndSettle();
+      expect(gateway.groupReads, ['modifier-1', 'modifier-2']);
+      expect(gateway.detailReads, isEmpty);
+      Future<void> tap(Finder target) async {
+        await tester.ensureVisible(target);
+        await tester.pumpAndSettle();
+        await tester.tap(target);
+        await tester.pumpAndSettle();
+      }
+
+      await tap(
+        find.byKey(const ValueKey(('view-product-modifier', 'modifier-1'))),
+      );
+      expect(gateway.detailReads, ['modifier-1']);
+      expect(find.text('Group modifier-2'), findsOneWidget);
+      expect(find.text('ລອງໃໝ່'), findsOneWidget);
+      await tap(find.text('ລອງໃໝ່'));
+      for (final label in [
+        'ຊື່ປັດຈຸບັນ: Current modifier-1',
+        'ເລືອກ 0–2',
+        'ສະບັບ: 3',
+        'Free fixture option',
+        'Retired fixture option',
+        '-2.000 ₭',
+        'Extra fixture option',
+        '5.000 ₭',
+        'ບໍ່ໃຊ້ງານ',
+      ]) {
+        expect(find.text(label), findsWidgets);
+      }
+      expect(gateway.detailReads, ['modifier-1', 'modifier-1']);
+      expect(gateway.productReads, ['curry']);
+      final viewSecond = find.byKey(
+        const ValueKey(('view-product-modifier', 'modifier-2')),
+      );
+      await tester.ensureVisible(viewSecond);
+      await tester.pumpAndSettle();
+      await tester.tap(viewSecond);
+      await tester.pump();
+      expect(gateway.detailReads, ['modifier-1', 'modifier-1', 'modifier-2']);
+      final closeSecond = find.byKey(
+        const ValueKey(('close-product-modifier', 'modifier-2')),
+      );
+      await tester.ensureVisible(closeSecond);
+      await tester.pump();
+      await tester.tap(closeSecond);
+      await tester.pump();
+      pending.complete(_modifierDetails('modifier-2'));
+      await tester.pumpAndSettle();
+      expect(find.text('ຊື່ປັດຈຸບັນ: Current modifier-2'), findsNothing);
+      expect(find.text('ຊື່ປັດຈຸບັນ: Current modifier-1'), findsOneWidget);
+      await tap(
+        find.byKey(const ValueKey(('close-product-modifier', 'modifier-1'))),
+      );
+      expect(find.text('Retired fixture option'), findsNothing);
+      expect(find.text('Group modifier-1'), findsOneWidget);
+      expect(tester.takeException(), isNull);
     },
   );
 

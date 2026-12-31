@@ -412,6 +412,31 @@ try {
     console.log('PASS compiled B03 current branch routing inspection on demand without writes');
     await captureOwnerWebDiagnostic();
 
+    // Read the current assigned group without altering the product or group.
+    const beforeDetailGroup = await api(`/v1/modifier-groups/${modifier}`, 200);
+    const modifierDetailStart = events.length;
+    await clickVisibleSemantics('ເບິ່ງລາຍລະອຽດຕົວເລືອກ', 'button');
+    await poll(() => events.slice(modifierDetailStart).some(event => event.path === `/v1/modifier-groups/${modifier}` && event.method === 'GET' && event.status === 200),
+      'B03 did not read the current assigned modifier group on demand', 400);
+    await poll(async () => {
+      const tree = await cdp('Accessibility.getFullAXTree');
+      const names = tree.nodes.filter(node => !node.ignored).map(node => node.name?.value || '');
+      return ['ການຕັ້ງຄ່າກຸ່ມປັດຈຸບັນ','ຊື່ປັດຈຸບັນ: Browser Fixture Modifier','ເລືອກ 0–1','ສະບັບ: 1','Fixture extra option','3.500 ₭','Fixture retired option','-2.000 ₭','ບໍ່ໃຊ້ງານ']
+        .every(label => names.some(name => name.includes(label)));
+    }, 'B03 did not show current assigned group selection limits, options and signed prices', 400);
+    assert.deepEqual(await api(`/v1/modifier-groups/${modifier}`, 200), beforeDetailGroup);
+    assert.deepEqual(await api(`/v1/products/${first}`, 200), afterFirst);
+    assert(!events.slice(modifierDetailStart).some(event => ['POST','PATCH','PUT','DELETE'].includes(event.method)),
+      'Current assigned modifier inspection made a mutating request');
+    await captureOwnerWebDiagnostic();
+    await clickVisibleSemantics('ປິດລາຍລະອຽດຕົວເລືອກ', 'button');
+    await poll(async () => {
+      const tree = await cdp('Accessibility.getFullAXTree');
+      return !tree.nodes.some(node => !node.ignored && node.name?.value === 'Fixture retired option');
+    }, 'B03 modifier options remained visible after closing', 400);
+    await delay(100);
+    console.log('PASS compiled B03 current assigned modifier details from real GET, selection limits, signed option values and inactive status, unchanged product and group/no writes');
+
     // B03 local-only editing uses the visible text fields and ordinary review controls.
     const draftStart = events.length;
     const draftLabel = 'Synthetic local draft A';
