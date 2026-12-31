@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { createHash, randomUUID, X509Certificate } from 'node:crypto';
 import { once } from 'node:events';
-import { readFileSync, createReadStream, statSync } from 'node:fs';
+import { readFileSync, createReadStream, statSync, mkdirSync, writeFileSync } from 'node:fs';
 import { readFile as read } from 'node:fs/promises';
 import { request } from 'node:http';
 import { createServer } from 'node:https';
@@ -132,8 +132,42 @@ async function visit(url) {
   }, 'Browser did not reach the local HTTPS origin');
 }
 
+async function enableOwnerWebAccessibility() {
+  await cdp('Accessibility.enable');
+  // Flutter's explicit accessibility control is a 1px element at (-1,-1),
+  // so dispatching a pointer at its center never reaches the page viewport.
+  // Activate only this accessibility opt-in via its own DOM click handler.
+  await poll(async () => await evaluate(`(() => {
+    function find(root) {
+      const direct = root.querySelector('flt-semantics-placeholder');
+      if (direct) return direct;
+      for (const element of root.querySelectorAll('*')) {
+        if (element.shadowRoot) {
+          const nested = find(element.shadowRoot);
+          if (nested) return nested;
+        }
+      }
+      return null;
+    }
+    const placeholder = find(document);
+    if (placeholder) { placeholder.click(); return true; }
+    return Boolean(document.querySelector('flt-semantics'));
+  })()`), 'Flutter accessibility opt-in not found', 400);
+}
+
 async function clickVisibleSemantics(label) {
   const point = await poll(async () => {
+    try {
+      const tree = await cdp('Accessibility.getFullAXTree');
+      const node = tree.nodes.find(node => !node.ignored && node.backendDOMNodeId &&
+        (node.name?.value === label || node.name?.value?.split('\n').includes(label)));
+      if (node) {
+        await cdp('DOM.scrollIntoViewIfNeeded', {backendNodeId: node.backendDOMNodeId});
+        const model = await cdp('DOM.getBoxModel', {backendNodeId: node.backendDOMNodeId});
+        const quad = model.model.border;
+        return {x:(quad[0]+quad[4])/2,y:(quad[1]+quad[5])/2};
+      }
+    } catch { /* Semantics can be rebuilding; retry. */ }
     try {
       return await evaluate(`(() => {
         const label = ${JSON.stringify(label)};
@@ -146,9 +180,7 @@ async function clickVisibleSemantics(label) {
         }
         walk(document);
         const match = all.find(element => element.getAttribute('aria-label') === label ||
-          (element.tagName.toLowerCase().startsWith('flt-semantics') && element.textContent.trim() === label)) ||
-          all.find(element => element.tagName.toLowerCase().startsWith('flt-semantics') &&
-            (element.getAttribute('aria-label') || '').split('\\n').includes(label));
+          (element.tagName.toLowerCase().startsWith('flt-semantics') && element.textContent.trim() === label));
         if (!match) return null;
         match.scrollIntoView({block: 'nearest', inline: 'nearest'});
         const box = match.getBoundingClientRect();
@@ -158,6 +190,22 @@ async function clickVisibleSemantics(label) {
   }, `Visible Owner web control not found: ${label}`, 400);
   await cdp('Input.dispatchMouseEvent', {type:'mousePressed', x:point.x, y:point.y, button:'left', clickCount:1});
   await cdp('Input.dispatchMouseEvent', {type:'mouseReleased', x:point.x, y:point.y, button:'left', clickCount:1});
+}
+
+async function captureOwnerWebDiagnostic() {
+  const report = process.env.POS_TEST_OWNER_WEB_REPORT;
+  if (!report || !serveOwnerWeb) return;
+  try {
+    mkdirSync(report, {recursive: true});
+    const screenshot = await cdp('Page.captureScreenshot', {format:'png'});
+    writeFileSync(join(report, 'owner-web.png'), Buffer.from(screenshot.data, 'base64'));
+    const tree = await cdp('Accessibility.getFullAXTree');
+    // Names/roles only, no cookies, credentials, URLs, profile or session files.
+    const visible = tree.nodes.filter(node => !node.ignored && node.name?.value)
+      .map(node => ({role:node.role?.value, name:String(node.name.value).slice(0,160)})).slice(0,150);
+    writeFileSync(join(report, 'visible-accessibility.json'), JSON.stringify(visible,null,2));
+    console.log('Saved synthetic Owner web screenshot and visible accessibility labels');
+  } catch (error) { console.log('Owner web diagnostic unavailable:', String(error)); }
 }
 
 async function api(path, expected, payload) {
@@ -251,13 +299,14 @@ try {
       'Compiled Owner web did not retrieve businesses from the real API', 600);
     // The following interactions are normal accessible controls in the compiled UI.
     // No direct session or scope manipulation is performed.
-    await clickVisibleSemantics('Enable accessibility');
+    await enableOwnerWebAccessibility();
     await clickVisibleSemantics('Synthetic Browser Business');
     await poll(() => events.slice(start).some(event => {
       const url = new URL(event.path, origin);
       return url.pathname === '/v1/stores' && url.searchParams.get('tenant_id') === fixture.tenant_id && event.status === 200;
     }), 'Compiled Owner web did not retrieve the selected business branches', 400);
-    await clickVisibleSemantics('Synthetic Browser Branch');
+    // The actual Flutter ListTile accessible name combines title and subtitle.
+    await clickVisibleSemantics('Synthetic Browser Branch Synthetic Browser Business');
     await poll(() => events.slice(start).some(event => event.path === '/v1/auth/select-store' && event.status === 200),
       'Compiled Owner web did not submit the selected branch', 400);
     const selected = await api('/v1/me', 200);
@@ -265,6 +314,7 @@ try {
     assert.equal(selected.tenant_id, fixture.tenant_id);
     assert.equal(selected.store_id, fixture.store_id);
     console.log('PASS compiled Owner web selected real synthetic business and branch through the current API');
+    await captureOwnerWebDiagnostic();
     serveOwnerWeb = false;
   }
 
@@ -285,6 +335,7 @@ try {
   clientAddress = '198.51.100.32';
   assert.equal((await api('/v1/auth/login', 200, { email, password })).status, 'mfa_required');
 } finally {
+  if (serveOwnerWeb) await captureOwnerWebDiagnostic();
   socket?.close();
   if (browser.exitCode === null) browser.kill();
   proxy.closeAllConnections();
