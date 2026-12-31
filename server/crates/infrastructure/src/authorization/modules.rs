@@ -2,6 +2,7 @@
 use pos_application::{
     authentication::{AuthError, Result},
     authorization::{Capability, Decision, Role},
+    entitlements::{CatalogBaselineState, V1Module},
 };
 use serde::Serialize;
 use serde_json::Value;
@@ -19,6 +20,15 @@ pub struct ModuleEntitlement {
 pub struct ModulePage {
     pub items: Vec<ModuleEntitlement>,
     pub next_after: Option<String>,
+}
+
+#[derive(Serialize)]
+pub struct CatalogPolicyView {
+    pub state: CatalogBaselineState,
+    pub new_configuration_allowed: bool,
+    pub availability_requires_catalog_entitlement: bool,
+    pub media_requires_recent_mfa: bool,
+    pub exact_replay_requires_current_authority: bool,
 }
 
 fn valid_key(key: &str) -> bool {
@@ -75,5 +85,44 @@ impl StoreAuthorization<'_> {
             None
         };
         Ok(ModulePage { items, next_after })
+    }
+    /// Single bounded metadata-to-policy projection shared by the actual
+    /// prospective configuration gate and the Owner's read-only UI hint.
+    pub(super) async fn catalog_baseline_state(&mut self) -> Result<CatalogBaselineState> {
+        let row: Option<(bool, bool)> = sqlx::query_as(
+            "SELECT enabled, limits='{}'::jsonb FROM pos.tenant_modules
+              WHERE tenant_id=$1 AND module_key=$2",
+        )
+        .bind(self.actor.tenant_id)
+        .bind(V1Module::Catalog.key())
+        .fetch_optional(self.tx.as_mut())
+        .await
+        .map_err(unavailable)?;
+        Ok(CatalogBaselineState::from_metadata(row))
+    }
+
+    pub async fn catalog_policy(&mut self) -> Result<CatalogPolicyView> {
+        if self.actor.role != Role::Owner
+            || self
+                .check(Capability::ModuleManage, Target::Store, None)
+                .await?
+                != Decision::Allowed
+            || self
+                .check(Capability::CatalogWrite, Target::Store, None)
+                .await?
+                != Decision::Allowed
+        {
+            return Err(AuthError::Forbidden);
+        }
+        let state = self.catalog_baseline_state().await?;
+        // Hint is not an authorization token; every prospective write and
+        // historical replay still checks current authority independently.
+        Ok(CatalogPolicyView {
+            state,
+            new_configuration_allowed: state.permits_new_configuration(),
+            availability_requires_catalog_entitlement: false,
+            media_requires_recent_mfa: true,
+            exact_replay_requires_current_authority: true,
+        })
     }
 }

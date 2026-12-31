@@ -43,6 +43,32 @@ impl V1Module {
     }
 }
 
+/// Result of reviewing the V1 CATALOG row. This does not grant a role or
+/// authority and must not be extrapolated to other V1 modules.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum CatalogBaselineState {
+    Ready,
+    Missing,
+    Disabled,
+    UnreviewedLimits,
+}
+
+impl CatalogBaselineState {
+    pub const fn from_metadata(row: Option<(bool, bool)>) -> Self {
+        match row {
+            None => Self::Missing,
+            Some((false, _)) => Self::Disabled,
+            Some((true, false)) => Self::UnreviewedLimits,
+            Some((true, true)) => Self::Ready,
+        }
+    }
+
+    pub const fn permits_new_configuration(self) -> bool {
+        matches!(self, Self::Ready)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -55,6 +81,24 @@ mod tests {
         }
         for unknown in ["INVENTORY", "LOYALTY", "PREMIUM", "catalog", ""] {
             assert_eq!(V1Module::from_key(unknown), None);
+        }
+    }
+    #[test]
+    fn catalog_policy_distinguishes_missing_disabled_and_unreviewed_limits() {
+        for (row, state, allowed) in [
+            (None, CatalogBaselineState::Missing, false),
+            (Some((false, false)), CatalogBaselineState::Disabled, false),
+            (Some((false, true)), CatalogBaselineState::Disabled, false),
+            (
+                Some((true, false)),
+                CatalogBaselineState::UnreviewedLimits,
+                false,
+            ),
+            (Some((true, true)), CatalogBaselineState::Ready, true),
+        ] {
+            let actual = CatalogBaselineState::from_metadata(row);
+            assert_eq!(actual, state);
+            assert_eq!(actual.permits_new_configuration(), allowed);
         }
     }
 }
