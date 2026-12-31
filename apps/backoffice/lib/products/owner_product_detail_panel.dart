@@ -3,7 +3,9 @@ import 'package:material_ui/material_ui.dart';
 import 'package:pos_design_system/pos_design_system.dart';
 import 'package:pos_localization/pos_localization.dart';
 
+import '../catalog/owner_catalog_configuration.dart';
 import 'owner_product_detail.dart';
+import 'owner_product_modifier_panel.dart';
 import 'owner_product_route.dart';
 import 'owner_product_route_panel.dart';
 
@@ -242,11 +244,24 @@ class _OwnerProductDetailPanelState extends State<OwnerProductDetailPanel> {
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
               for (final id in groupIds.take(_modifierLimit))
-                _ProductReferenceName(
-                  key: ValueKey(('modifier', id)),
-                  id: id,
-                  read: widget.reader.readModifierGroupName,
-                ),
+                if (widget.reader
+                    case final OwnerModifierGroupDetailReader reader)
+                  OwnerProductModifierPanel(
+                    key: ValueKey((product.id, 'modifier-detail', id)),
+                    id: id,
+                    reader: reader,
+                    name: _ProductReferenceName(
+                      key: ValueKey(('modifier', id)),
+                      id: id,
+                      read: widget.reader.readModifierGroupName,
+                    ),
+                  )
+                else
+                  _ProductReferenceName(
+                    key: ValueKey(('modifier', id)),
+                    id: id,
+                    read: widget.reader.readModifierGroupName,
+                  ),
               if (groupIds.length > _modifierLimit)
                 PosButton(
                   context.tr('ເບິ່ງເພີ່ມ', 'Show more', 'ดูเพิ่มเติม'),

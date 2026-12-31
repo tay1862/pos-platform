@@ -116,6 +116,88 @@ Future<void> _open(WidgetTester tester, _Gateway gateway) async {
 
 void main() {
   test(
+    'modifier group detail shares strict ordered signed-option decoding',
+    () async {
+      final calls = <String>[];
+      final row = <String, Object?>{
+        'id': 'group-a',
+        'name': 'Current extras',
+        'version': 3,
+        'min_select': 0,
+        'max_select': 2,
+        'options': [
+          {
+            'id': 'option-a',
+            'name': 'Free',
+            'price_delta_lak': 0,
+            'active': true,
+          },
+          {
+            'id': 'option-b',
+            'name': 'Retired',
+            'price_delta_lak': -2000,
+            'active': false,
+          },
+          {
+            'id': 'option-c',
+            'name': 'Extra',
+            'price_delta_lak': 5000,
+            'active': true,
+          },
+        ],
+      };
+      final adapter = OwnerCatalogConfiguration((path) async {
+        calls.add(path);
+        return row;
+      });
+      final result = await adapter.readModifierGroupDetails('group-a');
+      expect(calls, ['/v1/modifier-groups/group-a']);
+      expect(
+        (
+          result.id,
+          result.name,
+          result.version,
+          result.minSelect,
+          result.maxSelect,
+        ),
+        ('group-a', 'Current extras', 3, 0, 2),
+      );
+      expect(result.options.map((o) => (o.id, o.priceDeltaLak, o.active)), [
+        ('option-a', 0, true),
+        ('option-b', -2000, false),
+        ('option-c', 5000, true),
+      ]);
+      for (final patch in <Map<String, Object?>>[
+        {'id': 'different'},
+        {'min_select': 3, 'max_select': 2},
+        {
+          'options': [
+            {'id': 'same', 'name': 'A', 'price_delta_lak': 0, 'active': true},
+            {'id': 'same', 'name': 'B', 'price_delta_lak': 0, 'active': true},
+          ],
+        },
+        {
+          'options': [
+            {
+              'id': 'a',
+              'name': 'A',
+              'price_delta_lak': 9007199254740992,
+              'active': true,
+            },
+          ],
+          'max_select': 1,
+        },
+      ]) {
+        final bad = OwnerCatalogConfiguration((_) async => {...row, ...patch});
+        await expectLater(
+          bad.readModifierGroupDetails('group-a'),
+          throwsA(isA<OwnerAuthFailure>()),
+        );
+      }
+    },
+  );
+
+  test(
     'typed category and signed modifier option reads use bounded cursor URLs',
     () async {
       final paths = <String>[];

@@ -59,8 +59,12 @@ abstract interface class OwnerCatalogConfigurationReader {
   });
 }
 
+abstract interface class OwnerModifierGroupDetailReader {
+  Future<ModifierGroupSettings> readModifierGroupDetails(String id);
+}
+
 final class OwnerCatalogConfiguration
-    implements OwnerCatalogConfigurationReader {
+    implements OwnerCatalogConfigurationReader, OwnerModifierGroupDetailReader {
   const OwnerCatalogConfiguration(this.read);
 
   final Future<Map<String, Object?>> Function(String path) read;
@@ -114,40 +118,62 @@ final class OwnerCatalogConfiguration
             ),
           );
         case CatalogConfigurationKind.modifiers:
-          final min = _integer(row['min_select'], max: 2147483647);
-          final max = _integer(row['max_select'], min: min, max: 2147483647);
-          final options = row['options'];
-          if (options is! List<Object?> || max > options.length) throw _invalid;
-          final optionIds = <String>{};
-          final decoded = <ModifierOptionSettings>[];
-          for (final value in options) {
-            final option = _object(value);
-            final optionId = _text(option['id']);
-            if (!optionIds.add(optionId)) throw _invalid;
-            decoded.add(
-              ModifierOptionSettings(
-                optionId,
-                _text(option['name']),
-                _integer(option['price_delta_lak'], min: -9007199254740991),
-                _flag(option['active']),
-              ),
-            );
-          }
-          items.add(
-            ModifierGroupSettings(
-              id,
-              name,
-              version,
-              minSelect: min,
-              maxSelect: max,
-              options: List.unmodifiable(decoded),
-            ),
-          );
+          items.add(_modifierGroup(row, id, name, version));
       }
     }
     final next = result['next'] == null ? null : _text(result['next']);
     if (next != null && (items.isEmpty || next == after)) throw _invalid;
     return CatalogConfigurationPage(List.unmodifiable(items), next);
+  }
+
+  @override
+  Future<ModifierGroupSettings> readModifierGroupDetails(String id) async {
+    final row = await read(
+      Uri(pathSegments: ['', 'v1', 'modifier-groups', id]).toString(),
+    );
+    if (row['id'] != id) throw _invalid;
+    return _modifierGroup(
+      row,
+      id,
+      _text(row['name']),
+      _integer(row['version'], min: 1),
+    );
+  }
+
+  // The list and detail paths use the same server record and validation.
+  static ModifierGroupSettings _modifierGroup(
+    Map<String, Object?> row,
+    String id,
+    String name,
+    int version,
+  ) {
+    final min = _integer(row['min_select'], max: 2147483647);
+    final max = _integer(row['max_select'], min: min, max: 2147483647);
+    final options = row['options'];
+    if (options is! List<Object?> || max > options.length) throw _invalid;
+    final optionIds = <String>{};
+    final decoded = <ModifierOptionSettings>[];
+    for (final value in options) {
+      final option = _object(value);
+      final optionId = _text(option['id']);
+      if (!optionIds.add(optionId)) throw _invalid;
+      decoded.add(
+        ModifierOptionSettings(
+          optionId,
+          _text(option['name']),
+          _integer(option['price_delta_lak'], min: -9007199254740991),
+          _flag(option['active']),
+        ),
+      );
+    }
+    return ModifierGroupSettings(
+      id,
+      name,
+      version,
+      minSelect: min,
+      maxSelect: max,
+      options: List.unmodifiable(decoded),
+    );
   }
 
   static const _invalid = OwnerAuthFailure(OwnerAuthIssue.unavailable);
