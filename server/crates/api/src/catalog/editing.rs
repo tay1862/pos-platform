@@ -14,7 +14,7 @@ use pos_application::{
     authentication::AuthError,
     catalog::editing::{
         AvailabilityInput, BranchPrice, BulkProductUpdate, CatalogChange, CategoryInput,
-        ModifierGroupInput, ProductInput, RouteInput, RouteTarget, TaxInput,
+        ModifierGroupInput, ProductInput, ProductListQuery, RouteInput, RouteTarget, TaxInput,
     },
 };
 use pos_infrastructure::authorization::catalog::inspection::CatalogResource;
@@ -36,7 +36,7 @@ pub(super) fn routes() -> Router<Routes> {
         )
         .route(
             "/v1/products",
-            get(list::<ProductInput>).post(create::<ProductInput>),
+            get(list_products).post(create::<ProductInput>),
         )
         .route("/v1/products/bulk-update", post(bulk_update))
         .route(
@@ -150,6 +150,19 @@ async fn list<T: ManagedDraft>(
     let result = scope
         .catalog_resources(T::RESOURCE, query.after, query.limit.unwrap_or(25))
         .await?;
+    scope.commit().await?;
+    Ok(success(StatusCode::OK, Uuid::new_v4(), result))
+}
+
+async fn list_products(
+    State(state): State<Routes>,
+    headers: HeaderMap,
+    query: Result<Query<ProductListQuery>, QueryRejection>,
+) -> Result<Response, Failure> {
+    let actor = state.read_actor(&headers).await?;
+    let Query(query) = query.map_err(|_| AuthError::InvalidRequest)?;
+    let mut scope = state.auth.begin(actor).await?;
+    let result = scope.catalog_product_page(&query).await?;
     scope.commit().await?;
     Ok(success(StatusCode::OK, Uuid::new_v4(), result))
 }
