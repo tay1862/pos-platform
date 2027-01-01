@@ -407,6 +407,70 @@ try {
         !tree.nodes.some(node => !node.ignored && node.name?.value === fixtureRegister.name);
     }, 'B07 register inventory did not close', 400);
     console.log('PASS compiled B07 selected branch register inventory actual GET and refresh, unchanged record, no writes');
+
+    // B05 uses the existing API and real disposable branch. Set up two station
+    // rows outside the UI observation interval, before recording inventory reads.
+    const stationsPath = '/v1/stations';
+    assert(!events.slice(start).some(event => event.path === stationsPath),
+      'B05 inventory loaded before it was opened');
+    const emptyStart = events.length;
+    await clickVisibleSemantics('ລາຍການສະຖານີ', 'button');
+    await poll(() => events.slice(emptyStart).some(event =>
+      event.path === stationsPath && event.method === 'GET' && event.status === 200),
+      'B05 unopened fixture branch was not read', 400);
+    await poll(async () => {
+      const tree = await cdp('Accessibility.getFullAXTree');
+      return tree.nodes.some(node => !node.ignored &&
+        String(node.name?.value ?? '').includes('ສາຂານີ້ຍັງບໍ່ມີສະຖານີທີ່ຕັ້ງໄວ້'));
+    }, 'B05 empty selected branch did not render', 400);
+    await clickVisibleSemantics('ປິດລາຍການສະຖານີ', 'button');
+    assert(!events.slice(emptyStart).some(event => ['POST','PATCH','PUT','DELETE'].includes(event.method)),
+      'B05 empty inspection made a mutation request');
+
+    const stationFixtures = [
+      {name:'Synthetic Browser Kitchen', icon_key:'kitchen', target_seconds:420, kds_enabled:true, active:true},
+      {name:'Synthetic Browser Bar', icon_key:'bar', target_seconds:90, kds_enabled:false, active:false},
+    ];
+    for (const data of stationFixtures) {
+      await api(stationsPath, 201, {command_id:randomUUID(), id:randomUUID(), data});
+    }
+    const stationBaseline = await api(stationsPath, 200);
+    assert.equal(stationBaseline.length, 2);
+    const stationsStart = events.length;
+    await clickVisibleSemantics('ລາຍການສະຖານີ', 'button');
+    await poll(() => events.slice(stationsStart).some(event =>
+      event.path === stationsPath && event.method === 'GET' && event.status === 200),
+      'B05 populated fixture branch was not read', 400);
+    await poll(async () => {
+      const tree = await cdp('Accessibility.getFullAXTree');
+      const labels = tree.nodes.filter(node => !node.ignored).map(node => node.name?.value || '');
+      return [
+        'ການຕັ້ງຄ່າສະຖານີຂອງສາຂາ · ອ່ານຢ່າງດຽວ',
+        'Synthetic Browser Kitchen', 'Synthetic Browser Bar',
+        'ສະຖານະຕັ້ງຄ່າ · ເປີດໃຊ້', 'ສະຖານະຕັ້ງຄ່າ · ປິດໃຊ້',
+        'ໄອຄອນ · kitchen', 'ໄອຄອນ · bar',
+        'ເວລາເປົ້າໝາຍ · 420 ວິນາທີ', 'ເວລາເປົ້າໝາຍ · 90 ວິນາທີ',
+        'ເປີດ KDS', 'ປິດ KDS', 'ເວີຊັນ · 1',
+      ].every(label => labels.some(name => typeof name === 'string' && name.includes(label))) &&
+        stationBaseline.every(station => !labels.some(name => typeof name === 'string' && name.includes(station.id)));
+    }, 'B05 station configuration values or private-field exclusion did not render', 400);
+    const stationsRefresh = events.length;
+    await clickVisibleSemantics('ໂຫຼດສະຖານີຄືນ', 'button');
+    await poll(() => events.slice(stationsRefresh).some(event =>
+      event.path === stationsPath && event.method === 'GET' && event.status === 200),
+      'B05 refresh did not read current stations', 400);
+    assert.deepEqual(await api(stationsPath, 200), stationBaseline);
+    assert(!events.slice(stationsStart).some(event => ['POST','PATCH','PUT','DELETE'].includes(event.method)),
+      'B05 populated inventory made a mutation request');
+    await clickVisibleSemantics('ປິດລາຍການສະຖານີ', 'button');
+    await poll(async () => {
+      const tree = await cdp('Accessibility.getFullAXTree');
+      return tree.nodes.some(node => !node.ignored && node.role?.value === 'button' &&
+        node.name?.value === 'ລາຍການສະຖານີ') &&
+        !tree.nodes.some(node => !node.ignored && String(node.name?.value ?? '').includes('Synthetic Browser Kitchen'));
+    }, 'B05 station inventory did not close', 400);
+    console.log('PASS compiled B05 branch station inventory actual empty, active/inactive GET and refresh, unchanged records, no UI writes');
+
     await cdp('Emulation.clearDeviceMetricsOverride');
 
 
