@@ -1140,18 +1140,22 @@ try {
     // Seed a page boundary only after the two-product route and catalog checks.
     // UUID order is deterministic; insert the products in reverse order.
     const cursorSearch = 'Browser Cursor Fixture';
+    const cursorAlternateCategory = randomUUID();
+    await api('/v1/categories', 201, {command_id:randomUUID(), id:cursorAlternateCategory,
+      data:{name:'Browser Cursor Alternate', sort_order:1, archived:false}});
     const cursorProducts = Array.from({length:26}, (_, index) => {
       const ordinal = String(index + 1).padStart(2, '0');
       return {
         id: '8ad1e8ac-d31f-4362-8821-0000000000' + ordinal,
         name: cursorSearch + ' ' + ordinal,
-        sku: 'browser-cursor-' + ordinal,
+        sku: 'browser-cursor-' + String(26 - index).padStart(2, '0'),
+        category_id: index === 0 || index === 25 ? cursorAlternateCategory : category,
       };
     });
     for (const product of [...cursorProducts].reverse()) {
-      const {id, name, sku} = product;
+      const {id, ...data} = product;
       await api('/v1/products', 201, {command_id:randomUUID(), id,
-        data:{name, sku, category_id:category, base_price_lak:21000, modifier_group_ids:[], archived:false}});
+        data:{...data, base_price_lak:21000, modifier_group_ids:[], archived:false}});
     }
     const cursorFixturePath = '/v1/products?' + new URLSearchParams({query:cursorSearch, limit:'100'});
     const cursorBaseline = await api(cursorFixturePath, 200);
@@ -1167,13 +1171,14 @@ try {
     'B02 cursor fixture did not restore the connected Catalog', 600);
     await enableOwnerWebAccessibility();
 
-    const cursorRequest = (from, query, after = null) => events.slice(from).some(event => {
-      const {pathname, searchParams} = new URL(event.path, origin);
-      return event.method === 'GET' && event.status === 200 && pathname === '/v1/products' &&
-        searchParams.get('query') === query && searchParams.get('limit') === '25' &&
-        searchParams.get('sort') === 'id' && searchParams.get('order') === 'asc' &&
-        searchParams.get('after') === after;
-    });
+    const cursorRequest = (from, query, after, {sort = 'id', categoryId = null} = {}) =>
+      events.slice(from).some(event => {
+        const {pathname, searchParams} = new URL(event.path, origin);
+        return event.method === 'GET' && event.status === 200 && pathname === '/v1/products' &&
+          searchParams.get('query') === query && searchParams.get('limit') === '25' &&
+          searchParams.get('sort') === sort && searchParams.get('order') === 'asc' &&
+          searchParams.get('category_id') === categoryId && searchParams.get('after') === after;
+      });
     const cursorRowsVisible = async products => {
       const tree = await cdp('Accessibility.getFullAXTree');
       const names = tree.nodes.filter(node => !node.ignored && node.role?.value === 'button')
@@ -1181,8 +1186,8 @@ try {
         .filter(name => name.startsWith(cursorSearch + ' '));
       return names.length === products.length && products.every(row => names.includes(row.name));
     };
-    const expectCursorPage = async (from, query, after, page, products) => {
-      await poll(() => cursorRequest(from, query, after),
+    const expectCursorPage = async (from, query, after, page, products, options) => {
+      await poll(() => cursorRequest(from, query, after, options),
         'B02 did not request the expected Catalog cursor for page ' + page, 400);
       await poll(async () => await draftShows(['ໜ້າ ' + page]) && await cursorRowsVisible(products),
         'B02 did not render the expected Catalog rows for page ' + page, 400);
@@ -1213,6 +1218,45 @@ try {
       'B02 connected cursor inspection made a mutation request');
     assert.deepEqual(await api(cursorFixturePath, 200), cursorBaseline);
     console.log('PASS compiled B02 filtered Catalog cursor boundary, previous page, first-page search reset, unchanged records/no UI writes');
+
+    // Reuse the same filtered catalog. SKU order reverses the UUID order,
+    // making both the rendered boundary and continuation anchor distinct.
+    const sortCategoryStart = events.length;
+    await replaceDraftText('ຊື່, SKU ຫຼື ບາໂຄດ', cursorSearch);
+    await clickVisibleSemantics('ຄົ້ນຫາ', 'button');
+    await expectCursorPage(sortCategoryStart, cursorSearch, null, 1, cursorFirst);
+    const beforeSortPage = events.length;
+    await clickVisibleSemantics('ໜ້າຕໍ່ໄປ', 'button');
+    await expectCursorPage(beforeSortPage, cursorSearch, cursorAnchor, 2, cursorSecond);
+
+    await clickVisibleSemantics('ຈັດລຽງ ລຳດັບເລີ່ມຕົ້ນ', 'button');
+    const sortChangeStart = events.length;
+    await clickVisibleSemantics('SKU', 'menuitem');
+    const skuOrder = [...cursorProducts].reverse();
+    const skuFirst = skuOrder.slice(0, 25);
+    const skuSecond = skuOrder.slice(25);
+    const skuOptions = {sort:'sku'};
+    await expectCursorPage(sortChangeStart, cursorSearch, null, 1, skuFirst, skuOptions);
+    const afterSortPage = events.length;
+    await clickVisibleSemantics('ໜ້າຕໍ່ໄປ', 'button');
+    await expectCursorPage(afterSortPage, cursorSearch, skuFirst.at(-1).id, 2, skuSecond, skuOptions);
+
+    await clickVisibleSemantics('ໝວດໝູ່ ທັງໝົດ', 'button');
+    const categoryChangeStart = events.length;
+    await clickVisibleSemantics('Browser Fixture Category', 'menuitem');
+    const filteredSkuRows = skuOrder.filter(row => row.category_id === category);
+    assert.equal(filteredSkuRows.length, 24);
+    await expectCursorPage(categoryChangeStart, cursorSearch, null, 1, filteredSkuRows,
+      {...skuOptions, categoryId:category});
+    assert(!await productResultVisible('Synthetic Product A') && !await productResultVisible('Synthetic Product B'),
+      'B02 category and search must intersect; category-only products were visible');
+    assert(!events.slice(sortCategoryStart).some(event => ['POST','PATCH','PUT','DELETE'].includes(event.method)),
+      'B02 sort and category inspection made a mutation request');
+    assert.deepEqual(await api(cursorFixturePath, 200), cursorBaseline);
+    assert.deepEqual(await api(productDetailPath, 200), restored);
+    assert.deepEqual(await api(`/v1/products/${second}`, 200), afterSecond);
+    await captureOwnerWebDiagnostic();
+    console.log('PASS compiled B02 SKU sort resets a real cursor, sorted continuation, category and search intersection, unchanged records/no UI writes');
 
     serveOwnerWeb = false;
   }
