@@ -1,5 +1,7 @@
 import 'dart:async';
 
+import 'package:flutter/rendering.dart' show RenderParagraph;
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pos_backoffice/auth/owner_app.dart';
@@ -123,6 +125,9 @@ class _OwnerGateway implements OwnerGateway {
 class _ProductGateway extends _OwnerGateway
     implements OwnerProductReader, OwnerStoreProfileReader {
   final queries = <ProductQuery>[];
+  List<ProductCategory> categories = const [
+    ProductCategory('food', 'Fixture category'),
+  ];
   Future<ProductPage> Function(ProductQuery)? response;
   final profileReads = <StoreRef>[];
   Future<String> Function(StoreRef)? profileResponse;
@@ -146,9 +151,7 @@ class _ProductGateway extends _OwnerGateway
 
   @override
   Future<ProductCategoryPage> readProductCategories({String? after}) async =>
-      const ProductCategoryPage([
-        ProductCategory('food', 'Fixture category'),
-      ], null);
+      ProductCategoryPage(categories, null);
 }
 
 ProductRow _product(String name) => ProductRow(
@@ -599,5 +602,91 @@ void main() {
     expect(find.textContaining('Late old branch name'), findsNothing);
     expect(gateway.profileReads, [_branch.id]);
     expect(find.text('New branch product'), findsOneWidget);
+  });
+
+  group('enlarged Lao Category picker', () {
+    setUpAll(() async {
+      final loader = FontLoader('packages/pos_design_system/NotoSansLao')
+        ..addFont(
+          rootBundle.load(
+            'packages/pos_design_system/assets/fonts/NotoSansLao.ttf',
+          ),
+        );
+      await loader.load();
+    });
+
+    for (final width in [320.0, 390.0]) {
+      testWidgets('wraps menu and selected category at ${width.toInt()} dp', (
+        tester,
+      ) async {
+        tester.view.physicalSize = Size(width, 844);
+        tester.view.devicePixelRatio = 1;
+        tester.platformDispatcher.textScaleFactorTestValue = 2;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+        addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+        const spicy = 'ອາຫານພື້ນເມືອງລາວ ເມນູພິເສດ ເຜັດ';
+        const mild = 'ອາຫານພື້ນເມືອງລາວ ເມນູພິເສດ ບໍ່ເຜັດ';
+        final gateway = _ProductGateway()
+          ..signedIn = true
+          ..selected = _branch.id
+          ..categories = const [
+            ProductCategory('spicy', spicy),
+            ProductCategory('mild', mild),
+          ];
+        await tester.pumpWidget(OwnerApp(gateway: gateway));
+        await tester.pumpAndSettle();
+
+        final field = find.byWidgetPredicate(
+          (widget) =>
+              widget is InputDecorator &&
+              widget.decoration.labelText == 'ໝວດໝູ່',
+        );
+        await tester.ensureVisible(field);
+        await tester.pumpAndSettle();
+        expect(tester.getSize(field).width, greaterThanOrEqualTo(48));
+        expect(tester.getSize(field).height, greaterThanOrEqualTo(48));
+        await tester.tap(field);
+        await tester.pumpAndSettle();
+
+        void expectWrapped(Finder label) {
+          expect(label, findsOneWidget);
+          final paragraph = tester.renderObject<RenderParagraph>(label);
+          final size = paragraph.size;
+          expect(paragraph.didExceedMaxLines, isFalse);
+          expect(
+            paragraph.getMaxIntrinsicWidth(double.infinity),
+            greaterThan(size.width),
+          );
+          expect(
+            size.height,
+            greaterThanOrEqualTo(paragraph.getMinIntrinsicHeight(size.width)),
+          );
+        }
+
+        for (final name in [spicy, mild]) {
+          final label = find.text(name).hitTestable();
+          expectWrapped(label);
+          final item = find.ancestor(
+            of: label,
+            matching: find.byType(DropdownMenuItem<String>),
+          );
+          expect(tester.getSize(item).width, greaterThanOrEqualTo(48));
+          expect(tester.getSize(item).height, greaterThanOrEqualTo(48));
+        }
+
+        await tester.tap(find.text(mild).hitTestable());
+        await tester.pumpAndSettle();
+        await tester.ensureVisible(field);
+        await tester.pumpAndSettle();
+        expectWrapped(
+          find.descendant(of: field, matching: find.text(mild)).hitTestable(),
+        );
+        expect(gateway.queries, hasLength(2));
+        expect(gateway.queries.last.category, 'mild');
+        expect(gateway.queries.last.after, isNull);
+        expect(tester.takeException(), isNull);
+      });
+    }
   });
 }
