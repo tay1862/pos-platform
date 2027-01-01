@@ -271,7 +271,9 @@ class _OwnerCatalogConfigurationPanelState
 
   void _refresh() {
     final request = _read();
-    setState(() => _request = request);
+    setState(() {
+      _request = request;
+    });
   }
 
   @override
