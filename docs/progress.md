@@ -2,6 +2,10 @@
 
 The [Master Blueprint v1.0](blueprint/POS_Master_Blueprint_v1.0.md) is the approved design. Its SHA-256 is `de8a31e415beffbbb9543bcf308c2e4b67f3a6749ef50c4f26db2e03336faa12`, identical to the owner's attached copy. The [backlog](backlog.md) records all 32 tasks, dependencies and acceptance criteria.
 
+## B04 read recovery and connected paging — 1 January 2027, 19:24 Laos
+
+Development remains 11/32 VERIFIED, 4 REVIEW, 2 IN_PROGRESS, 15 TODO; main has two verified foundation tasks. In parallel on the exact reviewed PR115 base, Dot corrected [PR116](https://github.com/tay1862/pos-platform/pull/116) `71d225f375f8f711047d634d1c285f95b24dd494` / tree `94864a1e4a5b6da1be204d2c1d6ff40dfa1adfd8` (hosted 5/5, 124 Back Office tests including two immediate failure recovery cases), and Codex corrected [PR117](https://github.com/tay1862/pos-platform/pull/117) `35d6eb6777e4353cf35225db7e682f69a2a99a5f` / tree `40f7fc63500e8d826e40a107cf04066ebbd8c376` (hosted 5/5, connected browser exact category 25→1/group 5→1, draft reopening, unchanged synthetic server state). Independent static reviews found no remaining confirmed issue. [Cross-test evidence](https://github.com/tay1862/pos-platform/issues/13#issuecomment-8280926042). The current draft integrates both exact parents without application or scenario changes; combined hosted evidence pending. No field acceptance, task promotion or production.
+
 ## Owner Back Office integration checkpoint — 1 January 2027, 12:03 Laos
 
 Development is **11/32 VERIFIED (34.4%), 4 REVIEW, 2 IN_PROGRESS, 15 TODO**. Main remains at two verified foundation tasks. This is reviewed development work, not production readiness.
