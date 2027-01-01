@@ -332,6 +332,47 @@ try {
     assert.equal(selected.store_id, fixture.store_id);
     console.log('PASS compiled Owner web selected real synthetic business and branch through the current API');
 
+    // B07 actual ordinary register inventory. Business provisioning already
+    // supplied the synthetic register; no register creation/edit is performed.
+    await cdp('Emulation.setDeviceMetricsOverride', {width:430,height:1600,deviceScaleFactor:1,mobile:false});
+    const registersPath = '/v1/registers?limit=25';
+    const registerBaseline = await api(registersPath, 200);
+    assert.equal(registerBaseline.items.length, 1);
+    const fixtureRegister = registerBaseline.items[0];
+    assert.equal(fixtureRegister.name, 'Synthetic Register');
+    assert.equal(fixtureRegister.active, true);
+    const registerStart = events.length;
+    await clickVisibleSemantics('ລາຍການຈຸດຂາຍ', 'button');
+    await poll(() => events.slice(registerStart).some(event =>
+      event.path === registersPath && event.method === 'GET' && event.status === 200),
+      'B07 actual register inventory GET missing', 400);
+    await poll(async () => {
+      const tree = await cdp('Accessibility.getFullAXTree');
+      const labels = tree.nodes.filter(node => !node.ignored).map(node => node.name?.value || '');
+      return ['ຈຸດຂາຍຂອງສາຂາ · ອ່ານຢ່າງດຽວ', fixtureRegister.name,
+        'ສະຖານະ: ເປີດໃຊ້', `ລະຫັດ: ${fixtureRegister.id}`,
+        `ເວີຊັນ: ${fixtureRegister.version}`, 'ໜ້າ 1 · 1 ຈຸດຂາຍ']
+        .every(label => labels.some(name => typeof name === 'string' && name.includes(label)));
+    }, 'B07 actual register values did not render', 400);
+    const refreshStart = events.length;
+    await clickVisibleSemantics('ໂຫຼດຈຸດຂາຍຄືນ', 'button');
+    await poll(() => events.slice(refreshStart).some(event =>
+      event.path === registersPath && event.method === 'GET' && event.status === 200),
+      'B07 refresh did not issue the current page GET', 400);
+    assert.deepEqual(await api(registersPath, 200), registerBaseline);
+    assert(!events.slice(registerStart).some(event => ['POST','PATCH','PUT','DELETE'].includes(event.method)),
+      'B07 inventory made a mutation request');
+    await clickVisibleSemantics('ປິດລາຍການຈຸດຂາຍ', 'button');
+    await poll(async () => {
+      const tree = await cdp('Accessibility.getFullAXTree');
+      return tree.nodes.some(node => !node.ignored && node.role?.value === 'button' &&
+        node.name?.value === 'ລາຍການຈຸດຂາຍ') &&
+        !tree.nodes.some(node => !node.ignored && node.name?.value === fixtureRegister.name);
+    }, 'B07 register inventory did not close', 400);
+    console.log('PASS compiled B07 selected branch register inventory actual GET and refresh, unchanged record, no writes');
+    await cdp('Emulation.clearDeviceMetricsOverride');
+
+
     // Seed two ordinary synthetic products through the actual authorized API.
     const category = randomUUID(), modifier = randomUUID(), first = randomUUID(), second = randomUUID();
     await api('/v1/categories', 201, {command_id: randomUUID(), id: category,
