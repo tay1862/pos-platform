@@ -27,6 +27,7 @@ const events = [];
 let clientAddress = '198.51.100.31';
 const webDist = process.env.POS_TEST_OWNER_WEB_DIST ? resolve(process.env.POS_TEST_OWNER_WEB_DIST) : null;
 let serveOwnerWeb = false;
+let failCategoryPageOnce = null;
 if (webDist) {
   assert(statSync(join(webDist, 'index.html')).isFile());
   assert(statSync(join(webDist, 'main.dart.js')).isFile());
@@ -59,6 +60,15 @@ const proxy = createServer(tls, (incoming, outgoing) => {
   if (!incoming.url.startsWith('/v1/')) {
     if (serveOwnerWeb) ownerWebAsset(incoming, outgoing);
     else fixturePage(outgoing);
+    return;
+  }
+  // The connected B04 rehearsal can fail one exact local read. Every
+  // subsequent read, including retry, continues to the real fixture API.
+  if (serveOwnerWeb && incoming.method === 'GET' && incoming.url === failCategoryPageOnce) {
+    failCategoryPageOnce = null;
+    events.push({path:incoming.url, method:incoming.method, status:503, injected:true});
+    outgoing.writeHead(503, {'Cache-Control':'no-store'});
+    outgoing.end();
     return;
   }
   const headers = { ...incoming.headers, 'x-pos-client-ip': clientAddress };
@@ -1342,6 +1352,47 @@ try {
       assert.deepEqual(await api(firstPath, 200), firstConfigurationPage);
       assert.deepEqual(await api(secondPath, 200), secondConfigurationPage);
       console.log('PASS compiled B04 ' + path + ' cursor, previous and draft reopen retained; unchanged records');
+
+      if (path === '/v1/categories') {
+        const recoveryStart = events.length;
+        await clickVisibleSemantics('ກັບຫາລາຍການ', 'button');
+        await poll(() => shows([row.name]), 'B04 draft did not close before the failure rehearsal', 400);
+        const beforeFailure = events.length;
+        await clickVisibleSemantics('ໜ້າກ່ອນ', 'button');
+        await expectConfigPage(beforeFailure, firstPath, firstNames, [row.name]);
+
+        const failedPageStart = events.length;
+        failCategoryPageOnce = secondPath;
+        await clickVisibleSemantics('ໜ້າຕໍ່ໄປ', 'button');
+        await poll(() => events.slice(failedPageStart).some(event =>
+          event.path === secondPath && event.method === 'GET' && event.status === 503 && event.injected),
+        'B04 did not encounter the injected 503 on the exact next-page cursor', 400);
+        await poll(async () => {
+          const tree = await cdp('Accessibility.getFullAXTree');
+          const retry = tree.nodes.find(node => !node.ignored && node.role?.value === 'button' &&
+            node.name?.value === 'ລອງໃໝ່');
+          return retry && !retry.properties?.some(item => item.name === 'disabled' && item.value?.value === true) &&
+            await shows(['ໂຫຼດບໍ່ສຳເລັດ']) && !await shows(['ບໍ່ພົບຂໍ້ມູນ']);
+        }, 'B04 503 did not render an enabled retry and a distinct failure state', 400);
+
+        const retryStart = events.length;
+        await clickVisibleSemantics('ລອງໃໝ່', 'button');
+        await expectConfigPage(retryStart, secondPath, [row.name], firstNames);
+        assert.deepEqual(events.slice(failedPageStart).filter(event =>
+          event.method === 'GET' && new URL(event.path, origin).pathname === path)
+          .map(event => [event.path, event.status]), [[secondPath,503], [secondPath,200]]);
+        assert.equal(failCategoryPageOnce, null);
+        assert(!await shows(['ໂຫຼດບໍ່ສຳເລັດ']), 'B04 error persisted after successful retry');
+
+        await clickVisibleSemantics(edit, 'button');
+        await poll(() => shows([preview(row), 'ການປ່ຽນແປງ']),
+          'B04 category draft was lost across a connected page failure and retry', 400);
+        assert(!events.slice(recoveryStart).some(event => ['POST','PATCH','PUT','DELETE'].includes(event.method)),
+          'B04 connected recovery made a mutation request');
+        assert.deepEqual(await api(firstPath, 200), firstConfigurationPage);
+        assert.deepEqual(await api(secondPath, 200), secondConfigurationPage);
+        console.log('PASS compiled B04 injected next-page 503, visible retry with identical cursor, real rows and retained draft, unchanged records/no UI writes');
+      }
     }
     assert(!events.slice(b04PageStart).some(event => ['POST','PATCH','PUT','DELETE'].includes(event.method)),
       'B04 connected pagination and drafting made a mutation request');
