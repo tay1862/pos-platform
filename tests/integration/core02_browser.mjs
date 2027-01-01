@@ -421,7 +421,7 @@ try {
     await poll(async () => {
       const tree = await cdp('Accessibility.getFullAXTree');
       return tree.nodes.some(node => !node.ignored &&
-        node.name?.value === 'ສາຂານີ້ຍັງບໍ່ມີສະຖານີທີ່ຕັ້ງໄວ້');
+        String(node.name?.value ?? '').includes('ສາຂານີ້ຍັງບໍ່ມີສະຖານີທີ່ຕັ້ງໄວ້'));
     }, 'B05 empty selected branch did not render', 400);
     await clickVisibleSemantics('ປິດລາຍການສະຖານີ', 'button');
     assert(!events.slice(emptyStart).some(event => ['POST','PATCH','PUT','DELETE'].includes(event.method)),
@@ -467,7 +467,7 @@ try {
       const tree = await cdp('Accessibility.getFullAXTree');
       return tree.nodes.some(node => !node.ignored && node.role?.value === 'button' &&
         node.name?.value === 'ລາຍການສະຖານີ') &&
-        !tree.nodes.some(node => !node.ignored && node.name?.value === 'Synthetic Browser Kitchen');
+        !tree.nodes.some(node => !node.ignored && String(node.name?.value ?? '').includes('Synthetic Browser Kitchen'));
     }, 'B05 station inventory did not close', 400);
     console.log('PASS compiled B05 branch station inventory actual empty, active/inactive GET and refresh, unchanged records, no UI writes');
 

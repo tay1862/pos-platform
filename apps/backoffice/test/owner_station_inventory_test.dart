@@ -57,8 +57,11 @@ Widget _app(
 );
 
 Future<void> _tap(WidgetTester tester, String text) async {
+  await tester.pumpAndSettle();
   final target = find.text(text);
+  expect(target, findsOneWidget);
   await tester.ensureVisible(target);
+  await tester.pumpAndSettle();
   await tester.tap(target);
   await tester.pumpAndSettle();
 }
@@ -197,6 +200,7 @@ void main() {
       return calls == 1 ? old.future : [_bar()];
     });
     await tester.pumpWidget(_app(reader, locale: const Locale('lo')));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('ລາຍການສະຖານີ'));
     await tester.pump();
     expect(find.byType(LinearProgressIndicator), findsOneWidget);

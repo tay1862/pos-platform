@@ -40,3 +40,14 @@ retry, locale changes and a 320 dp layout at 200% text.
 Initial Foundation run 53077187372 stopped at one test-only
 `curly_braces_in_flow_control_structures` lint before the Back Office widget
 suite. The follow-up uses a block in the existing failed-read test.
+
+Initial browser run [53077187373](https://github.com/tay1862/pos-platform/actions/runs/53077187373)
+read the empty branch with HTTP 200. Its accessibility diagnostic shows the
+empty label in the same node as the heading. The assertion now checks for
+that label within the rendered node and verifies the populated station
+name disappears after close even when grouped with other text.
+
+Foundation run 53077647892 then reached the widget suite with clean analysis.
+Both B05 adapter tests passed. Four station widget fixtures tapped before
+the localization delegates and first frame finished. The fixture now waits
+before interacting and still keeps the branch-change read pending.
