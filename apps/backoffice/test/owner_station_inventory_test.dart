@@ -174,8 +174,9 @@ void main() {
   ) async {
     var calls = 0;
     final reader = OwnerStationInventory((_) async {
-      if (++calls == 1)
+      if (++calls == 1) {
         throw const OwnerAuthFailure(OwnerAuthIssue.unavailable);
+      }
       return [];
     });
     await tester.pumpWidget(_app(reader, locale: const Locale('th')));

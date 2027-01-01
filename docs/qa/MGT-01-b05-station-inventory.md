@@ -35,3 +35,8 @@ configurations using the existing test API, then verifies rendered values,
 refresh, close, unchanged server snapshots and zero UI writes. Widget
 regressions cover branch replacement during a pending read, bad response,
 retry, locale changes and a 320 dp layout at 200% text.
+
+
+Initial Foundation run 53077187372 stopped at one test-only
+`curly_braces_in_flow_control_structures` lint before the Back Office widget
+suite. The follow-up uses a block in the existing failed-read test.
