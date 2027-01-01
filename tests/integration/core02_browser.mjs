@@ -407,6 +407,38 @@ try {
         !tree.nodes.some(node => !node.ignored && node.name?.value === fixtureRegister.name);
     }, 'B07 register inventory did not close', 400);
     console.log('PASS compiled B07 selected branch register inventory actual GET and refresh, unchanged record, no writes');
+
+    // B05 route inventory reads only actual configured rows. This fixture
+    // has no route rows yet; populated states are covered by widget tests.
+    const routesBaseline = await api('/v1/station-routes', 200);
+    assert.deepEqual(routesBaseline.category_routes, []);
+    assert.deepEqual(routesBaseline.product_routes, []);
+    const routesStart = events.length;
+    await clickVisibleSemantics('ເສັ້ນທາງອໍເດີ', 'button');
+    await poll(() => events.slice(routesStart).some(event =>
+      event.path === '/v1/station-routes' && event.method === 'GET' && event.status === 200),
+      'B05 actual route inventory GET missing', 400);
+    await poll(async () => {
+      const tree = await cdp('Accessibility.getFullAXTree');
+      return tree.nodes.some(node => !node.ignored &&
+        String(node.name?.value || '').includes('ຍັງບໍ່ມີເສັ້ນທາງທີ່ກຳນົດ'));
+    }, 'B05 actual empty route inventory did not render', 400);
+    const routeRefreshStart = events.length;
+    await clickVisibleSemantics('ໂຫຼດເສັ້ນທາງຄືນ', 'button');
+    await poll(() => events.slice(routeRefreshStart).some(event =>
+      event.path === '/v1/station-routes' && event.method === 'GET' && event.status === 200),
+      'B05 route refresh did not GET', 400);
+    assert.deepEqual(await api('/v1/station-routes', 200), routesBaseline);
+    assert(!events.slice(routesStart).some(event => ['POST','PATCH','PUT','DELETE'].includes(event.method)),
+      'B05 route inventory made a mutation request');
+    await clickVisibleSemantics('ປິດເສັ້ນທາງອໍເດີ', 'button');
+    await poll(async () => {
+      const tree = await cdp('Accessibility.getFullAXTree');
+      return tree.nodes.some(node => !node.ignored && node.role?.value === 'button' &&
+        node.name?.value === 'ເສັ້ນທາງອໍເດີ') &&
+        !tree.nodes.some(node => !node.ignored && String(node.name?.value || '').includes('ຍັງບໍ່ມີເສັ້ນທາງທີ່ກຳນົດ'));
+    }, 'B05 route inventory did not close', 400);
+    console.log('PASS compiled B05 configured route inventory actual empty GET, refresh, unchanged records/no UI writes');
     await cdp('Emulation.clearDeviceMetricsOverride');
 
 
