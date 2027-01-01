@@ -153,6 +153,7 @@ class _OwnerProductDraftFormState extends State<OwnerProductDraftForm> {
       for (final category in _categories.values) category.id: category.name,
     };
     final draft = _draft;
+    final largeText = PosCompact.largeText(context);
     return PosPanel(
       padding: const EdgeInsets.all(PosCompact.panel),
       child: Column(
@@ -236,6 +237,8 @@ class _OwnerProductDraftFormState extends State<OwnerProductDraftForm> {
                   DropdownButtonFormField<String>(
                     initialValue: _category,
                     isExpanded: true,
+                    isDense: !largeText,
+                    itemHeight: largeText ? null : PosLayout.target,
                     decoration: InputDecoration(
                       labelText: context.tr('ໝວດໝູ່', 'Category', 'หมวดหมู่'),
                     ),
@@ -243,10 +246,21 @@ class _OwnerProductDraftFormState extends State<OwnerProductDraftForm> {
                       for (final entry in categories.entries)
                         DropdownMenuItem(
                           value: entry.key,
-                          child: Text(
-                            entry.value,
-                            overflow: TextOverflow.ellipsis,
-                          ),
+                          child: largeText
+                              ? ConstrainedBox(
+                                  constraints: const BoxConstraints(
+                                    minHeight: PosLayout.target,
+                                  ),
+                                  child: Align(
+                                    alignment: AlignmentDirectional.centerStart,
+                                    heightFactor: 1,
+                                    child: Text(entry.value, softWrap: true),
+                                  ),
+                                )
+                              : Text(
+                                  entry.value,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
                         ),
                     ],
                     onChanged: (value) {
