@@ -1426,6 +1426,86 @@ try {
     await captureOwnerWebDiagnostic();
     console.log('PASS compiled Lao English Thai Lao locale switching, translated ordinary B04/B11/B05 controls, retained local draft, actual reads and unchanged records/no UI writes');
 
+    // Exercise the same connected draft in a short phone browser viewport.
+    // Resolve controls without DOM scrolling; only touch gestures move the app.
+    await cdp('Emulation.setDeviceMetricsOverride', {
+      width:390,height:844,deviceScaleFactor:1,mobile:true,
+    });
+    await cdp('Emulation.setTouchEmulationEnabled', {enabled:true,maxTouchPoints:1});
+    await poll(() => evaluate(`window.innerWidth === 390 && window.innerHeight === 844 &&
+      Math.round(window.visualViewport.width) === 390 && Math.round(window.visualViewport.height) === 844`),
+    'Connected Back Office did not lay out in a 390×844 CSS viewport', 400);
+
+    const phoneStart = events.length;
+    let phoneScrolls = 0;
+    const phonePoint = async (label, role) => {
+      const {nodes} = await cdp('Accessibility.getFullAXTree');
+      const candidates = nodes.filter(node => !node.ignored && node.backendDOMNodeId &&
+        (!role || node.role?.value === role) &&
+        (node.name?.value === label || (!role && node.name?.value?.includes(label))) &&
+        !node.properties?.some(item => item.name === 'disabled' && item.value?.value === true));
+      for (const node of candidates) {
+        try {
+          const {model} = await cdp('DOM.getBoxModel', {backendNodeId:node.backendDOMNodeId});
+          const q = model.border;
+          const x = (q[0] + q[4]) / 2;
+          const y = (q[1] + q[5]) / 2;
+          if (model.width > 0 && model.height > 0 && x > 0 && x < 390 && y > 70 && y < 835) return {x,y};
+        } catch { /* Flutter may replace a semantics node during layout. */ }
+      }
+      return null;
+    };
+    const revealOnPhone = async (label, role, direction) => {
+      for (let step = 0; step <= 6; step++) {
+        const point = await phonePoint(label, role);
+        if (point) return point;
+        if (step === 6) break;
+        await cdp('Input.synthesizeScrollGesture', {
+          x:348,y:direction > 0 ? 670 : 190,yDistance:direction * -400,
+          gestureSourceType:'touch',preventFling:true,speed:900,
+        });
+        phoneScrolls++;
+        await delay(120);
+      }
+      throw Error('Phone scrolling did not reveal an on-screen control: ' + label);
+    };
+    const tapOnPhone = async (label, direction) => {
+      const point = await revealOnPhone(label, 'button', direction);
+      await cdp('Input.dispatchTouchEvent', {type:'touchStart',touchPoints:[point]});
+      await cdp('Input.dispatchTouchEvent', {type:'touchEnd',touchPoints:[]});
+    };
+
+    await revealOnPhone(laoDraft.section, 'button', -1);
+    await revealOnPhone(localeDraftPreview, null, 1);
+    await tapOnPhone('ຈັດການສາຂາ', -1);
+    await poll(async () => await hasControl('ການຕັ້ງຄ່າສາຂາ') &&
+      !await hasControl(laoDraft.field, 'textbox'),
+    'Phone Branch menu did not hide the B04 draft controls', 400);
+    const phoneBranchStart = events.length;
+    await tapOnPhone('ການຕັ້ງຄ່າສາຂາ', 1);
+    await poll(() => [branchPath, '/v1/settings'].every(path => events.slice(phoneBranchStart)
+      .some(event => event.path === path && event.method === 'GET' && event.status === 200)),
+    'Phone B11 settings GETs missing', 400);
+    await poll(() => shows(['ຄ່າປັດຈຸບັນ · ອ່ານຢ່າງດຽວ', localeBranch.name]),
+      'Phone B11 did not render actual branch settings', 400);
+    await revealOnPhone('ເວລາຕັດຮອບວັນຂາຍ:', null, 1);
+
+    await tapOnPhone(laoDraft.section, -1);
+    await poll(async () => await shows([localeDraftPreview]) &&
+      await hasControl(laoDraft.field, 'textbox'), 'Phone Catalog did not restore the local B04 draft', 400);
+    await revealOnPhone(localeDraftPreview, null, 1);
+    assert(phoneScrolls > 0, 'Phone rehearsal did not exercise viewport scrolling');
+    assert.deepEqual(await api(localeFirstPath, 200), localeFirst);
+    assert.deepEqual(await api(localeSecondPath, 200), localeSecond);
+    assert.deepEqual(await api(branchPath, 200), localeBranch);
+    assert.deepEqual(await api('/v1/settings', 200), localeSettings);
+    assert(!events.slice(phoneStart).some(event => ['POST','PATCH','PUT','DELETE'].includes(event.method)),
+      'Phone menu, draft and branch settings navigation made a mutation request');
+    await captureOwnerWebDiagnostic();
+    console.log('PASS compiled 390×844 phone-sized Back Office touch scrolling, Branch settings and retained Catalog draft, unchanged records/no UI writes');
+    await cdp('Emulation.setTouchEmulationEnabled', {enabled:false});
+    await cdp('Emulation.clearDeviceMetricsOverride');
+
     serveOwnerWeb = false;
   }
 
