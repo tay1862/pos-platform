@@ -990,6 +990,32 @@ try {
     await captureOwnerWebDiagnostic();
     console.log('PASS compiled B05 populated category-to-station and product inheritance, lazy actual name GETs, unchanged snapshots/no UI writes');
 
+    await clickVisibleSemantics('ປິດເສັ້ນທາງອໍເດີ', 'button');
+    await poll(() => draftShows(['ເສັ້ນທາງອໍເດີ']), 'B05 routes panel did not close before page check', 400);
+    const pageCoverageStart = events.length;
+    await clickVisibleSemantics('ກວດເສັ້ນທາງສິນຄ້າໜ້ານີ້', 'button');
+    await poll(() => events.slice(pageCoverageStart).some(event =>
+      event.path === configuredPath && event.method === 'GET' && event.status === 200),
+      'B02 current page route inspection did not read configuration', 400);
+    await poll(() => draftShows(['ກວດເສັ້ນທາງສະເພາະໜ້ານີ້',
+      '2 ສິນຄ້າ · 0 ຕ້ອງກວດ', 'Synthetic Product A', 'Synthetic Product B',
+      'Synthetic Browser Kitchen', 'ຕາມໝວດ']),
+      'B02 configured current page route results did not render', 400);
+    assert.equal(events.slice(pageCoverageStart).filter(event =>
+      event.path === configuredPath && event.method === 'GET' && event.status === 200).length, 1);
+    assert(!events.slice(pageCoverageStart).some(event =>
+      [productDetailPath, `/v1/products/${second}`, categoryDetailPath].includes(event.path)),
+      'B02 page route inspection fetched per-product or category details');
+    assert.deepEqual(await api(configuredPath, 200), configuredBaseline);
+    assert.deepEqual(await api(productDetailPath, 200), restored);
+    assert.deepEqual(await api(`/v1/products/${second}`, 200), afterSecond);
+    assert(!events.slice(pageCoverageStart).some(event => ['POST','PATCH','PUT','DELETE'].includes(event.method)),
+      'B02 page route inspection made a mutation request');
+    await clickVisibleSemantics('ປິດກວດເສັ້ນທາງໜ້ານີ້', 'button');
+    await poll(async () => !await draftShows(['ກວດເສັ້ນທາງສະເພາະໜ້ານີ້']),
+      'B02 current page route inspection did not close', 400);
+    console.log('PASS compiled B02 current product page route check one real GET, both names/destination, unchanged records/no UI writes');
+
     serveOwnerWeb = false;
   }
 
