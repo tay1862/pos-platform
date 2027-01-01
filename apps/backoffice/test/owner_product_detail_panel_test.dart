@@ -112,10 +112,10 @@ class _Gateway extends Fake
   }
 
   @override
-  Future<ProductSettings> readProductDetail(String id) async {
+  Future<ProductSettings> readProductDetail(String id) {
     productReads.add(id);
     if (response case final load?) return load(id);
-    return _detail('Fixture details');
+    return Future.value(_detail('Fixture details'));
   }
 
   @override
@@ -331,12 +331,44 @@ void main() {
     expect(find.text('25.000 ₭'), findsNWidgets(2));
   });
 
+  testWidgets('product retry contains immediate read failures', (tester) async {
+    final gateway = _Gateway();
+    const failure = OwnerAuthFailure(OwnerAuthIssue.unavailable);
+    gateway.response = (_) => switch (gateway.productReads.length) {
+      1 || 3 => Future<ProductSettings>.error(failure),
+      2 => throw failure,
+      _ => Future.value(_detail('Recovered product')),
+    };
+    await _desktop(tester, gateway);
+    await tester.tap(find.widgetWithText(TextButton, 'Fixture curry'));
+    await tester.pumpAndSettle();
+    final retry = find.text('ລອງໃໝ່');
+    expect(retry, findsOneWidget);
+
+    for (var attempt = 2; attempt <= 3; attempt++) {
+      await tester.tap(retry);
+      // Deliver the failed retry before a new frame can subscribe.
+      await tester.idle();
+      expect(tester.takeException(), isNull);
+      await tester.pumpAndSettle();
+      expect(retry, findsOneWidget);
+      expect(gateway.productReads, List.filled(attempt, 'curry'));
+    }
+
+    await tester.tap(retry);
+    await tester.pumpAndSettle();
+    expect(find.text('Recovered product'), findsOneWidget);
+    expect(retry, findsNothing);
+    expect(gateway.productReads, List.filled(4, 'curry'));
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('failed reference names retry independently in the detail', (
     tester,
   ) async {
     final gateway = _Gateway();
     gateway.categoryNameResponse = (_) async {
-      if (gateway.categoryNameReads.length == 1) {
+      if (gateway.categoryNameReads.length <= 2) {
         throw const OwnerAuthFailure(OwnerAuthIssue.unavailable);
       }
       return 'Recovered category';
@@ -359,6 +391,15 @@ void main() {
     await tester.ensureVisible(categoryRetry);
     await tester.pumpAndSettle();
     await tester.tap(categoryRetry);
+    await tester.idle();
+    expect(tester.takeException(), isNull);
+    await tester.pumpAndSettle();
+    expect(find.text('ລະຫັດ · prepared-food'), findsOneWidget);
+    expect(find.text('ລະຫັດ · modifier-1'), findsOneWidget);
+    expect(gateway.groupReads, ['modifier-1']);
+    expect(gateway.productReads, ['curry']);
+
+    await tester.tap(categoryRetry);
     await tester.pumpAndSettle();
     expect(find.text('Recovered category'), findsOneWidget);
     expect(gateway.groupReads, ['modifier-1']);
@@ -372,7 +413,7 @@ void main() {
     await tester.tap(groupRetry);
     await tester.pumpAndSettle();
     expect(find.text('Recovered group'), findsOneWidget);
-    expect(gateway.categoryNameReads, ['prepared-food', 'prepared-food']);
+    expect(gateway.categoryNameReads, List.filled(3, 'prepared-food'));
     expect(gateway.groupReads, ['modifier-1', 'modifier-1']);
     expect(gateway.productReads, ['curry']);
     expect(find.text('ໂຫຼດຊື່ຄືນ'), findsNothing);
