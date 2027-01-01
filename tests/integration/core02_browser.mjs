@@ -1411,7 +1411,7 @@ try {
       'Thai station inventory GET missing', 400);
     await poll(() => shows(['โหลดสถานีใหม่', 'Synthetic Browser Kitchen', 'Synthetic Browser Bar']),
       'Thai station configuration did not render actual fixture stations', 400);
-    await clickVisibleSemantics('ปิดรายการสถานีผลิต', 'button');
+    await clickVisibleSemantics('ปิดรายการสถานี', 'button');
     await clickVisibleSemantics('แคตตาล็อก', 'button');
     await assertDraftLocale(thaiDraft);
     await changeLanguage('ภาษา', 'ລາວ', 'ພາສາ');
