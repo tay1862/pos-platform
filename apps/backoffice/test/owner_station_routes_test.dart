@@ -15,7 +15,7 @@ Map<String, Object?> _row(int target, int? station, {bool? inherit}) => {
   'station_id': station == null ? null : _id(station),
   'production_required': station != null,
   'version': 2,
-  if (inherit != null) 'inherit_category': inherit,
+  'inherit_category': ?inherit,
 };
 Map<String, Object?> _fixture() => {
   'stations': [
