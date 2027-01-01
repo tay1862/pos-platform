@@ -253,16 +253,28 @@ class _OwnerCatalogConfigurationPanelState
   CatalogConfigurationRecord? _editing;
   int _nextOption = 0;
   late int _limit = widget.kind == CatalogConfigurationKind.categories ? 25 : 5;
-  late Future<CatalogConfigurationPage> _request = widget.reader
-      .readCatalogConfiguration(widget.kind, limit: _limit);
+  late Future<CatalogConfigurationPage?> _request = _read();
 
-  void _refresh() => setState(() {
-    _request = widget.reader.readCatalogConfiguration(
-      widget.kind,
-      after: _cursors.last,
-      limit: _limit,
-    );
-  });
+  Future<CatalogConfigurationPage?> _read() async {
+    // Observe a fast failure before the next rebuilt FutureBuilder subscribes.
+    // Null represents a failed read, never an empty successful page.
+    try {
+      return await widget.reader.readCatalogConfiguration(
+        widget.kind,
+        after: _cursors.last,
+        limit: _limit,
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
+  void _refresh() {
+    final request = _read();
+    setState(() {
+      _request = request;
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -299,7 +311,7 @@ class _OwnerCatalogConfigurationPanelState
             ),
           ),
           const SizedBox(height: PosSpace.sm),
-          FutureBuilder<CatalogConfigurationPage>(
+          FutureBuilder<CatalogConfigurationPage?>(
             future: _request,
             builder: (context, snapshot) {
               if (snapshot.connectionState != ConnectionState.done) {

@@ -400,6 +400,89 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+  testWidgets(
+    'immediate category page and retry failures recover without losing the cursor',
+    (tester) async {
+      var failures = 2;
+      final gateway = _Gateway()
+        ..response = (kind, after) {
+          if (after != null && failures-- > 0) {
+            return Future<CatalogConfigurationPage>.error(
+              const OwnerAuthFailure(OwnerAuthIssue.unavailable),
+            );
+          }
+          return Future.value(
+            after == null
+                ? const CatalogConfigurationPage([_category], 'next-page')
+                : const CatalogConfigurationPage([], null),
+          );
+        };
+      await _open(tester, gateway);
+      await tester.tap(find.text('ໝວດໝູ່').first);
+      await tester.pumpAndSettle();
+      expect(find.text('Fixture category'), findsOneWidget);
+
+      await tester.tap(find.text('ໜ້າຕໍ່ໄປ'));
+      // Flush the fast rejection before the rebuilt FutureBuilder subscribes.
+      await tester.idle();
+      expect(tester.takeException(), isNull);
+      await tester.pumpAndSettle();
+      expect(find.text('ໂຫຼດບໍ່ສຳເລັດ'), findsOneWidget);
+      expect(find.text('Fixture category'), findsNothing);
+      expect(find.text('ບໍ່ພົບຂໍ້ມູນ'), findsNothing);
+      await tester.tap(find.text('ລອງໃໝ່'));
+      await tester.idle();
+      expect(tester.takeException(), isNull);
+      await tester.pumpAndSettle();
+      expect(find.text('ໂຫຼດບໍ່ສຳເລັດ'), findsOneWidget);
+      await tester.tap(find.text('ລອງໃໝ່'));
+      await tester.pumpAndSettle();
+      expect(find.text('ບໍ່ພົບຂໍ້ມູນ'), findsOneWidget);
+      expect(find.text('ໂຫຼດບໍ່ສຳເລັດ'), findsNothing);
+      expect(gateway.reads, [
+        (CatalogConfigurationKind.categories, null),
+        (CatalogConfigurationKind.categories, 'next-page'),
+        (CatalogConfigurationKind.categories, 'next-page'),
+        (CatalogConfigurationKind.categories, 'next-page'),
+      ]);
+      await tester.tap(find.text('ໜ້າກ່ອນ'));
+      await tester.pumpAndSettle();
+      expect(find.text('Fixture category'), findsOneWidget);
+      expect(gateway.reads.last, (CatalogConfigurationKind.categories, null));
+    },
+  );
+
+  testWidgets('immediate modifier refresh failure retries at the same limit', (
+    tester,
+  ) async {
+    var calls = 0;
+    final gateway = _Gateway()
+      ..response = (kind, after) => switch (++calls) {
+        2 => Future<CatalogConfigurationPage>.error(
+          const OwnerAuthFailure(OwnerAuthIssue.unavailable),
+        ),
+        _ => Future.value(const CatalogConfigurationPage([_group], null)),
+      };
+    await _open(tester, gateway);
+    await tester.tap(find.text('ກຸ່ມຕົວເລືອກ').first);
+    await tester.pumpAndSettle();
+    expect(find.text('Fixture modifier group'), findsOneWidget);
+    await tester.tap(find.text('ໂຫຼດໃໝ່'));
+    await tester.idle();
+    expect(tester.takeException(), isNull);
+    await tester.pumpAndSettle();
+    expect(find.text('ໂຫຼດບໍ່ສຳເລັດ'), findsOneWidget);
+    expect(find.text('Fixture modifier group'), findsNothing);
+    await tester.tap(find.text('ລອງໃໝ່'));
+    await tester.pumpAndSettle();
+    expect(find.text('Fixture modifier group'), findsOneWidget);
+    expect(gateway.limits, [5, 5, 5]);
+    expect(
+      gateway.reads,
+      List.filled(3, (CatalogConfigurationKind.modifiers, null)),
+    );
+  });
+
   testWidgets('unavailable modifier page can restart with one group', (
     tester,
   ) async {
