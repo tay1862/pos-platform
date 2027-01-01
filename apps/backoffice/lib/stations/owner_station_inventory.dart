@@ -49,6 +49,7 @@ final class OwnerStationInventory implements OwnerStationInventoryReader {
       final version = row['version'];
       if (id is! String ||
           !_uuid.hasMatch(id) ||
+          id == '00000000-0000-0000-0000-000000000000' ||
           !ids.add(id) ||
           name is! String ||
           name.trim().isEmpty ||

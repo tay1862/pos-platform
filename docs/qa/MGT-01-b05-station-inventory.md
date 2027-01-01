@@ -51,3 +51,16 @@ Foundation run 53077647892 then reached the widget suite with clean analysis.
 Both B05 adapter tests passed. Four station widget fixtures tapped before
 the localization delegates and first frame finished. The fixture now waits
 before interacting and still keeps the branch-change read pending.
+
+## Refresh failure review correction
+
+After review of the green PR #107 head `9c11f47761fe87c366d0a1fc9742838bff1b4e00`,
+the inventory now catches failed reads inside the typed request future before
+the next frame subscribes. The error state is separate from a successful empty
+list. Closing the panel or changing branches still disposes its subtree.
+The regression checks immediate failed refresh and retry before a frame
+can run, visible recovery, and the absence of escaped exceptions.
+
+The decoder also rejects the nil UUID, consistent with the station command
+domain. The standalone adapter smoke was rerun with this case and passed.
+Exact hosted job results are tracked in the Issue #13 handoff.

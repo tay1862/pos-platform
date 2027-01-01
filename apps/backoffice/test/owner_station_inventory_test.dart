@@ -135,6 +135,53 @@ void main() {
     },
   );
 
+  test('nil station ID is not a valid inventory record', () async {
+    final adapter = OwnerStationInventory(
+      (_) async => [
+        {..._kitchen(), 'id': '00000000-0000-0000-0000-000000000000'},
+      ],
+    );
+    await expectLater(adapter.readStations(), throwsA(isA<OwnerAuthFailure>()));
+  });
+
+  testWidgets('immediate refresh and retry failures are shown, then recover', (
+    tester,
+  ) async {
+    var calls = 0;
+    final reader = OwnerStationInventory(
+      (_) => switch (++calls) {
+        1 => Future<Object?>.value([_kitchen()]),
+        2 || 3 => Future<Object?>.error(
+          const OwnerAuthFailure(OwnerAuthIssue.unavailable),
+        ),
+        _ => Future<Object?>.value([_bar()]),
+      },
+    );
+    await tester.pumpWidget(_app(reader));
+    await _tap(tester, 'Production stations');
+    expect(find.text('Synthetic kitchen'), findsOneWidget);
+
+    // Flush the rejected Future before the rebuilt FutureBuilder subscribes.
+    await tester.tap(find.text('Refresh stations'));
+    await tester.idle();
+    expect(tester.takeException(), isNull);
+    await tester.pumpAndSettle();
+    expect(find.text('Could not load'), findsOneWidget);
+    expect(find.text('Synthetic kitchen'), findsNothing);
+
+    await tester.tap(find.text('Retry'));
+    await tester.idle();
+    expect(tester.takeException(), isNull);
+    await tester.pumpAndSettle();
+    expect(find.text('Could not load'), findsOneWidget);
+
+    await _tap(tester, 'Retry');
+    expect(calls, 4);
+    expect(find.text('Could not load'), findsNothing);
+    expect(find.text('Synthetic bar'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('lazy open displays independent configuration and refreshes', (
     tester,
   ) async {

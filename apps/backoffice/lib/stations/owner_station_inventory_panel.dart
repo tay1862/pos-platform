@@ -72,10 +72,18 @@ class _StationInventory extends StatefulWidget {
 }
 
 class _StationInventoryState extends State<_StationInventory> {
-  late var _request = widget.reader.readStations();
+  late Future<List<StationInventoryRow>?> _request = _read();
+
+  Future<List<StationInventoryRow>?> _read() async {
+    try {
+      return await widget.reader.readStations();
+    } catch (_) {
+      return null;
+    }
+  }
 
   void _reload() {
-    final request = widget.reader.readStations();
+    final request = _read();
     setState(() {
       _request = request;
     });
@@ -98,7 +106,7 @@ class _StationInventoryState extends State<_StationInventory> {
             header: true,
             child: Text(title, style: Theme.of(context).textTheme.titleMedium),
           ),
-          FutureBuilder<List<StationInventoryRow>>(
+          FutureBuilder<List<StationInventoryRow>?>(
             future: _request,
             builder: (context, snapshot) {
               if (snapshot.connectionState != ConnectionState.done) {
