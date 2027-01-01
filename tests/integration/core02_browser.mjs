@@ -933,10 +933,20 @@ try {
     await clickVisibleSemantics('ຈັດການສາຂາ', 'button');
     await poll(async () => {
       const tree = await cdp('Accessibility.getFullAXTree');
-      return tree.nodes.some(node => !node.ignored && node.role?.value === 'button' &&
-        node.name?.value === 'ລາຍການຈຸດຂາຍ') &&
-        !tree.nodes.some(node => !node.ignored && String(node.name?.value ?? '').includes('Fixture filter A'));
-    }, 'Branch workspace leaked hidden saved filters', 400);
+      const visible = tree.nodes.filter(node => !node.ignored);
+      // Chromium may retain static text values in hidden platform text-input
+      // forms after a Flutter text dialog is closed. These are not the
+      // Catalog's saved-filter action buttons or search textbox.
+      const hiddenCatalogControls = visible.some(node => {
+        const name = String(node.name?.value ?? '');
+        return (node.role?.value === 'button' &&
+          (name.includes('Fixture filter A') || name === 'ຕົວກອງທີ່ເກັບໄວ້' ||
+            name === 'ເຊື່ອງຕົວກອງທີ່ເກັບໄວ້' || name === 'ລ້າງຕົວກອງ')) ||
+          (node.role?.value === 'textbox' && name.includes('ຊື່, SKU ຫຼື ບາໂຄດ'));
+      });
+      return visible.some(node => node.role?.value === 'button' &&
+        node.name?.value === 'ລາຍການຈຸດຂາຍ') && !hiddenCatalogControls;
+    }, 'Branch workspace leaked hidden Catalog saved-filter or search controls', 400);
     await clickVisibleSemantics('ເມນູສິນຄ້າ', 'button');
     await poll(() => draftShows(['ໃຊ້: Fixture filter A']), 'Saved filter lost across workspace navigation', 400);
     assert(!events.slice(navViewStart).some(event => ['POST','PATCH','PUT','DELETE'].includes(event.method)), 'Workspace navigation made a mutation request');
