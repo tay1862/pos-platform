@@ -1346,6 +1346,86 @@ try {
     assert(!events.slice(b04PageStart).some(event => ['POST','PATCH','PUT','DELETE'].includes(event.method)),
       'B04 connected pagination and drafting made a mutation request');
 
+    // Locale changes on a fully connected workspace must preserve the open
+    // local-only draft, while actual management reads remain usable.
+    const localeFirstPath = '/v1/modifier-groups?limit=5';
+    const localeFirst = await api(localeFirstPath, 200);
+    assert(localeFirst.next);
+    const localeSecondPath = localeFirstPath + '&after=' + encodeURIComponent(localeFirst.next);
+    const localeSecond = await api(localeSecondPath, 200);
+    assert.equal(localeSecond.items.length, 1);
+    const localeDraftRecord = localeSecond.items[0];
+    const localeDraftPreview = 'Local paged modifier preview · ' + localeDraftRecord.min_select + '–' + localeDraftRecord.max_select;
+    const localeStations = await api(stationsPath, 200);
+    const localeBranch = await api(branchPath, 200);
+    const localeSettings = await api('/v1/settings', 200);
+    const localeStart = events.length;
+    const hasControl = async (label, role = 'button') => {
+      const tree = await cdp('Accessibility.getFullAXTree');
+      return tree.nodes.some(node => !node.ignored && node.role?.value === role && node.name?.value === label);
+    };
+    const assertDraftLocale = async ({language, back, discard, field, changes, section}) => {
+      await poll(async () => await shows([localeDraftPreview, changes]) &&
+        await hasControl(language) && await hasControl(back) && await hasControl(discard) &&
+        await hasControl(field, 'textbox') && await hasControl(section),
+      'B04 draft or translated controls missing after locale change: ' + language, 400);
+    };
+    const changeLanguage = async (current, selected, next) => {
+      await clickVisibleSemantics(current, 'button');
+      await delay(350); // Same popup animation as the earlier Catalog dropdowns.
+      await clickVisibleSemantics(selected, 'menuitem');
+      await poll(() => hasControl(next), 'Back Office locale did not switch to ' + next, 400);
+    };
+    const laoDraft = {language:'ພາສາ', back:'ກັບຫາລາຍການ', discard:'ລຶບແບບຮ່າງ',
+      field:'ຊື່ກຸ່ມ', changes:'ການປ່ຽນແປງ', section:'ເມນູສິນຄ້າ'};
+    const englishDraft = {language:'Language', back:'Back to configuration', discard:'Discard draft',
+      field:'Group name', changes:'Proposed changes', section:'Catalog'};
+    const thaiDraft = {language:'ภาษา', back:'กลับไปรายการ', discard:'ทิ้งฉบับร่าง',
+      field:'ชื่อกลุ่ม', changes:'การเปลี่ยนแปลงที่เสนอ', section:'แคตตาล็อก'};
+    await assertDraftLocale(laoDraft);
+    await changeLanguage('ພາສາ', 'English', 'Language');
+    await assertDraftLocale(englishDraft);
+    await clickVisibleSemantics('Branch management', 'button');
+    await poll(async () => await hasControl('Branch settings') &&
+      !await hasControl('Group name', 'textbox'), 'English Branch workspace did not hide the draft', 400);
+    const englishBranchStart = events.length;
+    await clickVisibleSemantics('Branch settings', 'button');
+    await poll(() => [branchPath, '/v1/settings'].every(path => events.slice(englishBranchStart)
+      .some(event => event.path === path && event.method === 'GET' && event.status === 200)),
+      'English B11 branch settings GETs missing', 400);
+    await poll(() => shows(['Current configuration · Read only', 'Branch profile', 'Store defaults', localeBranch.name]),
+      'English B11 configuration did not render actual branch data', 400);
+    await clickVisibleSemantics('Close branch settings', 'button');
+    await clickVisibleSemantics('Catalog', 'button');
+    await assertDraftLocale(englishDraft);
+
+    await changeLanguage('Language', 'ไทย', 'ภาษา');
+    await assertDraftLocale(thaiDraft);
+    await clickVisibleSemantics('จุดผลิตอาหาร', 'button');
+    await poll(async () => await hasControl('รายการสถานีผลิต') &&
+      !await hasControl('ชื่อกลุ่ม', 'textbox'), 'Thai Production did not hide the draft', 400);
+    const thaiStationStart = events.length;
+    await clickVisibleSemantics('รายการสถานีผลิต', 'button');
+    await poll(() => events.slice(thaiStationStart).some(event =>
+      event.path === stationsPath && event.method === 'GET' && event.status === 200),
+      'Thai station inventory GET missing', 400);
+    await poll(() => shows(['โหลดสถานีใหม่', 'Synthetic Browser Kitchen', 'Synthetic Browser Bar']),
+      'Thai station configuration did not render actual fixture stations', 400);
+    await clickVisibleSemantics('ปิดรายการสถานีผลิต', 'button');
+    await clickVisibleSemantics('แคตตาล็อก', 'button');
+    await assertDraftLocale(thaiDraft);
+    await changeLanguage('ภาษา', 'ລາວ', 'ພາສາ');
+    await assertDraftLocale(laoDraft);
+    assert(!events.slice(localeStart).some(event => ['POST','PATCH','PUT','DELETE'].includes(event.method)),
+      'Language switching or read-only management navigation made a mutation request');
+    assert.deepEqual(await api(localeFirstPath, 200), localeFirst);
+    assert.deepEqual(await api(localeSecondPath, 200), localeSecond);
+    assert.deepEqual(await api(stationsPath, 200), localeStations);
+    assert.deepEqual(await api(branchPath, 200), localeBranch);
+    assert.deepEqual(await api('/v1/settings', 200), localeSettings);
+    await captureOwnerWebDiagnostic();
+    console.log('PASS compiled Lao English Thai Lao locale switching, translated ordinary B04/B11/B05 controls, retained local draft, actual reads and unchanged records/no UI writes');
+
     serveOwnerWeb = false;
   }
 
