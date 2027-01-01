@@ -22,7 +22,7 @@ Map<String, Object?> _profile() => {
 
 Map<String, Object?> _settings() => {
   'store_id': _store.storeId,
-  'version': 0,
+  'version': 1,
   'theme': 'SYSTEM',
   'operating_days': [7, 5, 6],
 };
@@ -93,9 +93,18 @@ void main() {
         ),
         ('Fixture branch', 'LAK', 'Asia/Vientiane', '04:30:00', 3, 2),
       );
-      expect((settings.version, settings.theme), (0, StoreTheme.system));
+      expect((settings.version, settings.theme), (1, StoreTheme.system));
       expect(settings.operatingDays, [5, 6, 7]);
       expect(() => settings.operatingDays.add(4), throwsUnsupportedError);
+      final legacy = await OwnerBranchSettings(
+        (_) async => {
+          ..._settings(),
+          'version': 0,
+          'operating_days': [1, 2, 3, 4, 5, 6, 7],
+        },
+      ).readBranchSettings(_store);
+      expect((legacy.version, legacy.theme), (0, StoreTheme.system));
+      expect(legacy.operatingDays, [1, 2, 3, 4, 5, 6, 7]);
     },
   );
 
@@ -127,6 +136,12 @@ void main() {
         {'store_id': 'other-store'},
         {'theme': 'UNKNOWN'},
         {'version': -1},
+        {'version': 0},
+        {
+          'version': 0,
+          'theme': 'DARK',
+          'operating_days': [1, 2, 3, 4, 5, 6, 7],
+        },
         {'operating_days': []},
         {
           'operating_days': [0],
@@ -175,7 +190,7 @@ void main() {
       expect(reader.profileReads, [_store]);
       expect(reader.settingsReads, [_store, _store]);
       expect(find.text('ວັນເປີດຮ້ານ: ສຸກ, ເສົາ, ອາທິດ'), findsOneWidget);
-      expect(find.text('ເວີຊັນການຕັ້ງຄ່າ: 0'), findsOneWidget);
+      expect(find.text('ເວີຊັນການຕັ້ງຄ່າ: 1'), findsOneWidget);
       expect(find.text('ລອງໃໝ່'), findsNothing);
       await tester.ensureVisible(find.text('ປິດການຕັ້ງຄ່າສາຂາ'));
       await tester.tap(find.text('ປິດການຕັ້ງຄ່າສາຂາ'));
@@ -189,8 +204,9 @@ void main() {
     (tester) async {
       final profile = Completer<BranchProfile>();
       final settings = Completer<BranchSettings>();
-      final reader = _Reader()
-        ..profile = () => profile.future..settings = () => settings.future;
+      final reader = _Reader();
+      reader.profile = () => profile.future;
+      reader.settings = () => settings.future;
       await tester.pumpWidget(_app(reader, locale: const Locale('en')));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Branch settings'));

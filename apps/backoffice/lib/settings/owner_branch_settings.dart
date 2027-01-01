@@ -83,8 +83,13 @@ final class OwnerBranchSettings implements OwnerBranchSettingsReader {
     for (final day in rawDays) {
       if (day is! int || day < 1 || day > 7 || !days.add(day)) throw _invalid;
     }
+    final version = _version(data['version'], minimum: 0);
+    // Version zero can only represent the absent legacy row with defaults.
+    if (version == 0 && (theme != StoreTheme.system || days.length != 7)) {
+      throw _invalid;
+    }
     return BranchSettings(
-      version: _version(data['version'], minimum: 0),
+      version: version,
       theme: theme,
       operatingDays: days.toList()..sort(),
     );
