@@ -14,6 +14,8 @@ import 'owner_product_detail.dart';
 import 'owner_product_detail_panel.dart';
 import 'owner_product_draft_form.dart';
 import 'owner_product_saved_views.dart';
+import 'owner_product_route.dart';
+import 'owner_product_page_routes.dart';
 
 enum _StatusFilter { all, yes, no }
 
@@ -43,6 +45,8 @@ class _OwnerProductsState extends State<OwnerProducts> {
   bool _showSavedViews = false;
   int _filterRevision = 0;
   ProductPage? _page;
+  StoreRef? _loadedPageScope;
+  OwnerProductReader? _loadedPageReader;
   String? _detailId;
   ProductSettings? _activeDraft;
   final _drafts = <String, ProductBasicDraft>{};
@@ -93,6 +97,8 @@ class _OwnerProductsState extends State<OwnerProducts> {
 
   Future<void> _load() async {
     final generation = ++_generation;
+    final scope = widget.scope;
+    final reader = widget.reader;
     final query = ProductQuery(
       search: _submittedSearch,
       category: _category,
@@ -106,11 +112,18 @@ class _OwnerProductsState extends State<OwnerProducts> {
     setState(() {
       _selected.clear();
       _page = null;
+      _loadedPageReader = null;
       _failed = false;
     });
     try {
-      final page = await widget.reader.readProducts(query);
-      if (mounted && _generation == generation) setState(() => _page = page);
+      final page = await reader.readProducts(query);
+      if (mounted && _generation == generation) {
+        setState(() {
+          _page = page;
+          _loadedPageScope = scope;
+          _loadedPageReader = reader;
+        });
+      }
     } catch (_) {
       if (mounted && _generation == generation) setState(() => _failed = true);
     }
@@ -1141,8 +1154,19 @@ class _OwnerProductsState extends State<OwnerProducts> {
                 'เปลี่ยนคำค้นหรือตัวกรอง',
               ),
             )
-          else
+          else ...[
+            if (widget.reader
+                case final OwnerProductPageRouteReader routeReader)
+              if (!_editingLocked &&
+                  _loadedPageScope == widget.scope &&
+                  identical(_loadedPageReader, widget.reader))
+                OwnerProductPageRoutes(
+                  key: ValueKey((page, widget.scope, routeReader)),
+                  page: page,
+                  reader: routeReader,
+                ),
             _results(context, page.items),
+          ],
           const SizedBox(height: PosSpace.sm),
           Wrap(
             crossAxisAlignment: WrapCrossAlignment.center,

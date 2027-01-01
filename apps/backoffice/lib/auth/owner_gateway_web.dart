@@ -49,6 +49,7 @@ final class _BrowserOwnerGateway
         OwnerBulkBranchPriceWriter,
         OwnerProductDetailReader,
         OwnerProductRouteReader,
+        OwnerProductPageRouteReader,
         OwnerCatalogConfigurationReader,
         OwnerModifierGroupDetailReader {
   static const _signOutIntent = 'pos.owner.sign-out-pending.v1';
@@ -227,6 +228,11 @@ final class _BrowserOwnerGateway
     String productId,
     String categoryId,
   ) => OwnerProductRoute(_request).readProductRoute(productId, categoryId);
+
+  @override
+  Future<Map<String, ProductRoutePreview>> readProductPageRoutes(
+    List<RoutePageTarget> targets,
+  ) => OwnerProductRoute(_request).readProductPageRoutes(targets);
 
   @override
   Future<CatalogConfigurationPage> readCatalogConfiguration(
