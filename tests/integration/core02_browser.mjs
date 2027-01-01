@@ -1230,6 +1230,9 @@ try {
     await expectCursorPage(beforeSortPage, cursorSearch, cursorAnchor, 2, cursorSecond);
 
     await clickVisibleSemantics('ຈັດລຽງ ລຳດັບເລີ່ມຕົ້ນ', 'button');
+    // Flutter exposes the AX menu before the popup's entry animation
+    // settles. Wait before taking pointer coordinates for the menu item.
+    await delay(350);
     const sortChangeStart = events.length;
     await clickVisibleSemantics('SKU', 'menuitem');
     const skuOrder = [...cursorProducts].reverse();
@@ -1242,6 +1245,7 @@ try {
     await expectCursorPage(afterSortPage, cursorSearch, skuFirst.at(-1).id, 2, skuSecond, skuOptions);
 
     await clickVisibleSemantics('ໝວດໝູ່ ທັງໝົດ', 'button');
+    await delay(350);
     const categoryChangeStart = events.length;
     await clickVisibleSemantics('Browser Fixture Category', 'menuitem');
     const filteredSkuRows = skuOrder.filter(row => row.category_id === category);
