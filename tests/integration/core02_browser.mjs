@@ -1437,7 +1437,6 @@ try {
     'Connected Back Office did not lay out in a 390×844 CSS viewport', 400);
 
     const phoneStart = events.length;
-    let phoneScrolls = 0;
     const phonePoint = async (label, role) => {
       const {nodes} = await cdp('Accessibility.getFullAXTree');
       const candidates = nodes.filter(node => !node.ignored && node.backendDOMNodeId &&
@@ -1455,17 +1454,19 @@ try {
       }
       return null;
     };
+    const swipePhone = async (direction, distance = 400) => {
+      await cdp('Input.synthesizeScrollGesture', {
+        x:328,y:direction > 0 ? 680 : 190,yDistance:direction * -distance,
+        gestureSourceType:'touch',preventFling:true,speed:900,
+      });
+      await delay(120);
+    };
     const revealOnPhone = async (label, role, direction) => {
       for (let step = 0; step <= 6; step++) {
         const point = await phonePoint(label, role);
         if (point) return point;
         if (step === 6) break;
-        await cdp('Input.synthesizeScrollGesture', {
-          x:348,y:direction > 0 ? 670 : 190,yDistance:direction * -400,
-          gestureSourceType:'touch',preventFling:true,speed:900,
-        });
-        phoneScrolls++;
-        await delay(120);
+        await swipePhone(direction);
       }
       throw Error('Phone scrolling did not reveal an on-screen control: ' + label);
     };
@@ -1475,7 +1476,12 @@ try {
       await cdp('Input.dispatchTouchEvent', {type:'touchEnd',touchPoints:[]});
     };
 
-    await revealOnPhone(laoDraft.section, 'button', -1);
+    const phoneMenuAtTop = await revealOnPhone(laoDraft.section, 'button', -1);
+    await swipePhone(1, 560);
+    await poll(async () => {
+      const menuAfterSwipe = await phonePoint(laoDraft.section, 'button');
+      return !menuAfterSwipe || menuAfterSwipe.y < phoneMenuAtTop.y - 80;
+    }, 'Touch swipe did not move the visible phone navigation', 400);
     await revealOnPhone(localeDraftPreview, null, 1);
     await tapOnPhone('ຈັດການສາຂາ', -1);
     await poll(async () => await hasControl('ການຕັ້ງຄ່າສາຂາ') &&
@@ -1493,8 +1499,8 @@ try {
     await tapOnPhone(laoDraft.section, -1);
     await poll(async () => await shows([localeDraftPreview]) &&
       await hasControl(laoDraft.field, 'textbox'), 'Phone Catalog did not restore the local B04 draft', 400);
+    await swipePhone(1, 560);
     await revealOnPhone(localeDraftPreview, null, 1);
-    assert(phoneScrolls > 0, 'Phone rehearsal did not exercise viewport scrolling');
     assert.deepEqual(await api(localeFirstPath, 200), localeFirst);
     assert.deepEqual(await api(localeSecondPath, 200), localeSecond);
     assert.deepEqual(await api(branchPath, 200), localeBranch);
