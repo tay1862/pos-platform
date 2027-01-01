@@ -9,6 +9,8 @@ import '../catalog/owner_catalog_workspace.dart';
 import 'owner_branch_label.dart';
 import '../settings/owner_branch_settings.dart';
 import '../settings/owner_branch_settings_panel.dart';
+import '../registers/owner_register_inventory.dart';
+import '../registers/owner_register_inventory_panel.dart';
 import 'owner_business_catalog.dart';
 import 'owner_gateway.dart';
 
@@ -430,9 +432,30 @@ class _OwnerAppState extends State<OwnerApp> {
         )) ...[
           const SizedBox(height: PosSpace.sm),
           OwnerBranchSettingsPanel(
-            key: ValueKey((userId, selectedStore, settingsReader)),
+            key: ValueKey((
+              OwnerBranchSettingsPanel,
+              userId,
+              selectedStore,
+              settingsReader,
+            )),
             store: selectedStore,
             reader: settingsReader,
+          ),
+        ],
+        if ((_identity, widget.gateway) case (
+          OwnerIdentity(:final userId, store: final selectedStore?),
+          final OwnerRegisterInventoryReader registerReader,
+        )) ...[
+          const SizedBox(height: PosSpace.sm),
+          OwnerRegisterInventoryPanel(
+            key: ValueKey((
+              OwnerRegisterInventoryPanel,
+              userId,
+              selectedStore,
+              registerReader,
+            )),
+            scope: selectedStore,
+            reader: registerReader,
           ),
         ],
         if ((_identity?.store, widget.gateway) case (
