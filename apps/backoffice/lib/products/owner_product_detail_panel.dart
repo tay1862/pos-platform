@@ -31,10 +31,19 @@ class OwnerProductDetailPanel extends StatefulWidget {
 class _OwnerProductDetailPanelState extends State<OwnerProductDetailPanel> {
   static const _modifierPageSize = 6;
   int _modifierLimit = _modifierPageSize;
-  late var _request = widget.reader.readProductDetail(widget.id);
+  late Future<ProductSettings?> _request = _read();
+
+  Future<ProductSettings?> _read() async {
+    // Observe a fast failure before the rebuilt FutureBuilder subscribes.
+    try {
+      return await widget.reader.readProductDetail(widget.id);
+    } catch (_) {
+      return null;
+    }
+  }
 
   void _retry() {
-    final request = widget.reader.readProductDetail(widget.id);
+    final request = _read();
     setState(() {
       _request = request;
     });
@@ -86,7 +95,7 @@ class _OwnerProductDetailPanelState extends State<OwnerProductDetailPanel> {
               ],
             ),
             const SizedBox(height: PosCompact.gap),
-            FutureBuilder<ProductSettings>(
+            FutureBuilder<ProductSettings?>(
               future: _request,
               builder: (context, snapshot) {
                 if (snapshot.connectionState != ConnectionState.done) {
@@ -307,17 +316,25 @@ class _ProductReferenceName extends StatefulWidget {
 }
 
 class _ProductReferenceNameState extends State<_ProductReferenceName> {
-  late var _name = widget.read(widget.id);
+  late Future<String?> _name = _read();
+
+  Future<String?> _read() async {
+    try {
+      return await widget.read(widget.id);
+    } catch (_) {
+      return null;
+    }
+  }
 
   void _retry() {
-    final request = widget.read(widget.id);
+    final request = _read();
     setState(() {
       _name = request;
     });
   }
 
   @override
-  Widget build(BuildContext context) => FutureBuilder<String>(
+  Widget build(BuildContext context) => FutureBuilder<String?>(
     future: _name,
     builder: (context, snapshot) {
       if (snapshot.connectionState != ConnectionState.done) {
