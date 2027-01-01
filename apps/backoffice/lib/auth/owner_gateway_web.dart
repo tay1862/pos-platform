@@ -8,6 +8,7 @@ import 'owner_business_catalog.dart';
 import '../settings/owner_branch_settings.dart';
 import '../registers/owner_register_inventory.dart';
 import '../stations/owner_station_inventory.dart';
+import '../stations/owner_station_routes.dart';
 import '../catalog/owner_catalog_configuration.dart';
 import '../products/owner_product_catalog.dart';
 import '../products/owner_bulk_availability.dart';
@@ -43,6 +44,7 @@ final class _BrowserOwnerGateway
         OwnerBranchSettingsReader,
         OwnerRegisterInventoryReader,
         OwnerStationInventoryReader,
+        OwnerStationRoutesReader,
         OwnerBulkAvailabilityWriter,
         OwnerBulkBranchPriceWriter,
         OwnerProductDetailReader,
@@ -181,6 +183,14 @@ final class _BrowserOwnerGateway
   @override
   Future<List<StationInventoryRow>> readStations() =>
       OwnerStationInventory(_requestData).readStations();
+
+  @override
+  Future<List<ConfiguredRoute>> readStationRoutes() =>
+      OwnerStationRoutes(_request).readStationRoutes();
+
+  @override
+  Future<String> readRouteTargetName(ConfiguredRoute route) =>
+      OwnerStationRoutes(_request).readRouteTargetName(route);
 
   @override
   Future<ProductPage> readProducts(ProductQuery query) =>

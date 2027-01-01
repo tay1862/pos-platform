@@ -225,9 +225,9 @@ async function captureOwnerWebDiagnostic() {
   } catch (error) { console.log('Owner web diagnostic unavailable:', String(error)); }
 }
 
-async function api(path, expected, payload) {
+async function api(path, expected, payload, method = 'POST') {
   const options = payload === undefined ? {} : {
-    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
+    method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
   };
   const response = await evaluate(`(async () => {
     const response = await fetch(${JSON.stringify(path)}, ${JSON.stringify(options)});
@@ -470,6 +470,38 @@ try {
         !tree.nodes.some(node => !node.ignored && String(node.name?.value ?? '').includes('Synthetic Browser Kitchen'));
     }, 'B05 station inventory did not close', 400);
     console.log('PASS compiled B05 branch station inventory actual empty, active/inactive GET and refresh, unchanged records, no UI writes');
+
+    // B05 route inventory reads only actual configured rows. This fixture
+    // has no route rows yet; populated states are covered by widget tests.
+    const routesBaseline = await api('/v1/station-routes', 200);
+    assert.deepEqual(routesBaseline.category_routes, []);
+    assert.deepEqual(routesBaseline.product_routes, []);
+    const routesStart = events.length;
+    await clickVisibleSemantics('ເສັ້ນທາງອໍເດີ', 'button');
+    await poll(() => events.slice(routesStart).some(event =>
+      event.path === '/v1/station-routes' && event.method === 'GET' && event.status === 200),
+      'B05 actual route inventory GET missing', 400);
+    await poll(async () => {
+      const tree = await cdp('Accessibility.getFullAXTree');
+      return tree.nodes.some(node => !node.ignored &&
+        String(node.name?.value || '').includes('ຍັງບໍ່ມີເສັ້ນທາງທີ່ກຳນົດ'));
+    }, 'B05 actual empty route inventory did not render', 400);
+    const routeRefreshStart = events.length;
+    await clickVisibleSemantics('ໂຫຼດເສັ້ນທາງຄືນ', 'button');
+    await poll(() => events.slice(routeRefreshStart).some(event =>
+      event.path === '/v1/station-routes' && event.method === 'GET' && event.status === 200),
+      'B05 route refresh did not GET', 400);
+    assert.deepEqual(await api('/v1/station-routes', 200), routesBaseline);
+    assert(!events.slice(routesStart).some(event => ['POST','PATCH','PUT','DELETE'].includes(event.method)),
+      'B05 route inventory made a mutation request');
+    await clickVisibleSemantics('ປິດເສັ້ນທາງອໍເດີ', 'button');
+    await poll(async () => {
+      const tree = await cdp('Accessibility.getFullAXTree');
+      return tree.nodes.some(node => !node.ignored && node.role?.value === 'button' &&
+        node.name?.value === 'ເສັ້ນທາງອໍເດີ') &&
+        !tree.nodes.some(node => !node.ignored && String(node.name?.value || '').includes('ຍັງບໍ່ມີເສັ້ນທາງທີ່ກຳນົດ'));
+    }, 'B05 route inventory did not close', 400);
+    console.log('PASS compiled B05 configured route inventory actual empty GET, refresh, unchanged records/no UI writes');
 
     await cdp('Emulation.clearDeviceMetricsOverride');
 
@@ -889,6 +921,75 @@ try {
     await poll(async () => !await draftShows(['ໃຊ້: Fixture filter A']), 'B02 saved view did not remove locally', 400);
     assert(!events.slice(savedViewStart).some(event => ['POST','PATCH','PUT','DELETE'].includes(event.method)), 'Saved filter actions made a mutating request');
     console.log('PASS compiled B02 named workspace-only saved filter applied actual submitted query and first page, reset/remove, unchanged actual products/no writes');
+
+    // Seed configured routes only after the earlier catalog scenarios have
+    // exercised the same products with no routes. Observe UI reads separately.
+    const configuredPath = '/v1/station-routes';
+    const routeStation = stationBaseline.find(station => station.name === 'Synthetic Browser Kitchen');
+    assert(routeStation?.active, 'The disposable fixture needs its active kitchen station');
+    await api(configuredPath, 200, {
+      command_id: randomUUID(), target_id: category, expected_version: 0, target: 'category',
+      route: {kind: 'station', station_id: routeStation.id},
+    }, 'PUT');
+    await api(configuredPath, 200, {
+      command_id: randomUUID(), target_id: first, expected_version: 0, target: 'product',
+      route: {kind: 'inherit_category'},
+    }, 'PUT');
+    const configuredBaseline = await api(configuredPath, 200);
+    assert.deepEqual(configuredBaseline.category_routes, [{
+      target_id: category, station_id: routeStation.id, production_required: true, version: 1,
+    }]);
+    assert.deepEqual(configuredBaseline.product_routes, [{
+      target_id: first, station_id: null, production_required: false, inherit_category: true, version: 1,
+    }]);
+
+    const configuredStart = events.length;
+    await visit(origin);
+    await poll(() => events.slice(configuredStart).some(event =>
+      new URL(event.path, origin).pathname === '/v1/products' && event.status === 200),
+    'B05 populated route fixture did not restore the connected Owner workspace', 600);
+    await enableOwnerWebAccessibility();
+    assert(!events.slice(configuredStart).some(event => event.path === configuredPath),
+      'B05 populated routes loaded before the panel opened');
+    await clickVisibleSemantics('ເສັ້ນທາງອໍເດີ', 'button');
+    await poll(() => events.slice(configuredStart).some(event =>
+      event.path === configuredPath && event.method === 'GET' && event.status === 200),
+    'B05 configured route GET missing', 400);
+    await poll(() => draftShows([
+      'ເສັ້ນທາງທີ່ກຳນົດ · ອ່ານຢ່າງດຽວ', 'ໜ້າ 1 · 2 ລາຍການ',
+      'ໝວດອາຫານ · ຄ່າເລີ່ມຕົ້ນ', 'Synthetic Browser Kitchen', category,
+      'ສິນຄ້າ · ກຳນົດສະເພາະ', 'ຕາມໝວດ', first, 'ເວີຊັນ 1',
+    ]), 'B05 saved category and product route states did not render', 400);
+    const categoryDetailPath = `/v1/categories/${category}`;
+    const productDetailPath = `/v1/products/${first}`;
+    assert(!events.slice(configuredStart).some(event => [categoryDetailPath, productDetailPath].includes(event.path)),
+      'B05 route rows requested target names eagerly');
+    const categoryNameStart = events.length;
+    await clickVisibleSemantics('ເບິ່ງຊື່ລາຍການ', 'button');
+    await poll(() => events.slice(categoryNameStart).some(event =>
+      event.path === categoryDetailPath && event.method === 'GET' && event.status === 200),
+    'B05 category route name did not use the existing detail GET', 400);
+    await poll(() => draftShows(['Browser Fixture Category']), 'B05 category route name did not render', 400);
+    const productNameStart = events.length;
+    await clickVisibleSemantics('ເບິ່ງຊື່ລາຍການ', 'button');
+    await poll(() => events.slice(productNameStart).some(event =>
+      event.path === productDetailPath && event.method === 'GET' && event.status === 200),
+    'B05 product route name did not use the existing detail GET', 400);
+    await poll(async () => {
+      const tree = await cdp('Accessibility.getFullAXTree');
+      return tree.nodes.some(node => !node.ignored &&
+        !['button','checkbox'].includes(node.role?.value) &&
+        String(node.name?.value ?? '').includes('Synthetic Product A'));
+    }, 'B05 product route name did not render', 400);
+    assert.deepEqual(await api(configuredPath, 200), configuredBaseline);
+    assert.deepEqual(await api(stationsPath, 200), stationBaseline);
+    assert.deepEqual(await api(categoryDetailPath, 200), baselineCategory);
+    assert.deepEqual(await api(productDetailPath, 200), restored);
+    assert(!events.slice(configuredStart).some(event => ['POST','PATCH','PUT','DELETE'].includes(event.method)),
+      'B05 populated route inspection made a mutation request');
+    await captureOwnerWebDiagnostic();
+    console.log('PASS compiled B05 populated category-to-station and product inheritance, lazy actual name GETs, unchanged snapshots/no UI writes');
+
     serveOwnerWeb = false;
   }
 
