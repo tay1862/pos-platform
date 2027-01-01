@@ -104,12 +104,14 @@ class _OwnerWorkspaceSectionsState extends State<OwnerWorkspaceSections> {
         // the subtree and its pending display interest.
         if (selected == _Section.production)
           Column(
+            key: const ValueKey(_Section.production),
             crossAxisAlignment: CrossAxisAlignment.stretch,
             spacing: PosSpace.sm,
             children: widget.production,
           ),
         if (selected == _Section.branch)
           Column(
+            key: const ValueKey(_Section.branch),
             crossAxisAlignment: CrossAxisAlignment.stretch,
             spacing: PosSpace.sm,
             children: widget.branch,

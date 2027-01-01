@@ -334,6 +334,9 @@ try {
 
     // Real backend read-only B11, before any catalog fixture writes.
     await cdp('Emulation.setDeviceMetricsOverride', {width:430,height:1600,deviceScaleFactor:1,mobile:false});
+    await poll(() => evaluate('window.innerWidth === 430 && window.innerHeight === 1600'),
+      'Narrow workspace viewport did not settle', 400);
+    await delay(150);
     await clickVisibleSemantics('ຈັດການສາຂາ', 'button');
     await poll(async () => {
       const tree = await cdp('Accessibility.getFullAXTree');

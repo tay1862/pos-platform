@@ -303,7 +303,10 @@ class _OwnerAppState extends State<OwnerApp> {
           ],
         ),
         body: SafeArea(
-          child: Center(
+          child: Align(
+            alignment: _step == _AccessStep.office && !_scopeNeedsCheck
+                ? Alignment.topCenter
+                : Alignment.center,
             child: ConstrainedBox(
               constraints: BoxConstraints(
                 maxWidth:
@@ -314,7 +317,10 @@ class _OwnerAppState extends State<OwnerApp> {
                     : 504,
               ),
               child: ListView(
-                shrinkWrap: true,
+                // Keep the verified office anchored at the top while content
+                // length and viewport change; shorter tabs must not recenter
+                // the navigation controls. Login/setup keep their old layout.
+                shrinkWrap: _step != _AccessStep.office || _scopeNeedsCheck,
                 padding: const EdgeInsets.all(PosSpace.xl),
                 children: _content(context),
               ),
