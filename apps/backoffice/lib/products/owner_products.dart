@@ -900,8 +900,14 @@ class _OwnerProductsState extends State<OwnerProducts> {
     });
   }
 
-  Widget _productName(BuildContext context, ProductRow row) {
-    final name = Text(row.name, maxLines: 2, overflow: TextOverflow.ellipsis);
+  Widget _productName(
+    BuildContext context,
+    ProductRow row, {
+    bool wrapName = false,
+  }) {
+    final name = wrapName
+        ? Text(row.name, softWrap: true)
+        : Text(row.name, maxLines: 2, overflow: TextOverflow.ellipsis);
     if (widget.reader is! OwnerProductDetailReader) return name;
     return Tooltip(
       message: context.tr(
@@ -923,7 +929,8 @@ class _OwnerProductsState extends State<OwnerProducts> {
 
   Widget _results(BuildContext context, List<ProductRow> rows) => LayoutBuilder(
     builder: (context, size) {
-      if (size.maxWidth < PosLayout.expanded || PosCompact.largeText(context)) {
+      final largeText = PosCompact.largeText(context);
+      if (size.maxWidth < PosLayout.expanded || largeText) {
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -946,11 +953,17 @@ class _OwnerProductsState extends State<OwnerProducts> {
                                   ? (value) => _toggle(row, value == true)
                                   : null,
                             ),
-                            Expanded(child: _productName(context, row)),
+                            Expanded(
+                              child: _productName(
+                                context,
+                                row,
+                                wrapName: largeText,
+                              ),
+                            ),
                           ],
                         )
                       else
-                        _productName(context, row),
+                        _productName(context, row, wrapName: largeText),
                       Text(row.sku),
                       if (row.barcode case final barcode?) Text(barcode),
                       if (_categories[row.category] case final category?)
