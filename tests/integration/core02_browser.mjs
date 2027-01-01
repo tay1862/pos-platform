@@ -334,6 +334,17 @@ try {
 
     // Real backend read-only B11, before any catalog fixture writes.
     await cdp('Emulation.setDeviceMetricsOverride', {width:430,height:1600,deviceScaleFactor:1,mobile:false});
+    await poll(() => evaluate('window.innerWidth === 430 && window.innerHeight === 1600'),
+      'Narrow workspace viewport did not settle', 400);
+    await delay(150);
+    await clickVisibleSemantics('ຈັດການສາຂາ', 'button');
+    await poll(async () => {
+      const tree = await cdp('Accessibility.getFullAXTree');
+      return tree.nodes.some(node => !node.ignored && node.role?.value === 'button' &&
+        node.name?.value === 'ການຕັ້ງຄ່າສາຂາ') &&
+        !tree.nodes.some(node => !node.ignored && node.role?.value === 'button' &&
+          node.name?.value === 'ລາຍການສະຖານີ');
+    }, 'Branch workspace did not expose only its management panel controls', 400);
     const branchPath = `/v1/stores/${fixture.store_id}`;
     const branchBaseline = await api(branchPath, 200);
     const settingsBaseline = await api('/v1/settings', 200);
@@ -410,6 +421,7 @@ try {
 
     // B05 uses the existing API and real disposable branch. Set up two station
     // rows outside the UI observation interval, before recording inventory reads.
+    await clickVisibleSemantics('ຈຸດປຸງອາຫານ', 'button');
     const stationsPath = '/v1/stations';
     assert(!events.slice(start).some(event => event.path === stationsPath),
       'B05 inventory loaded before it was opened');
@@ -502,6 +514,7 @@ try {
         !tree.nodes.some(node => !node.ignored && String(node.name?.value || '').includes('ຍັງບໍ່ມີເສັ້ນທາງທີ່ກຳນົດ'));
     }, 'B05 route inventory did not close', 400);
     console.log('PASS compiled B05 configured route inventory actual empty GET, refresh, unchanged records/no UI writes');
+    await clickVisibleSemantics('ເມນູສິນຄ້າ', 'button');
 
     await cdp('Emulation.clearDeviceMetricsOverride');
 
@@ -766,6 +779,16 @@ try {
     assert.deepEqual(await api(`/v1/categories/${category}`, 200), baselineCategory);
     await captureOwnerWebDiagnostic();
 
+    const navDraftStart = events.length;
+    await clickVisibleSemantics('ຈຸດປຸງອາຫານ', 'button');
+    await poll(async () => await shows(['ລາຍການສະຖານີ']) &&
+      !await shows([categoryDraftName]), 'Production workspace leaked hidden catalog draft', 400);
+    await clickVisibleSemantics('ເມນູສິນຄ້າ', 'button');
+    await poll(() => shows([`${categoryDraftName} · 7`]), 'Catalog draft was not retained across workspace navigation', 400);
+    assert(!events.slice(navDraftStart).some(event => ['POST','PATCH','PUT','DELETE'].includes(event.method)),
+      'Workspace navigation made a mutation request');
+    console.log('PASS compiled workspace navigation retains the real catalog local draft and hides it while away');
+
     // Navigate directly from the open local editor: no server save.
     const modifierStart = events.length;
     await clickVisibleSemantics('ກຸ່ມຕົວເລືອກ', 'button');
@@ -906,6 +929,28 @@ try {
     await replaceDraftText('ຊື່ຕົວກອງ', 'Fixture filter A');
     await clickVisibleSemantics('ເກັບຕົວກອງ', 'button');
     await poll(() => draftShows(['ໃຊ້: Fixture filter A','ບໍ່ຂ້າມການໂຫຼດໃໝ່']), 'B02 did not save the named workspace-only filter', 400);
+    const navViewStart = events.length;
+    await clickVisibleSemantics('ຈັດການສາຂາ', 'button');
+    await poll(async () => {
+      const tree = await cdp('Accessibility.getFullAXTree');
+      const visible = tree.nodes.filter(node => !node.ignored);
+      // Chromium may retain static text values in hidden platform text-input
+      // forms after a Flutter text dialog is closed. These are not the
+      // Catalog's saved-filter action buttons or search textbox.
+      const hiddenCatalogControls = visible.some(node => {
+        const name = String(node.name?.value ?? '');
+        return (node.role?.value === 'button' &&
+          (name.includes('Fixture filter A') || name === 'ຕົວກອງທີ່ເກັບໄວ້' ||
+            name === 'ເຊື່ອງຕົວກອງທີ່ເກັບໄວ້' || name === 'ລ້າງຕົວກອງ')) ||
+          (node.role?.value === 'textbox' && name.includes('ຊື່, SKU ຫຼື ບາໂຄດ'));
+      });
+      return visible.some(node => node.role?.value === 'button' &&
+        node.name?.value === 'ລາຍການຈຸດຂາຍ') && !hiddenCatalogControls;
+    }, 'Branch workspace leaked hidden Catalog saved-filter or search controls', 400);
+    await clickVisibleSemantics('ເມນູສິນຄ້າ', 'button');
+    await poll(() => draftShows(['ໃຊ້: Fixture filter A']), 'Saved filter lost across workspace navigation', 400);
+    assert(!events.slice(navViewStart).some(event => ['POST','PATCH','PUT','DELETE'].includes(event.method)), 'Workspace navigation made a mutation request');
+    console.log('PASS compiled workspace navigation retains named saved filter and excludes hidden controls');
     const savedResetStart = events.length;
     await clickVisibleSemantics('ລ້າງຕົວກອງ', 'button');
     await poll(() => actualQuery(savedResetStart, null), 'B02 reset did not fetch actual first-page defaults', 400);
@@ -951,6 +996,7 @@ try {
     await enableOwnerWebAccessibility();
     assert(!events.slice(configuredStart).some(event => event.path === configuredPath),
       'B05 populated routes loaded before the panel opened');
+    await clickVisibleSemantics('ຈຸດປຸງອາຫານ', 'button');
     await clickVisibleSemantics('ເສັ້ນທາງອໍເດີ', 'button');
     await poll(() => events.slice(configuredStart).some(event =>
       event.path === configuredPath && event.method === 'GET' && event.status === 200),

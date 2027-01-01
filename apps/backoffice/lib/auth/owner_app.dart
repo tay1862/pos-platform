@@ -17,6 +17,7 @@ import '../stations/owner_station_routes.dart';
 import '../stations/owner_station_routes_panel.dart';
 import 'owner_business_catalog.dart';
 import 'owner_gateway.dart';
+import 'owner_workspace_sections.dart';
 
 enum _AccessStep {
   checking,
@@ -302,7 +303,10 @@ class _OwnerAppState extends State<OwnerApp> {
           ],
         ),
         body: SafeArea(
-          child: Center(
+          child: Align(
+            alignment: _step == _AccessStep.office && !_scopeNeedsCheck
+                ? Alignment.topCenter
+                : Alignment.center,
             child: ConstrainedBox(
               constraints: BoxConstraints(
                 maxWidth:
@@ -313,7 +317,10 @@ class _OwnerAppState extends State<OwnerApp> {
                     : 504,
               ),
               child: ListView(
-                shrinkWrap: true,
+                // Keep the verified office anchored at the top while content
+                // length and viewport change; shorter tabs must not recenter
+                // the navigation controls. Login/setup keep their old layout.
+                shrinkWrap: _step != _AccessStep.office || _scopeNeedsCheck,
                 padding: const EdgeInsets.all(PosSpace.xl),
                 children: _content(context),
               ),
@@ -430,83 +437,76 @@ class _OwnerAppState extends State<OwnerApp> {
           () => _run(_chooseBusinesses),
         ),
         _signOutButton(context),
-        if ((_identity, widget.gateway) case (
-          OwnerIdentity(:final userId, store: final selectedStore?),
-          final OwnerBranchSettingsReader settingsReader,
-        )) ...[
-          const SizedBox(height: PosSpace.sm),
-          OwnerBranchSettingsPanel(
+        if (_identity case OwnerIdentity(
+          :final userId,
+          store: final selectedStore?,
+        ))
+          OwnerWorkspaceSections(
             key: ValueKey((
-              OwnerBranchSettingsPanel,
+              OwnerWorkspaceSections,
               userId,
               selectedStore,
-              settingsReader,
+              widget.gateway,
             )),
-            store: selectedStore,
-            reader: settingsReader,
+            catalog: switch (widget.gateway) {
+              final OwnerProductReader reader => OwnerCatalogWorkspace(
+                key: ValueKey(selectedStore),
+                reader: reader,
+                scope: selectedStore,
+                branchLabel: _selected?.storeName,
+                businessLabel: _selected?.tenantName,
+              ),
+              _ => null,
+            },
+            production: [
+              if (widget.gateway case final OwnerStationInventoryReader reader)
+                OwnerStationInventoryPanel(
+                  key: ValueKey((
+                    OwnerStationInventoryPanel,
+                    userId,
+                    selectedStore,
+                    reader,
+                  )),
+                  scope: selectedStore,
+                  reader: reader,
+                ),
+              if (widget.gateway case final OwnerStationRoutesReader reader)
+                OwnerStationRoutesPanel(
+                  key: ValueKey((
+                    OwnerStationRoutesPanel,
+                    userId,
+                    selectedStore,
+                    reader,
+                  )),
+                  scope: selectedStore,
+                  reader: reader,
+                ),
+            ],
+            branch: [
+              if (widget.gateway case final OwnerBranchSettingsReader reader)
+                OwnerBranchSettingsPanel(
+                  key: ValueKey((
+                    OwnerBranchSettingsPanel,
+                    userId,
+                    selectedStore,
+                    reader,
+                  )),
+                  store: selectedStore,
+                  reader: reader,
+                ),
+              if (widget.gateway case final OwnerRegisterInventoryReader reader)
+                OwnerRegisterInventoryPanel(
+                  key: ValueKey((
+                    OwnerRegisterInventoryPanel,
+                    userId,
+                    selectedStore,
+                    reader,
+                  )),
+                  scope: selectedStore,
+                  reader: reader,
+                ),
+            ],
           ),
-        ],
-        if ((_identity, widget.gateway) case (
-          OwnerIdentity(:final userId, store: final selectedStore?),
-          final OwnerRegisterInventoryReader registerReader,
-        )) ...[
-          const SizedBox(height: PosSpace.sm),
-          OwnerRegisterInventoryPanel(
-            key: ValueKey((
-              OwnerRegisterInventoryPanel,
-              userId,
-              selectedStore,
-              registerReader,
-            )),
-            scope: selectedStore,
-            reader: registerReader,
-          ),
-        ],
-        if ((_identity, widget.gateway) case (
-          OwnerIdentity(:final userId, store: final selectedStore?),
-          final OwnerStationInventoryReader stationReader,
-        )) ...[
-          const SizedBox(height: PosSpace.sm),
-          OwnerStationInventoryPanel(
-            key: ValueKey((
-              OwnerStationInventoryPanel,
-              userId,
-              selectedStore,
-              stationReader,
-            )),
-            scope: selectedStore,
-            reader: stationReader,
-          ),
-        ],
-        if ((_identity, widget.gateway) case (
-          OwnerIdentity(:final userId, store: final selectedStore?),
-          final OwnerStationRoutesReader routesReader,
-        )) ...[
-          const SizedBox(height: PosSpace.sm),
-          OwnerStationRoutesPanel(
-            key: ValueKey((
-              OwnerStationRoutesPanel,
-              userId,
-              selectedStore,
-              routesReader,
-            )),
-            scope: selectedStore,
-            reader: routesReader,
-          ),
-        ],
-        if ((_identity?.store, widget.gateway) case (
-          final store?,
-          final OwnerProductReader reader,
-        )) ...[
-          const SizedBox(height: PosSpace.lg),
-          OwnerCatalogWorkspace(
-            key: ValueKey(store),
-            reader: reader,
-            scope: store,
-            branchLabel: _selected?.storeName,
-            businessLabel: _selected?.tenantName,
-          ),
-        ],
       ],
       _AccessStep.signOutPending => [
         _title(
