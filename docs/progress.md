@@ -2,6 +2,18 @@
 
 The [Master Blueprint v1.0](blueprint/POS_Master_Blueprint_v1.0.md) is the approved design. Its SHA-256 is `de8a31e415beffbbb9543bcf308c2e4b67f3a6749ef50c4f26db2e03336faa12`, identical to the owner's attached copy. The [backlog](backlog.md) records all 32 tasks, dependencies and acceptance criteria.
 
+## Owner Back Office integration checkpoint — 1 January 2027, 12:03 Laos
+
+Development is **11/32 VERIFIED (34.4%), 4 REVIEW, 2 IN_PROGRESS, 15 TODO**. Main remains at two verified foundation tasks. This is reviewed development work, not production readiness.
+
+- [B05 combined PR109](https://github.com/tay1862/pos-platform/pull/109), exact `079986892b428daa3da8abf5ca43605b5aab4b88` / tree `8e9b48ca5925c24e692d329da61264296b1364fe`: hosted 6/6; 30 design, 5 mobile, 113 Back Office. Actual disposable PostgreSQL/Chromium station inventory and saved category/product routing, lazy target-name reads, unchanged records/no UI writes.
+- [B02 current-page route check PR110](https://github.com/tay1862/pos-platform/pull/110), exact `f5549e88fda409bc068c6e83ca55595251881a9e` / tree `0c66a8a28bfe237208613f9b10f7c00b5fee38f6`: hosted 5/5; 118 Back Office. Actual one route GET for loaded product names and destinations only, no per-item reads or UI writes. Local filtering is not global routing/sale readiness.
+- [Owner navigation PR111](https://github.com/tay1862/pos-platform/pull/111), corrected exact `1f6b944018e048a5210547970c243ef9f2f4d76c` / tree `efab79a0f05fc2b92c8b86bf3ec54e908b3ddc59`: hosted 5/5; 117 Back Office. Actual section switching, local catalog draft and named filter retained and hidden interactive Catalog controls absent when away. This does not establish removal of all browser-native static form artifacts.
+
+Current draft integrates the two green exact parents PR111 and PR110 with unchanged product/section implementation and tests. The connected browser explicitly returns to Catalog after inspecting Production routes using the new section control, then exercises the existing B02 checks. Combined hosted result pending. [Coordination](https://github.com/tay1862/pos-platform/issues/13#issuecomment-8273559461).
+
+Connected catalog authoring and management lifecycle operations, full sync, FIN-03 reconciliation review, physical printers/phones, complete staging/UAT and production gates remain open. No deployment, live data or real money.
+
 ## Current management integration checkpoint — 1 January 2027, 09:03 Laos
 
 Development remains at **11/32 VERIFIED (34.4%), 4 REVIEW, 2 IN_PROGRESS, 15 TODO**. This counts reviewed development tasks, not release readiness. Main retains the two verified foundation tasks. The current draft integrates two dependency-eligible MGT-03 read-only Owner Back Office slices:
