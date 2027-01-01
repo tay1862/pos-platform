@@ -2,6 +2,17 @@
 
 The [Master Blueprint v1.0](blueprint/POS_Master_Blueprint_v1.0.md) is the approved design. Its SHA-256 is `de8a31e415beffbbb9543bcf308c2e4b67f3a6749ef50c4f26db2e03336faa12`, identical to the owner's attached copy. The [backlog](backlog.md) records all 32 tasks, dependencies and acceptance criteria.
 
+## Current management integration checkpoint — 1 January 2027, 09:03 Laos
+
+Development remains at **11/32 VERIFIED (34.4%), 4 REVIEW, 2 IN_PROGRESS, 15 TODO**. This counts reviewed development tasks, not release readiness. Main retains the two verified foundation tasks. The current draft integrates two dependency-eligible MGT-03 read-only Owner Back Office slices:
+
+- [B11 selected-branch settings PR104](https://github.com/tay1862/pos-platform/pull/104), exact `2bf47cf85b6109ba7289a1ccd696b7d0f8b42049`, tree `042d206f0d799a504db570b3cb98f5506026ccc5`: Foundation and real browser 5/5; 30 design, 5 mobile, 92 Back Office tests. Selected branch profile and settings are separate current GETs, not a transactional snapshot. [QA](qa/MGT-03-branch-settings-ui.md).
+- [B07 register inventory PR105](https://github.com/tay1862/pos-platform/pull/105), exact `d7583f9cf4f9273bb3d330f0022c578cfc4f02d1`, tree `bb7e74147391c388fb54b541ad2336d75345840a`: Foundation, browser and image 6/6; 30 design, 5 mobile, 93 Back Office tests. Actual register GET/refresh, unchanged record; configured status is not a device or shift status. [QA](qa/MGT-03-register-inventory-ui.md).
+
+Both use synthetic data, no mutations; independent static reviews found no confirmed remaining issue in their corrected individual trees. The integration retains separate panel identities, both read adapters and both browser assertion sequences. Combined runtime evidence is pending on the exact merged source; neither parent run verifies the merge. See [AI coordination](https://github.com/tay1862/pos-platform/issues/13#issuecomment-8270700297).
+
+MGT-01 and MGT-03 are still IN_PROGRESS. Connected catalog configuration editing and management lifecycle operations, financial reconciliation/FIN-03 review, multi-device sync, physical printers/phones, full UAT and release gates remain incomplete. No production deployment or live-money test.
+
 ## FIN-02 independent acceptance — 31 December 2026, 06:21 Laos
 
 Codex PR50 exact `22add1f9b07b4eebb847753c0a20dee4bac8a4d3`, tree `a6918cb9608a73f64763a8a840042a1e108f9219`, resolves the independently reproduced duplicate transfer recovery defect. Dot cross-tested exact source via fresh PostgreSQL17.12 full OPS, pinned contracts and strict Clippy; exact hosted Foundation and image CI 5/5. [Independent acceptance](https://github.com/tay1862/pos-platform/issues/13#issuecomment-8237813640). FIN-02 is VERIFIED on that backend source. FIN-03 is dependency-eligible and [Codex has claimed the isolated work](https://github.com/tay1862/pos-platform/issues/13#issuecomment-8237835424), not production. Unknown-outcome local FIN04 recovery and physical/release gates remain required.
