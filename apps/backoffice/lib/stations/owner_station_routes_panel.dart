@@ -128,8 +128,20 @@ class _RouteListState extends State<_RouteList> {
         ),
       };
 
+  Widget _filterLabel(String label, bool largeText) => largeText
+      ? ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: PosLayout.target),
+          child: Align(
+            alignment: AlignmentDirectional.centerStart,
+            heightFactor: 1,
+            child: Text(label, softWrap: true),
+          ),
+        )
+      : Text(label, overflow: TextOverflow.ellipsis);
+
   @override
   Widget build(BuildContext context) {
+    final largeText = PosCompact.largeText(context);
     final title = context.tr(
       'ເສັ້ນທາງທີ່ກຳນົດ · ອ່ານຢ່າງດຽວ',
       'Configured routes · Read only',
@@ -202,13 +214,14 @@ class _RouteListState extends State<_RouteList> {
                       key: const ValueKey('route-target-filter'),
                       value: _target?.name ?? '',
                       isExpanded: true,
+                      itemHeight: largeText ? null : PosLayout.target,
                       items: [
                         for (final value in [null, ...RouteTargetKind.values])
                           DropdownMenuItem(
                             value: value?.name ?? '',
-                            child: Text(
+                            child: _filterLabel(
                               _targetLabel(context, value),
-                              overflow: TextOverflow.ellipsis,
+                              largeText,
                             ),
                           ),
                       ],
@@ -227,14 +240,12 @@ class _RouteListState extends State<_RouteList> {
                       key: const ValueKey('route-destination-filter'),
                       value: _destination,
                       isExpanded: true,
+                      itemHeight: largeText ? null : PosLayout.target,
                       items: [
                         for (final entry in destinations.entries)
                           DropdownMenuItem(
                             value: entry.key,
-                            child: Text(
-                              entry.value,
-                              overflow: TextOverflow.ellipsis,
-                            ),
+                            child: _filterLabel(entry.value, largeText),
                           ),
                       ],
                       onChanged: (value) {

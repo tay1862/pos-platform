@@ -1,10 +1,14 @@
 import 'dart:async';
 
+import 'package:flutter/rendering.dart' show RenderParagraph;
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pos_backoffice/auth/owner_gateway.dart';
 import 'package:pos_backoffice/stations/owner_station_routes.dart';
 import 'package:pos_backoffice/stations/owner_station_routes_panel.dart';
+import 'package:pos_design_system/pos_design_system.dart'
+    show PosBrand, PosLayout, PosTheme;
 import 'package:pos_localization/pos_localization.dart';
 
 const _store = (tenantId: 'business', storeId: 'branch');
@@ -237,5 +241,100 @@ void main() {
     expect(find.text(_id(5)), findsOneWidget);
     expect(find.text(_id(6)), findsNothing);
     expect(reader.reads, 1);
+  });
+  testWidgets('enlarged Lao route destinations remain distinguishable', (
+    t,
+  ) async {
+    await t.runAsync(() async {
+      final loader = FontLoader('packages/pos_design_system/NotoSansLao')
+        ..addFont(
+          rootBundle.load(
+            'packages/pos_design_system/assets/fonts/NotoSansLao.ttf',
+          ),
+        );
+      await loader.load();
+    });
+    t.view.physicalSize = const Size(320, 844);
+    t.view.devicePixelRatio = 1;
+    t.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(t.view.resetPhysicalSize);
+    addTearDown(t.view.resetDevicePixelRatio);
+    addTearDown(t.platformDispatcher.clearTextScaleFactorTestValue);
+    const prefix = 'ຈຸດປຸງອາຫານພິເສດ ສຳລັບລູກຄ້າຮ້ານອາຫານ';
+    const hot = '$prefix ຮ້ອນ';
+    const cold = '$prefix ເຢັນ';
+    final reader = _Reader()
+      ..answer = () => OwnerStationRoutes(
+        (_) async => {
+          'stations': [
+            {'id': _id(1), 'name': hot, 'active': true, 'version': 1},
+            {'id': _id(2), 'name': cold, 'active': true, 'version': 1},
+          ],
+          'category_routes': [_row(3, 1), _row(4, 2)],
+          'product_routes': <Object>[],
+        },
+      ).readStationRoutes();
+    const locale = Locale('lo');
+    await t.pumpWidget(
+      MaterialApp(
+        locale: locale,
+        supportedLocales: PosLocale.supported,
+        localizationsDelegates: PosLocale.delegates,
+        theme: PosTheme.build(PosBrand.forest, Brightness.light, locale),
+        home: Scaffold(
+          body: ListView(
+            children: [OwnerStationRoutesPanel(scope: _store, reader: reader)],
+          ),
+        ),
+      ),
+    );
+    await _tap(t, 'ເສັ້ນທາງອໍເດີ');
+    final picker = find.byKey(const ValueKey('route-destination-filter'));
+    await t.ensureVisible(picker);
+    await t.pumpAndSettle();
+    await t.tap(picker);
+    await t.pumpAndSettle();
+
+    void expectFullLabel(Finder label) {
+      expect(label, findsOneWidget);
+      final paragraph = t.renderObject<RenderParagraph>(label);
+      expect(paragraph.didExceedMaxLines, isFalse);
+      expect(paragraph.size.height, greaterThan(PosLayout.target));
+      expect(
+        paragraph.size.height,
+        greaterThanOrEqualTo(
+          paragraph.getMinIntrinsicHeight(paragraph.size.width),
+        ),
+      );
+    }
+
+    Finder menuLabel(String label) => find
+        .descendant(
+          of: find.byType(DropdownMenuItem<String>),
+          matching: find.text(label),
+        )
+        .hitTestable();
+    for (final name in [hot, cold]) {
+      final label = menuLabel(name);
+      expectFullLabel(label);
+      final item = find.ancestor(
+        of: label,
+        matching: find.byType(DropdownMenuItem<String>),
+      );
+      expect(t.getSize(item).height, greaterThanOrEqualTo(PosLayout.target));
+    }
+    await t.tap(menuLabel(cold));
+    await t.pumpAndSettle();
+    expect(t.widget<DropdownButton<String>>(picker).value, _id(2));
+    expect(find.text(_id(4)), findsOneWidget);
+    expect(find.text(_id(3)), findsNothing);
+    await t.ensureVisible(picker);
+    await t.pumpAndSettle();
+    expectFullLabel(
+      find.descendant(of: picker, matching: find.text(cold)).hitTestable(),
+    );
+    expect(reader.reads, 1);
+    expect(reader.names, 0);
+    expect(t.takeException(), isNull);
   });
 }
