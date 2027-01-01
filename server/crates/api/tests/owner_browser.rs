@@ -70,7 +70,12 @@ async fn owner_passkeys_and_session_cookies_work_in_chromium() {
                 None,
                 Some(auth.clone()),
             ))
-            .merge(pos_api::registers::routes(catalog, None, Some(auth)));
+            .merge(pos_api::registers::routes(
+                catalog.clone(),
+                None,
+                Some(auth.clone()),
+            ))
+            .merge(pos_api::tickets::routes(catalog, None, Some(auth)));
     }
     let router = pos_api::with_trusted_auth_proxy(router, "127.0.0.1".parse().unwrap());
     let api = tokio::spawn(async move {
