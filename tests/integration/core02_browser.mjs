@@ -1137,6 +1137,83 @@ try {
       'B02 mixed page route inspection did not close', 400);
     console.log('PASS compiled B02 mixed explicit no-production and inactive destination, local attention filter/show-all, one route GET and unchanged records/no UI writes');
 
+    // Seed a page boundary only after the two-product route and catalog checks.
+    // UUID order is deterministic; insert the products in reverse order.
+    const cursorSearch = 'Browser Cursor Fixture';
+    const cursorProducts = Array.from({length:26}, (_, index) => {
+      const ordinal = String(index + 1).padStart(2, '0');
+      return {
+        id: '8ad1e8ac-d31f-4362-8821-0000000000' + ordinal,
+        name: cursorSearch + ' ' + ordinal,
+        sku: 'browser-cursor-' + ordinal,
+      };
+    });
+    for (const product of [...cursorProducts].reverse()) {
+      const {id, name, sku} = product;
+      await api('/v1/products', 201, {command_id:randomUUID(), id,
+        data:{name, sku, category_id:category, base_price_lak:21000, modifier_group_ids:[], archived:false}});
+    }
+    const cursorFixturePath = '/v1/products?' + new URLSearchParams({query:cursorSearch, limit:'100'});
+    const cursorBaseline = await api(cursorFixturePath, 200);
+    assert.deepEqual(cursorBaseline.items.map(row => row.id), cursorProducts.map(row => row.id));
+    const [cursorFirst, cursorSecond] = [cursorProducts.slice(0, 25), cursorProducts.slice(25)];
+    const cursorAnchor = cursorFirst.at(-1).id;
+
+    const cursorStart = events.length;
+    await cdp('Emulation.setDeviceMetricsOverride', {width:1280,height:2400,deviceScaleFactor:1,mobile:false});
+    await visit(origin);
+    await poll(() => events.slice(cursorStart).some(event =>
+      new URL(event.path, origin).pathname === '/v1/products' && event.status === 200),
+    'B02 cursor fixture did not restore the connected Catalog', 600);
+    await enableOwnerWebAccessibility();
+
+    const cursorRequest = (from, query, after = null) => events.slice(from).some(event => {
+      const {pathname, searchParams} = new URL(event.path, origin);
+      return event.method === 'GET' && event.status === 200 && pathname === '/v1/products' &&
+        searchParams.get('query') === query && searchParams.get('limit') === '25' &&
+        searchParams.get('sort') === 'id' && searchParams.get('order') === 'asc' &&
+        searchParams.get('after') === after;
+    });
+    const cursorRowsVisible = async products => {
+      const tree = await cdp('Accessibility.getFullAXTree');
+      const names = tree.nodes.filter(node => !node.ignored && node.role?.value === 'button')
+        .map(node => String(node.name?.value ?? ''))
+        .filter(name => name.startsWith(cursorSearch + ' '));
+      return names.length === products.length && products.every(row => names.includes(row.name));
+    };
+    const expectCursorPage = async (from, query, after, page, products) => {
+      await poll(() => cursorRequest(from, query, after),
+        'B02 did not request the expected Catalog cursor for page ' + page, 400);
+      await poll(async () => await draftShows(['ໜ້າ ' + page]) && await cursorRowsVisible(products),
+        'B02 did not render the expected Catalog rows for page ' + page, 400);
+    };
+
+    await replaceDraftText('ຊື່, SKU ຫຼື ບາໂຄດ', cursorSearch);
+    const cursorSearchStart = events.length;
+    await clickVisibleSemantics('ຄົ້ນຫາ', 'button');
+    await expectCursorPage(cursorSearchStart, cursorSearch, null, 1, cursorFirst);
+    const cursorNextStart = events.length;
+    await clickVisibleSemantics('ໜ້າຕໍ່ໄປ', 'button');
+    await expectCursorPage(cursorNextStart, cursorSearch, cursorAnchor, 2, cursorSecond);
+    await captureOwnerWebDiagnostic();
+
+    const cursorPreviousStart = events.length;
+    await clickVisibleSemantics('ໜ້າກ່ອນ', 'button');
+    await expectCursorPage(cursorPreviousStart, cursorSearch, null, 1, cursorFirst);
+    const cursorAgainStart = events.length;
+    await clickVisibleSemantics('ໜ້າຕໍ່ໄປ', 'button');
+    await expectCursorPage(cursorAgainStart, cursorSearch, cursorAnchor, 2, cursorSecond);
+
+    const narrowedProduct = cursorFirst[0];
+    await replaceDraftText('ຊື່, SKU ຫຼື ບາໂຄດ', narrowedProduct.name);
+    const cursorResetStart = events.length;
+    await clickVisibleSemantics('ຄົ້ນຫາ', 'button');
+    await expectCursorPage(cursorResetStart, narrowedProduct.name, null, 1, [narrowedProduct]);
+    assert(!events.slice(cursorStart).some(event => ['POST','PATCH','PUT','DELETE'].includes(event.method)),
+      'B02 connected cursor inspection made a mutation request');
+    assert.deepEqual(await api(cursorFixturePath, 200), cursorBaseline);
+    console.log('PASS compiled B02 filtered Catalog cursor boundary, previous page, first-page search reset, unchanged records/no UI writes');
+
     serveOwnerWeb = false;
   }
 
