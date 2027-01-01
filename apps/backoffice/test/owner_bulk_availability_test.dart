@@ -1,3 +1,4 @@
+import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -170,26 +171,27 @@ class _SavedViewCatalog extends _Catalog {
       const ProductCategoryPage([ProductCategory('food', 'Food')], null);
 }
 
-Widget _app(_Catalog catalog, {String? branchLabel = 'Branch A'}) =>
-    MaterialApp(
-      locale: const Locale('en'),
-      supportedLocales: PosLocale.supported,
-      localizationsDelegates: PosLocale.delegates,
-      theme: PosTheme.build(
-        PosBrand.forest,
-        Brightness.light,
-        const Locale('en'),
+Widget _app(
+  _Catalog catalog, {
+  String? branchLabel = 'Branch A',
+  Locale locale = const Locale('en'),
+  EdgeInsetsGeometry? padding,
+}) => MaterialApp(
+  locale: locale,
+  supportedLocales: PosLocale.supported,
+  localizationsDelegates: PosLocale.delegates,
+  theme: PosTheme.build(PosBrand.forest, Brightness.light, locale),
+  home: Scaffold(
+    body: SingleChildScrollView(
+      padding: padding,
+      child: OwnerProducts(
+        reader: catalog,
+        scope: _scope,
+        branchLabel: branchLabel,
       ),
-      home: Scaffold(
-        body: SingleChildScrollView(
-          child: OwnerProducts(
-            reader: catalog,
-            scope: _scope,
-            branchLabel: branchLabel,
-          ),
-        ),
-      ),
-    );
+    ),
+  ),
+);
 
 void main() {
   test('saved filter names are bounded, unique and single line', () {
@@ -780,4 +782,106 @@ void main() {
       expect(catalog.priceCommands, isEmpty);
     },
   );
+
+  testWidgets('long Lao bulk rows wrap and keep checkbox actions separate', (
+    tester,
+  ) async {
+    await tester.runAsync(() async {
+      final loader = FontLoader('packages/pos_design_system/NotoSansLao')
+        ..addFont(
+          rootBundle.load(
+            'packages/pos_design_system/assets/fonts/NotoSansLao.ttf',
+          ),
+        );
+      await loader.load();
+    });
+    tester.view.physicalSize = const Size(320, 844);
+    tester.view.devicePixelRatio = 1;
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    const prefix =
+        'ເຂົ້າປຸ້ນນ້ຳແຈ່ວ ສູດເຮືອນ ພ້ອມຜັກສົດແລະຊີ້ນໄກ່ '
+        'ເມນູພິເສດຂອງຮ້ານ ສຳລັບມື້ທ່ຽງ ພ້ອມເຄື່ອງຄຽງ';
+    const spicy = '$prefix ເຜັດ';
+    const mild = '$prefix ບໍ່ເຜັດ';
+    final catalog = _Catalog()
+      ..rows.clear()
+      ..rows.addAll([
+        for (final (id, name) in [('spicy', spicy), ('mild', mild)])
+          ProductRow(
+            id: id,
+            name: name,
+            sku: 'noodle-$id',
+            category: 'food',
+            effectivePrice: 20000,
+            archived: false,
+            available: true,
+            branchVersion: 0,
+          ),
+      ]);
+    final original = List.of(catalog.rows);
+    await tester.pumpWidget(
+      _app(
+        catalog,
+        locale: const Locale('lo'),
+        padding: const EdgeInsets.all(PosSpace.xl),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    for (final name in [spicy, mild]) {
+      final action = find.widgetWithText(TextButton, name);
+      await tester.ensureVisible(action);
+      await tester.pumpAndSettle();
+      expect(action.hitTestable(), findsOneWidget);
+      final paragraph = tester.renderObject<RenderParagraph>(find.text(name));
+      expect(paragraph.didExceedMaxLines, isFalse);
+      expect(
+        paragraph.size.height,
+        greaterThanOrEqualTo(
+          paragraph.getMinIntrinsicHeight(paragraph.size.width),
+        ),
+      );
+    }
+
+    Finder checkbox(String name) => find.byWidgetPredicate(
+      (widget) => widget is Checkbox && widget.semanticLabel == name,
+    );
+    final spicyBox = checkbox(spicy);
+    final mildBox = checkbox(mild);
+    expect(find.byType(Checkbox), findsNWidgets(2));
+    await tester.ensureVisible(mildBox);
+    await tester.pumpAndSettle();
+    await tester.tap(mildBox);
+    await tester.pumpAndSettle();
+    expect(tester.widget<Checkbox>(mildBox).value, isTrue);
+    expect(tester.widget<Checkbox>(spicyBox).value, isFalse);
+    expect(find.text('ເລືອກ 1/50'), findsOneWidget);
+    expect(catalog.details, isEmpty);
+
+    final spicyAction = find.widgetWithText(TextButton, spicy);
+    await tester.ensureVisible(spicyAction);
+    await tester.pumpAndSettle();
+    await tester.tap(spicyAction);
+    await tester.pumpAndSettle();
+    expect(catalog.details, ['spicy']);
+    expect(find.text('ລາຍລະອຽດສິນຄ້າ'), findsOneWidget);
+
+    final back = find.text('ກັບຫາລາຍການ');
+    await tester.ensureVisible(back);
+    await tester.pumpAndSettle();
+    await tester.tap(back);
+    await tester.pumpAndSettle();
+    expect(find.text('ເລືອກ 0/50'), findsOneWidget);
+    expect(tester.widget<Checkbox>(mildBox).value, isFalse);
+    expect(tester.widget<Checkbox>(spicyBox).value, isFalse);
+    expect(find.text('noodle-spicy'), findsOneWidget);
+    expect(find.text('noodle-mild'), findsOneWidget);
+    expect(catalog.reads, 1);
+    expect(catalog.rows, original);
+    expect(catalog.commands, isEmpty);
+    expect(tester.takeException(), isNull);
+  });
 }
