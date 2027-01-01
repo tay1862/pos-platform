@@ -192,6 +192,28 @@ void main() {
       expect(find.text('ວັນເປີດຮ້ານ: ສຸກ, ເສົາ, ອາທິດ'), findsOneWidget);
       expect(find.text('ເວີຊັນການຕັ້ງຄ່າ: 1'), findsOneWidget);
       expect(find.text('ລອງໃໝ່'), findsNothing);
+      final refreshed = Completer<BranchSettings>();
+      reader.settings = () => refreshed.future;
+      final refreshButton = find.text('ໂຫຼດຄືນ: ຄ່າເລີ່ມຕົ້ນຂອງຮ້ານ');
+      await tester.ensureVisible(refreshButton);
+      await tester.tap(refreshButton);
+      await tester.pump();
+      expect(reader.settingsReads, [_store, _store, _store]);
+      expect(reader.profileReads, [_store]);
+      expect(find.text('ເຂດເວລາ: Asia/Vientiane'), findsOneWidget);
+      expect(find.text('ໂທນເລີ່ມຕົ້ນຮ້ານ: ຕາມລະບົບ'), findsNothing);
+      expect(refreshButton, findsNothing);
+      refreshed.complete(
+        BranchSettings(
+          version: 2,
+          theme: StoreTheme.dark,
+          operatingDays: [5, 6, 7],
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('ໂທນເລີ່ມຕົ້ນຮ້ານ: ມືດ'), findsOneWidget);
+      expect(find.text('ເວີຊັນການຕັ້ງຄ່າ: 2'), findsOneWidget);
+      expect(tester.takeException(), isNull);
       await tester.ensureVisible(find.text('ປິດການຕັ້ງຄ່າສາຂາ'));
       await tester.tap(find.text('ປິດການຕັ້ງຄ່າສາຂາ'));
       await tester.pumpAndSettle();

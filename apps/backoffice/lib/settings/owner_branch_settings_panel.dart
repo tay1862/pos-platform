@@ -219,42 +219,53 @@ class _ReadSectionState<T extends Object> extends State<_ReadSection<T>> {
     }
   }
 
+  void _reload(Future<T?> displayed) {
+    if (!mounted || !identical(_future, displayed)) return;
+    final next = _read();
+    setState(() {
+      _future = next;
+    });
+  }
+
   @override
-  Widget build(BuildContext context) => Column(
-    crossAxisAlignment: CrossAxisAlignment.stretch,
-    children: [
-      Text(widget.title, style: Theme.of(context).textTheme.titleMedium),
-      FutureBuilder<T?>(
-        future: _future,
-        builder: (context, snapshot) {
-          if (snapshot.connectionState != ConnectionState.done) {
-            return const LinearProgressIndicator();
-          }
-          final value = snapshot.data;
-          if (value == null) {
-            return PosErrorState(
-              reference: widget.title,
-              retry: () => setState(() => _future = _read()),
-            );
-          }
-          return Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              widget.render(context, value),
-              TextButton(
-                onPressed: () => setState(() => _future = _read()),
-                child: Text(
-                  context.tr(
-                    'ໂຫຼດຄືນ: ${widget.title}',
-                    'Refresh: ${widget.title}',
-                    'โหลดใหม่: ${widget.title}',
+  Widget build(BuildContext context) {
+    final displayed = _future;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(widget.title, style: Theme.of(context).textTheme.titleMedium),
+        FutureBuilder<T?>(
+          future: displayed,
+          builder: (context, snapshot) {
+            if (snapshot.connectionState != ConnectionState.done) {
+              return const LinearProgressIndicator();
+            }
+            final value = snapshot.data;
+            if (value == null) {
+              return PosErrorState(
+                reference: widget.title,
+                retry: () => _reload(displayed),
+              );
+            }
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                widget.render(context, value),
+                TextButton(
+                  onPressed: () => _reload(displayed),
+                  child: Text(
+                    context.tr(
+                      'ໂຫຼດຄືນ: ${widget.title}',
+                      'Refresh: ${widget.title}',
+                      'โหลดใหม่: ${widget.title}',
+                    ),
                   ),
                 ),
-              ),
-            ],
-          );
-        },
-      ),
-    ],
-  );
+              ],
+            );
+          },
+        ),
+      ],
+    );
+  }
 }
