@@ -1,6 +1,5 @@
 import 'dart:async';
 
-import 'package:flutter/painting.dart' show TextPainter;
 import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
