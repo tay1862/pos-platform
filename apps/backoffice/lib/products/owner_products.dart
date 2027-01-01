@@ -687,19 +687,28 @@ class _OwnerProductsState extends State<OwnerProducts> {
     required T current,
     required Map<T, String> options,
     required ValueChanged<T> select,
+    bool wrapLabels = false,
   }) => ConstrainedBox(
-    constraints: const BoxConstraints(maxWidth: 210),
+    constraints: BoxConstraints(maxWidth: wrapLabels ? double.infinity : 210),
     child: DropdownButtonFormField<T>(
       key: ValueKey((label, _filterRevision)),
       initialValue: current,
       isExpanded: true,
+      isDense: !wrapLabels,
       decoration: InputDecoration(labelText: label),
-      itemHeight: PosLayout.target,
+      itemHeight: wrapLabels ? null : PosLayout.target,
       items: [
         for (final entry in options.entries)
           DropdownMenuItem(
             value: entry.key,
-            child: Text(entry.value, overflow: TextOverflow.ellipsis),
+            child: wrapLabels
+                ? ConstrainedBox(
+                    constraints: const BoxConstraints(
+                      minHeight: PosLayout.target,
+                    ),
+                    child: Text(entry.value, softWrap: true),
+                  )
+                : Text(entry.value, overflow: TextOverflow.ellipsis),
           ),
       ],
       onChanged: (value) {
@@ -758,6 +767,7 @@ class _OwnerProductsState extends State<OwnerProducts> {
             label: context.tr('ໝວດໝູ່', 'Category', 'หมวดหมู่'),
             current: _category ?? '',
             options: {'': all, ..._categories},
+            wrapLabels: PosCompact.largeText(context),
             select: (String value) =>
                 _change(() => _category = value.isEmpty ? null : value),
           ),

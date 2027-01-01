@@ -100,3 +100,12 @@ The development branches demonstrate the Lao-first gallery, synthetic local draf
 
 - **Gate A** is open for physical speed, draft recovery and printer checks. The [owner’s sequencing decision](https://github.com/tay1862/pos-platform/issues/5#issuecomment-8120108241) permits dependency-eligible software work while the device and printer tests are consolidated. Pass results still require real hardware evidence.
 - **Gates B–E** remain open. Staging requires its approved verification gates. Production requires the owner's release approval.
+
+### Combined B02/B03 enlarged Lao category labels (REVIEW)
+
+The two independent UI-only slices were based on PR123 `6a883e95b0ae7018e73377c8354c923c7261d103`.
+
+- Dot B03 PR124 `618ce9b10f7a7ad5c5ab596ce1b8bdd8f10199b9`: Foundation [53147131746](https://github.com/tay1862/pos-platform/actions/runs/53147131746) 4/4 and connected browser [53147131844](https://github.com/tay1862/pos-platform/actions/runs/53147131844) PASS; Flutter job `164577813239` confirms both 200% Lao 320/390 dp widget regressions and 127 Back Office tests, 30 design and 5 mobile tests. Browser job `164577813413` confirms existing ordinary connected journeys.
+- Codex B02 PR125 `4374dc114c62096148f8b4780b6efe839ab0b8a1`: Foundation [53147179686](https://github.com/tay1862/pos-platform/actions/runs/53147179686) 4/4 after one Maven rate-limit retry, connected browser [53147179614](https://github.com/tay1862/pos-platform/actions/runs/53147179614) PASS; Flutter job `164580159485` confirms both actual font-loaded 200% Lao 320/390 dp tests and 127 Back Office tests, 30 design and 5 mobile tests. Browser job `164577963857` confirms existing normal-size journeys. B02 category query and B03 local draft selection remain unchanged outside layout.
+
+The combined candidate preserves all six parent UI/test/QA blobs exactly. Independent static reviews found no confirmed concrete issue. Combined local Flutter runtime NOT_RUN; exact combined hosted results pending. Widget evidence does not establish physical iPhone, Android, Safari, OS text scaling, VoiceOver/TalkBack, full UX-02, MGT-01 acceptance or production readiness.
