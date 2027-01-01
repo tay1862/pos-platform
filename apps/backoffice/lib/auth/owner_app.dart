@@ -7,6 +7,8 @@ import 'package:pos_localization/pos_localization.dart';
 import '../products/owner_product_catalog.dart';
 import '../catalog/owner_catalog_workspace.dart';
 import 'owner_branch_label.dart';
+import '../settings/owner_branch_settings.dart';
+import '../settings/owner_branch_settings_panel.dart';
 import 'owner_business_catalog.dart';
 import 'owner_gateway.dart';
 
@@ -422,6 +424,17 @@ class _OwnerAppState extends State<OwnerApp> {
           () => _run(_chooseBusinesses),
         ),
         _signOutButton(context),
+        if ((_identity, widget.gateway) case (
+          OwnerIdentity(:final userId, store: final selectedStore?),
+          final OwnerBranchSettingsReader settingsReader,
+        )) ...[
+          const SizedBox(height: PosSpace.sm),
+          OwnerBranchSettingsPanel(
+            key: ValueKey((userId, selectedStore, settingsReader)),
+            store: selectedStore,
+            reader: settingsReader,
+          ),
+        ],
         if ((_identity?.store, widget.gateway) case (
           final store?,
           final OwnerProductReader reader,

@@ -5,6 +5,7 @@ import 'dart:js_interop';
 import 'package:web/web.dart' as browser;
 
 import 'owner_business_catalog.dart';
+import '../settings/owner_branch_settings.dart';
 import '../catalog/owner_catalog_configuration.dart';
 import '../products/owner_product_catalog.dart';
 import '../products/owner_bulk_availability.dart';
@@ -37,6 +38,7 @@ final class _BrowserOwnerGateway
         OwnerGateway,
         OwnerProductReader,
         OwnerStoreProfileReader,
+        OwnerBranchSettingsReader,
         OwnerBulkAvailabilityWriter,
         OwnerBulkBranchPriceWriter,
         OwnerProductDetailReader,
@@ -159,6 +161,14 @@ final class _BrowserOwnerGateway
   @override
   Future<String> readSelectedStoreName(StoreRef store) =>
       OwnerBusinessCatalog(_request).readSelectedStoreName(store);
+
+  @override
+  Future<BranchProfile> readBranchProfile(StoreRef store) =>
+      OwnerBranchSettings(_request).readBranchProfile(store);
+
+  @override
+  Future<BranchSettings> readBranchSettings(StoreRef store) =>
+      OwnerBranchSettings(_request).readBranchSettings(store);
 
   @override
   Future<ProductPage> readProducts(ProductQuery query) =>
