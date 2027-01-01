@@ -204,18 +204,6 @@ class _RegisterInventoryState extends State<_RegisterInventory> {
                     'หน้า ${previous.length + 1} · ${page.items.length} จุดขาย',
                   ),
                 ),
-                if (page.items.isEmpty)
-                  Padding(
-                    padding: const EdgeInsets.symmetric(vertical: PosSpace.md),
-                    child: Text(
-                      context.tr(
-                        'ບໍ່ມີຈຸດຂາຍໃນໜ້ານີ້',
-                        'No registers on this page',
-                        'ไม่มีจุดขายในหน้านี้',
-                      ),
-                    ),
-                  ),
-                for (final row in page.items) _row(context, row),
                 if (next != null && previous.length >= _historyLimit)
                   Text(
                     context.tr(
@@ -283,6 +271,18 @@ class _RegisterInventoryState extends State<_RegisterInventory> {
                       ),
                   ],
                 ),
+                if (page.items.isEmpty)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: PosSpace.md),
+                    child: Text(
+                      context.tr(
+                        'ບໍ່ມີຈຸດຂາຍໃນໜ້ານີ້',
+                        'No registers on this page',
+                        'ไม่มีจุดขายในหน้านี้',
+                      ),
+                    ),
+                  ),
+                for (final row in page.items) _row(context, row),
               ],
             ],
           ],

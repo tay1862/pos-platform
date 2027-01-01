@@ -70,6 +70,14 @@ Widget _app(
 Future<void> _tap(WidgetTester tester, String label) async {
   final target = find.text(label);
   await tester.ensureVisible(target);
+  await tester.pumpAndSettle();
+  final viewport =
+      Offset.zero & (tester.view.physicalSize / tester.view.devicePixelRatio);
+  expect(
+    viewport.contains(tester.getCenter(target)),
+    isTrue,
+    reason: '$label must be onscreen before tapping',
+  );
   await tester.tap(target);
   await tester.pumpAndSettle();
 }
@@ -176,6 +184,11 @@ void main() {
       expect(reader.requests, [null]);
       expect(find.text('Fixture register 1'), findsOneWidget);
       expect(find.text('Status: Inactive'), findsOneWidget);
+      // The 25-row page is taller than the viewport, but navigation is top.
+      final viewport =
+          Offset.zero &
+          (tester.view.physicalSize / tester.view.devicePixelRatio);
+      expect(viewport.contains(tester.getCenter(find.text('Next'))), isTrue);
       await _tap(tester, 'Next');
       expect(reader.requests, [null, _id(25)]);
       expect(find.text('Retry'), findsOneWidget);
