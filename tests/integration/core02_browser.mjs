@@ -332,6 +332,46 @@ try {
     assert.equal(selected.store_id, fixture.store_id);
     console.log('PASS compiled Owner web selected real synthetic business and branch through the current API');
 
+    // Real backend read-only B11, before any catalog fixture writes.
+    await cdp('Emulation.setDeviceMetricsOverride', {width:430,height:1600,deviceScaleFactor:1,mobile:false});
+    const branchPath = `/v1/stores/${fixture.store_id}`;
+    const branchBaseline = await api(branchPath, 200);
+    const settingsBaseline = await api('/v1/settings', 200);
+    const settingsStart = events.length;
+    await clickVisibleSemantics('ການຕັ້ງຄ່າສາຂາ', 'button');
+    await poll(() => [branchPath, '/v1/settings'].every(path => events.slice(settingsStart)
+      .some(event => event.path === path && event.method === 'GET' && event.status === 200)),
+      'B11 settings did not read both selected-branch API endpoints', 400);
+    await poll(async () => {
+      const tree = await cdp('Accessibility.getFullAXTree');
+      const labels = tree.nodes.filter(node => !node.ignored).map(node => node.name?.value || '');
+      return [
+        'ຄ່າປັດຈຸບັນ · ອ່ານຢ່າງດຽວ',
+        `ຊື່ສາຂາ: ${branchBaseline.name}`,
+        `ສະກຸນເງິນ: ${branchBaseline.currency}`,
+        `ເຂດເວລາ: ${branchBaseline.timezone}`,
+        `ເວລາຕັດຮອບວັນຂາຍ: ${branchBaseline.day_cutoff}`,
+        `ເວີຊັນຂໍ້ມູນສາຂາ: ${branchBaseline.version}`,
+        `ເວີຊັນການຕັ້ງຄ່າ: ${settingsBaseline.version}`,
+        'ໂທນເລີ່ມຕົ້ນຮ້ານ: ຕາມລະບົບ',
+        'ວັນເປີດຮ້ານ: ຈັນ, ອັງຄານ, ພຸດ, ພະຫັດ, ສຸກ, ເສົາ, ອາທິດ',
+      ].every(label => labels.some(name => typeof name === 'string' && name.includes(label)));
+    }, 'B11 selected-branch values did not render', 400);
+    assert.deepEqual(await api(branchPath, 200), branchBaseline);
+    assert.deepEqual(await api('/v1/settings', 200), settingsBaseline);
+    assert(!events.slice(settingsStart).some(event => ['POST','PATCH','PUT','DELETE'].includes(event.method)),
+      'B11 read-only inspection made a mutation request');
+    await clickVisibleSemantics('ປິດການຕັ້ງຄ່າສາຂາ', 'button');
+    await poll(async () => {
+      const tree = await cdp('Accessibility.getFullAXTree');
+      return tree.nodes.some(node => !node.ignored && node.role?.value === 'button' &&
+        node.name?.value === 'ການຕັ້ງຄ່າສາຂາ') &&
+        !tree.nodes.some(node => !node.ignored && node.name?.value === 'ຄ່າປັດຈຸບັນ · ອ່ານຢ່າງດຽວ');
+    }, 'B11 panel did not close', 400);
+    console.log('PASS compiled B11 selected branch profile and typed settings from real GET, unchanged server snapshots, no writes');
+    await cdp('Emulation.clearDeviceMetricsOverride');
+
+
     // Seed two ordinary synthetic products through the actual authorized API.
     const category = randomUUID(), modifier = randomUUID(), first = randomUUID(), second = randomUUID();
     await api('/v1/categories', 201, {command_id: randomUUID(), id: category,
