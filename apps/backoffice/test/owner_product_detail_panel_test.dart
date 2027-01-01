@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -24,24 +25,28 @@ const _replacement = OwnerStore(
 const _heading = 'ລາຍລະອຽດສິນຄ້າ';
 const _back = 'ກັບຫາລາຍການ';
 
-ProductSettings _detail(String name, {int groups = 1, int? override = 0}) =>
-    ProductSettings(
-      id: 'curry',
-      name: name,
-      sku: 'fixture-curry',
-      barcode: '010409',
-      categoryId: 'prepared-food',
-      basePriceLak: 25000,
-      hasImage: true,
-      modifierGroupIds: [for (var i = 1; i <= groups; i++) 'modifier-$i'],
-      archived: true,
-      version: 7,
-      branch: BranchProductSettings(
-        version: 2,
-        available: false,
-        priceOverrideLak: override,
-      ),
-    );
+ProductSettings _detail(
+  String name, {
+  String id = 'curry',
+  int groups = 1,
+  int? override = 0,
+}) => ProductSettings(
+  id: id,
+  name: name,
+  sku: 'fixture-curry',
+  barcode: '010409',
+  categoryId: 'prepared-food',
+  basePriceLak: 25000,
+  hasImage: true,
+  modifierGroupIds: [for (var i = 1; i <= groups; i++) 'modifier-$i'],
+  archived: true,
+  version: 7,
+  branch: BranchProductSettings(
+    version: 2,
+    available: false,
+    priceOverrideLak: override,
+  ),
+);
 
 class _Gateway extends Fake
     implements OwnerGateway, OwnerProductReader, OwnerProductDetailReader {
@@ -77,30 +82,35 @@ class _Gateway extends Fake
     return identity();
   }
 
+  List<ProductRow> products = const [
+    ProductRow(
+      id: 'curry',
+      name: 'Fixture curry',
+      sku: 'fixture-curry',
+      category: 'prepared-food',
+      effectivePrice: 0,
+      branchVersion: 2,
+      archived: true,
+      available: false,
+    ),
+    ProductRow(
+      id: 'noodles',
+      name: 'Fixture noodles',
+      sku: 'fixture-noodles',
+      category: 'prepared-food',
+      effectivePrice: 10000,
+      branchVersion: 0,
+      archived: false,
+      available: true,
+    ),
+  ];
+  final listReads = <ProductQuery>[];
+
   @override
-  Future<ProductPage> readProducts(ProductQuery query) async =>
-      const ProductPage([
-        ProductRow(
-          id: 'curry',
-          name: 'Fixture curry',
-          sku: 'fixture-curry',
-          category: 'prepared-food',
-          effectivePrice: 0,
-          branchVersion: 2,
-          archived: true,
-          available: false,
-        ),
-        ProductRow(
-          id: 'noodles',
-          name: 'Fixture noodles',
-          sku: 'fixture-noodles',
-          category: 'prepared-food',
-          effectivePrice: 10000,
-          branchVersion: 0,
-          archived: false,
-          available: true,
-        ),
-      ], null);
+  Future<ProductPage> readProducts(ProductQuery query) async {
+    listReads.add(query);
+    return ProductPage(products, null);
+  }
 
   @override
   Future<ProductCategoryPage> readProductCategories({String? after}) async {
@@ -654,4 +664,121 @@ void main() {
       expect(find.text('ໝວດໝູ່ຍັງໃຊ້ງານ'), findsOneWidget);
     },
   );
+
+  group('enlarged Lao product card names', () {
+    setUpAll(() async {
+      final loader = FontLoader('packages/pos_design_system/NotoSansLao')
+        ..addFont(
+          rootBundle.load(
+            'packages/pos_design_system/assets/fonts/NotoSansLao.ttf',
+          ),
+        );
+      await loader.load();
+    });
+
+    for (final width in [320.0, 390.0]) {
+      testWidgets('shows distinguishing product names at ${width.toInt()} dp', (
+        tester,
+      ) async {
+        tester.view.physicalSize = Size(width, 844);
+        tester.view.devicePixelRatio = 1;
+        tester.platformDispatcher.textScaleFactorTestValue = 2;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+        addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+        const prefix =
+            'ເຂົ້າປຸ້ນນ້ຳແຈ່ວ ສູດເຮືອນ ພ້ອມຜັກສົດແລະຊີ້ນໄກ່ '
+            'ເມນູພິເສດຂອງຮ້ານ ສຳລັບມື້ທ່ຽງ ພ້ອມເຄື່ອງຄຽງ';
+        const spicy = '$prefix ເຜັດ';
+        const mild = '$prefix ບໍ່ເຜັດ';
+        const query = 'ເຂົ້າປຸ້ນ';
+        final gateway = _Gateway()
+          ..products = const [
+            ProductRow(
+              id: 'spicy',
+              name: spicy,
+              sku: 'noodle-spicy',
+              category: 'prepared-food',
+              effectivePrice: 25000,
+              branchVersion: 0,
+              archived: false,
+              available: true,
+            ),
+            ProductRow(
+              id: 'mild',
+              name: mild,
+              sku: 'noodle-mild',
+              category: 'prepared-food',
+              effectivePrice: 25000,
+              branchVersion: 0,
+              archived: false,
+              available: true,
+            ),
+          ]
+          ..response = (id) async => _detail('Details for $id', id: id);
+        await tester.pumpWidget(OwnerApp(gateway: gateway));
+        await tester.pumpAndSettle();
+        final field = find.byType(TextField);
+        await tester.enterText(field, query);
+        await tester.testTextInput.receiveAction(TextInputAction.search);
+        await tester.pumpAndSettle();
+        expect(gateway.listReads, hasLength(2));
+        expect(gateway.listReads.last.search, query);
+
+        final viewport = find
+            .descendant(
+              of: find.byType(ListView),
+              matching: find.byType(Scrollable),
+            )
+            .first;
+        for (final name in [spicy, mild]) {
+          final action = find.widgetWithText(TextButton, name);
+          await tester.scrollUntilVisible(
+            action.hitTestable(),
+            200,
+            scrollable: viewport,
+          );
+          final paragraph = tester.renderObject<RenderParagraph>(
+            find.text(name),
+          );
+          final size = paragraph.size;
+          final capped = TextPainter(
+            text: paragraph.text,
+            textDirection: paragraph.textDirection,
+            textScaler: paragraph.textScaler,
+            maxLines: 2,
+            ellipsis: '…',
+          )..layout(maxWidth: size.width);
+          addTearDown(capped.dispose);
+          expect(capped.didExceedMaxLines, isTrue);
+          expect(paragraph.didExceedMaxLines, isFalse);
+          expect(size.height, greaterThan(capped.height));
+          expect(
+            size.height,
+            greaterThanOrEqualTo(paragraph.getMinIntrinsicHeight(size.width)),
+          );
+          expect(tester.getSize(action).width, greaterThanOrEqualTo(48));
+          expect(tester.getSize(action).height, greaterThanOrEqualTo(48));
+        }
+
+        await tester.tap(find.widgetWithText(TextButton, mild).hitTestable());
+        await tester.pumpAndSettle();
+        expect(gateway.productReads, ['mild']);
+        expect(find.text('Details for mild'), findsOneWidget);
+
+        final back = find.text(_back);
+        await tester.ensureVisible(back);
+        await tester.pumpAndSettle();
+        await tester.tap(back);
+        await tester.pumpAndSettle();
+        expect(find.text(spicy), findsOneWidget);
+        expect(find.text(mild), findsOneWidget);
+        expect(find.text('noodle-spicy'), findsOneWidget);
+        expect(find.text('noodle-mild'), findsOneWidget);
+        expect(tester.widget<TextField>(field).controller?.text, query);
+        expect(gateway.listReads, hasLength(2));
+        expect(tester.takeException(), isNull);
+      });
+    }
+  });
 }
