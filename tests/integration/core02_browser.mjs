@@ -1230,6 +1230,9 @@ try {
     await expectCursorPage(beforeSortPage, cursorSearch, cursorAnchor, 2, cursorSecond);
 
     await clickVisibleSemantics('ຈັດລຽງ ລຳດັບເລີ່ມຕົ້ນ', 'button');
+    // Flutter exposes the AX menu before the popup's entry animation
+    // settles. Wait before taking pointer coordinates for the menu item.
+    await delay(350);
     const sortChangeStart = events.length;
     await clickVisibleSemantics('SKU', 'menuitem');
     const skuOrder = [...cursorProducts].reverse();
@@ -1242,6 +1245,7 @@ try {
     await expectCursorPage(afterSortPage, cursorSearch, skuFirst.at(-1).id, 2, skuSecond, skuOptions);
 
     await clickVisibleSemantics('ໝວດໝູ່ ທັງໝົດ', 'button');
+    await delay(350);
     const categoryChangeStart = events.length;
     await clickVisibleSemantics('Browser Fixture Category', 'menuitem');
     const filteredSkuRows = skuOrder.filter(row => row.category_id === category);
@@ -1257,6 +1261,90 @@ try {
     assert.deepEqual(await api(`/v1/products/${second}`, 200), afterSecond);
     await captureOwnerWebDiagnostic();
     console.log('PASS compiled B02 SKU sort resets a real cursor, sorted continuation, category and search intersection, unchanged records/no UI writes');
+
+    // Extend the disposable fixture only after every smaller-list assertion.
+    for (let index = 1; index <= 24; index++) {
+      await api('/v1/categories', 201, {command_id:randomUUID(), id:randomUUID(),
+        data:{name:'B04 page category ' + String(index).padStart(2, '0'), sort_order:index, archived:false}});
+    }
+    for (let index = 1; index <= 5; index++) {
+      await api('/v1/modifier-groups', 201, {command_id:randomUUID(), id:randomUUID(),
+        data:{name:'B04 page group ' + index, min_select:0, max_select:1,
+          options:[{id:randomUUID(),name:'B04 option ' + index,price_delta_lak:0,active:true}]}});
+    }
+
+    const pagedConfiguration = [
+      {
+        path:'/v1/categories', limit:25, section:'ໝວດໝູ່', edit:'ຮ່າງແກ້ໄຂໝວດ',
+        field:'ຊື່ໝວດ', draft:'Local paged category preview',
+        preview:row => 'Local paged category preview · ' + row.sort_order,
+      },
+      {
+        path:'/v1/modifier-groups', limit:5, section:'ກຸ່ມຕົວເລືອກ', edit:'ຮ່າງແກ້ໄຂກຸ່ມ',
+        field:'ຊື່ກຸ່ມ', draft:'Local paged modifier preview',
+        preview:row => 'Local paged modifier preview · ' + row.min_select + '–' + row.max_select,
+      },
+    ];
+    // Fit all 25 category cards and the paging controls in the test viewport.
+    await cdp('Emulation.setDeviceMetricsOverride', {width:1280,height:4200,deviceScaleFactor:1,mobile:false});
+    await delay(150);
+    const b04PageStart = events.length;
+    for (const fixture of pagedConfiguration) {
+      const {path, limit, section, edit, field, draft, preview} = fixture;
+      const firstPath = path + '?limit=' + limit;
+      const firstConfigurationPage = await api(firstPath, 200);
+      assert.equal(firstConfigurationPage.items.length, limit, path);
+      assert.equal(firstConfigurationPage.next, firstConfigurationPage.items.at(-1).id, path);
+      const secondPath = firstPath + '&after=' + encodeURIComponent(firstConfigurationPage.next);
+      const secondConfigurationPage = await api(secondPath, 200);
+      assert.equal(secondConfigurationPage.items.length, 1, path);
+      assert.equal(secondConfigurationPage.next, null, path);
+      const row = secondConfigurationPage.items[0];
+      const firstNames = firstConfigurationPage.items.map(item => item.name);
+      assert(!firstNames.includes(row.name), path);
+
+      const expectConfigPage = async (from, requestPath, names, absent) => {
+        await poll(() => events.slice(from).some(event =>
+          event.path === requestPath && event.method === 'GET' && event.status === 200),
+        'B04 configuration GET missing: ' + requestPath, 400);
+        await poll(async () => {
+          const labels = await visibleLabels();
+          return names.every(name => labels.some(label => label.includes(name))) &&
+            absent.every(name => !labels.some(label => label.includes(name)));
+        }, 'B04 wrong configuration records for ' + requestPath, 400);
+      };
+
+      const openStart = events.length;
+      await clickVisibleSemantics(section, 'button');
+      await expectConfigPage(openStart, firstPath, firstNames, [row.name]);
+      const nextStart = events.length;
+      await clickVisibleSemantics('ໜ້າຕໍ່ໄປ', 'button');
+      await expectConfigPage(nextStart, secondPath, [row.name], firstNames);
+
+      await clickVisibleSemantics(edit, 'button');
+      await replaceDraftText(field, draft);
+      await poll(() => shows([preview(row), 'ການປ່ຽນແປງ']),
+        'B04 updated draft preview missing: ' + path, 400);
+      await clickVisibleSemantics('ກັບຫາລາຍການ', 'button');
+      await poll(() => shows([row.name]), 'B04 draft did not close to the same page: ' + path, 400);
+
+      const previousStart = events.length;
+      await clickVisibleSemantics('ໜ້າກ່ອນ', 'button');
+      await expectConfigPage(previousStart, firstPath, firstNames, [row.name]);
+      const revisitStart = events.length;
+      await clickVisibleSemantics('ໜ້າຕໍ່ໄປ', 'button');
+      await expectConfigPage(revisitStart, secondPath, [row.name], firstNames);
+      await clickVisibleSemantics(edit, 'button');
+      await poll(() => shows([preview(row), 'ການປ່ຽນແປງ']),
+        'B04 unsaved draft was lost across page navigation: ' + path, 400);
+      await captureOwnerWebDiagnostic();
+
+      assert.deepEqual(await api(firstPath, 200), firstConfigurationPage);
+      assert.deepEqual(await api(secondPath, 200), secondConfigurationPage);
+      console.log('PASS compiled B04 ' + path + ' cursor, previous and draft reopen retained; unchanged records');
+    }
+    assert(!events.slice(b04PageStart).some(event => ['POST','PATCH','PUT','DELETE'].includes(event.method)),
+      'B04 connected pagination and drafting made a mutation request');
 
     serveOwnerWeb = false;
   }
