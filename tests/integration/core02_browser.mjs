@@ -1065,6 +1065,78 @@ try {
       'B02 current page route inspection did not close', 400);
     console.log('PASS compiled B02 current product page route check one real GET, both names/destination, unchanged records/no UI writes');
 
+    // A second disposable fixture distinguishes deliberate no-production
+    // from an explicit product destination that was later disabled.
+    const bar = stationBaseline.find(station => station.name === 'Synthetic Browser Bar');
+    assert(bar && !bar.active, 'Mixed route fixture needs its initially inactive bar');
+    const barPath = `${stationsPath}/${bar.id}`;
+    const barData = active => ({name:bar.name, icon_key:bar.icon_key,
+      target_seconds:bar.target_seconds, kds_enabled:bar.kds_enabled, active});
+    const enabledBar = await api(barPath, 200, {
+      command_id: randomUUID(), expected_version: bar.version, data: barData(true),
+    }, 'PATCH');
+    assert.equal(enabledBar.version, bar.version + 1);
+    assert.equal(enabledBar.active, true);
+    await api(configuredPath, 200, {
+      command_id: randomUUID(), target_id: first, expected_version: 1, target: 'product',
+      route: {kind: 'no_production'},
+    }, 'PUT');
+    await api(configuredPath, 200, {
+      command_id: randomUUID(), target_id: second, expected_version: 0, target: 'product',
+      route: {kind: 'station', station_id: bar.id},
+    }, 'PUT');
+    const disabledBar = await api(barPath, 200, {
+      command_id: randomUUID(), expected_version: enabledBar.version, data: barData(false),
+    }, 'PATCH');
+    assert.equal(disabledBar.version, enabledBar.version + 1);
+    const mixedRoutes = await api(configuredPath, 200);
+    const mixedStations = await api(stationsPath, 200);
+    const mixedProductA = await api(productDetailPath, 200);
+    const mixedProductB = await api(`/v1/products/${second}`, 200);
+    assert.deepEqual(mixedRoutes.category_routes, configuredBaseline.category_routes);
+    assert.equal(mixedRoutes.product_routes.length, 2);
+    assert.deepEqual(mixedRoutes.product_routes.find(row => row.target_id === first), {
+      target_id: first, station_id: null, production_required: false, inherit_category: false, version: 2,
+    });
+    assert.deepEqual(mixedRoutes.product_routes.find(row => row.target_id === second), {
+      target_id: second, station_id: bar.id, production_required: true, inherit_category: false, version: 1,
+    });
+    assert.equal(mixedStations.find(station => station.id === bar.id).active, false);
+    assert.equal(mixedRoutes.stations.find(station => station.id === bar.id).active, false);
+
+    const mixedStart = events.length;
+    const noProductionLabel = 'ບໍ່ສົ່ງຜະລິດ';
+    const inactiveBarLabel = 'ຈຸດປຸງປິດໃຊ້ · Synthetic Browser Bar';
+    await clickVisibleSemantics('ກວດເສັ້ນທາງສິນຄ້າໜ້ານີ້', 'button');
+    await poll(() => draftShows(['2 ສິນຄ້າ · 1 ຕ້ອງກວດ', noProductionLabel,
+      inactiveBarLabel, 'ກຳນົດສະເພາະສິນຄ້າ']),
+      'B02 mixed page must distinguish no-production from inactive destination', 400);
+    await clickVisibleSemantics('ສະເພາະອັນທີ່ຕ້ອງກວດ', 'button');
+    await poll(async () => await draftShows(['2 ສິນຄ້າ · 1 ຕ້ອງກວດ', inactiveBarLabel,
+      'ສະແດງການກວດທັງໝົດ']) && !await draftShows([noProductionLabel]),
+      'B02 needs-attention filter must exclude deliberate no-production', 400);
+    await poll(async () => await productResultVisible('Synthetic Product A') &&
+      await productResultVisible('Synthetic Product B'), 'B02 route filter changed the catalog list', 400);
+    await clickVisibleSemantics('ສະແດງການກວດທັງໝົດ', 'button');
+    await poll(() => draftShows([noProductionLabel, inactiveBarLabel]),
+      'B02 show-all route check did not restore both states', 400);
+    assert.equal(events.slice(mixedStart).filter(event =>
+      event.path === configuredPath && event.method === 'GET' && event.status === 200).length, 1);
+    assert(!events.slice(mixedStart).some(event =>
+      [productDetailPath, `/v1/products/${second}`, categoryDetailPath, stationsPath].includes(event.path)),
+      'B02 mixed page check or local filter made extra detail/station requests');
+    assert(!events.slice(mixedStart).some(event => ['POST','PATCH','PUT','DELETE'].includes(event.method)),
+      'B02 mixed page route inspection/filter made a mutation request');
+    assert.deepEqual(await api(configuredPath, 200), mixedRoutes);
+    assert.deepEqual(await api(stationsPath, 200), mixedStations);
+    assert.deepEqual(await api(productDetailPath, 200), mixedProductA);
+    assert.deepEqual(await api(`/v1/products/${second}`, 200), mixedProductB);
+    assert.deepEqual(await api(categoryDetailPath, 200), baselineCategory);
+    await clickVisibleSemantics('ປິດກວດເສັ້ນທາງໜ້ານີ້', 'button');
+    await poll(async () => !await draftShows(['ກວດເສັ້ນທາງສະເພາະໜ້ານີ້']),
+      'B02 mixed page route inspection did not close', 400);
+    console.log('PASS compiled B02 mixed explicit no-production and inactive destination, local attention filter/show-all, one route GET and unchanged records/no UI writes');
+
     serveOwnerWeb = false;
   }
 
