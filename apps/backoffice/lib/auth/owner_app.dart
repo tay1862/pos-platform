@@ -10,6 +10,8 @@ import 'owner_branch_label.dart';
 import '../settings/owner_branch_settings.dart';
 import '../settings/owner_branch_settings_panel.dart';
 import '../registers/owner_register_inventory.dart';
+import '../stations/owner_station_routes.dart';
+import '../stations/owner_station_routes_panel.dart';
 import '../registers/owner_register_inventory_panel.dart';
 import 'owner_business_catalog.dart';
 import 'owner_gateway.dart';
@@ -456,6 +458,22 @@ class _OwnerAppState extends State<OwnerApp> {
             )),
             scope: selectedStore,
             reader: registerReader,
+          ),
+        ],
+        if ((_identity, widget.gateway) case (
+          OwnerIdentity(:final userId, store: final selectedStore?),
+          final OwnerStationRoutesReader routesReader,
+        )) ...[
+          const SizedBox(height: PosSpace.sm),
+          OwnerStationRoutesPanel(
+            key: ValueKey((
+              OwnerStationRoutesPanel,
+              userId,
+              selectedStore,
+              routesReader,
+            )),
+            scope: selectedStore,
+            reader: routesReader,
           ),
         ],
         if ((_identity?.store, widget.gateway) case (
