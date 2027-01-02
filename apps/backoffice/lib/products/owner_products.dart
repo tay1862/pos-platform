@@ -7,6 +7,7 @@ import 'package:pos_localization/pos_localization.dart';
 
 import '../auth/owner_gateway.dart';
 import '../auth/owner_business_catalog.dart';
+import '../catalog/owner_catalog_configuration.dart';
 import 'owner_bulk_availability.dart';
 import 'owner_product_basic_draft.dart';
 import 'owner_product_catalog.dart';
@@ -1208,6 +1209,9 @@ class _OwnerProductsState extends State<OwnerProducts> {
           initial: _drafts[id] ?? ProductBasicDraft.fromProduct(product),
           currentVersion: product.version,
           catalog: widget.reader,
+          modifierGroups: widget.reader is OwnerCatalogConfigurationReader
+              ? widget.reader as OwnerCatalogConfigurationReader
+              : null,
           onChanged: (draft) => _updateDraft(id, product, draft),
           close: _closeDraft,
           discard: hasDraft && !_editingLocked

@@ -2,13 +2,17 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:pos_backoffice/products/owner_product_basic_draft.dart';
 import 'package:pos_backoffice/products/owner_product_detail.dart';
 
-ProductBasicDraft _draft(String price) => ProductBasicDraft(
+ProductBasicDraft _draft(
+  String price, {
+  List<String> modifierGroupIds = const [],
+}) => ProductBasicDraft(
   version: 4,
   name: 'ອາຫານ',
   sku: 'fixture',
   barcode: '',
   price: price,
   categoryId: 'fixture-category',
+  modifierGroupIds: modifierGroupIds,
 );
 
 ProductSettings _product({
@@ -18,6 +22,7 @@ ProductSettings _product({
   String? barcode,
   int basePriceLak = 25000,
   String categoryId = 'fixture-category',
+  List<String> modifierGroupIds = const [],
 }) => ProductSettings(
   id: 'product-1',
   name: name,
@@ -26,7 +31,7 @@ ProductSettings _product({
   categoryId: categoryId,
   basePriceLak: basePriceLak,
   hasImage: false,
-  modifierGroupIds: const [],
+  modifierGroupIds: modifierGroupIds,
   archived: false,
   version: version,
   branch: const BranchProductSettings(
@@ -66,24 +71,108 @@ void main() {
     },
   );
 
-  test(
-    'matchesProduct detects exact baseline and any field or version delta',
-    () {
-      final baseline = _product();
-      expect(
-        ProductBasicDraft.fromProduct(baseline).matchesProduct(baseline),
-        isTrue,
-      );
-      expect(_draft('25000').matchesProduct(baseline), isTrue);
-      expect(_draft('25001').matchesProduct(baseline), isFalse);
-      expect(_draft('25000').matchesProduct(_product(version: 5)), isFalse);
-      expect(_draft('25000').matchesProduct(_product(name: 'ອື່ນ')), isFalse);
-      expect(_draft('25000').matchesProduct(_product(sku: 'other')), isFalse);
-      expect(_draft('25000').matchesProduct(_product(barcode: '007')), isFalse);
-      expect(
-        _draft('25000').matchesProduct(_product(categoryId: 'other-category')),
-        isFalse,
-      );
-    },
-  );
+  test('matchesProduct detects exact baseline and any field, modifier, or version delta', () {
+    final baseline = _product(modifierGroupIds: const ['group-a', 'group-b']);
+    expect(
+      ProductBasicDraft.fromProduct(baseline).matchesProduct(baseline),
+      isTrue,
+    );
+    expect(
+      _draft(
+        '25000',
+        modifierGroupIds: const ['group-a', 'group-b'],
+      ).matchesProduct(baseline),
+      isTrue,
+    );
+    expect(
+      _draft(
+        '25000',
+        modifierGroupIds: const ['group-b', 'group-a'],
+      ).matchesProduct(baseline),
+      isFalse,
+    );
+    expect(
+      _draft(
+        '25000',
+        modifierGroupIds: const ['group-a'],
+      ).matchesProduct(baseline),
+      isFalse,
+    );
+    expect(
+      _draft(
+        '25000',
+        modifierGroupIds: const ['group-a', 'group-b', 'group-c'],
+      ).matchesProduct(baseline),
+      isFalse,
+    );
+    expect(
+      _draft(
+        '25001',
+        modifierGroupIds: const ['group-a', 'group-b'],
+      ).matchesProduct(baseline),
+      isFalse,
+    );
+    expect(
+      _draft(
+        '25000',
+        modifierGroupIds: const ['group-a', 'group-b'],
+      ).matchesProduct(
+        _product(version: 5, modifierGroupIds: const ['group-a', 'group-b']),
+      ),
+      isFalse,
+    );
+    expect(
+      _draft(
+        '25000',
+        modifierGroupIds: const ['group-a', 'group-b'],
+      ).matchesProduct(
+        _product(name: 'ອື່ນ', modifierGroupIds: const ['group-a', 'group-b']),
+      ),
+      isFalse,
+    );
+    expect(
+      _draft(
+        '25000',
+        modifierGroupIds: const ['group-a', 'group-b'],
+      ).matchesProduct(
+        _product(sku: 'other', modifierGroupIds: const ['group-a', 'group-b']),
+      ),
+      isFalse,
+    );
+    expect(
+      _draft(
+        '25000',
+        modifierGroupIds: const ['group-a', 'group-b'],
+      ).matchesProduct(
+        _product(
+          barcode: '007',
+          modifierGroupIds: const ['group-a', 'group-b'],
+        ),
+      ),
+      isFalse,
+    );
+    expect(
+      _draft(
+        '25000',
+        modifierGroupIds: const ['group-a', 'group-b'],
+      ).matchesProduct(
+        _product(
+          categoryId: 'other-category',
+          modifierGroupIds: const ['group-a', 'group-b'],
+        ),
+      ),
+      isFalse,
+    );
+  });
+
+  test('distinctModifierGroupIds preserves order, drops blanks/duplicates, and stays immutable', () {
+    final source = ['group-a', '', '  ', 'group-b', 'group-a', 'group-c'];
+    final draft = ProductBasicDraft.fromProduct(
+      _product(modifierGroupIds: source),
+    );
+    expect(draft.modifierGroupIds, ['group-a', 'group-b', 'group-c']);
+    source.add('group-d');
+    expect(draft.modifierGroupIds, ['group-a', 'group-b', 'group-c']);
+    expect(() => draft.modifierGroupIds.add('group-e'), throwsUnsupportedError);
+  });
 }

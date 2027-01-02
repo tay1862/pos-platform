@@ -1,6 +1,6 @@
 import 'owner_product_detail.dart';
 
-/// The five local-only inputs. The original ProductSettings stays untouched.
+/// Local-only product edit inputs. The original ProductSettings stays untouched.
 final class ProductBasicDraft {
   const ProductBasicDraft({
     required this.version,
@@ -9,6 +9,7 @@ final class ProductBasicDraft {
     required this.barcode,
     required this.price,
     required this.categoryId,
+    this.modifierGroupIds = const [],
   });
 
   factory ProductBasicDraft.fromProduct(ProductSettings product) =>
@@ -19,10 +20,12 @@ final class ProductBasicDraft {
         barcode: product.barcode ?? '',
         price: '${product.basePriceLak}',
         categoryId: product.categoryId,
+        modifierGroupIds: distinctModifierGroupIds(product.modifierGroupIds),
       );
 
   final int version;
   final String name, sku, barcode, price, categoryId;
+  final List<String> modifierGroupIds;
 
   bool matchesProduct(ProductSettings product) =>
       version == product.version &&
@@ -30,7 +33,8 @@ final class ProductBasicDraft {
       sku == product.sku &&
       barcode == (product.barcode ?? '') &&
       price == '${product.basePriceLak}' &&
-      categoryId == product.categoryId;
+      categoryId == product.categoryId &&
+      sameIdOrder(modifierGroupIds, product.modifierGroupIds);
 
   String get normalizedSku => sku.trim().toLowerCase();
 
@@ -38,6 +42,22 @@ final class ProductBasicDraft {
     if (!RegExp(r'^[0-9]+$').hasMatch(price)) return null;
     final amount = int.tryParse(price);
     return amount != null && amount <= 9007199254740991 ? amount : null;
+  }
+
+  static List<String> distinctModifierGroupIds(Iterable<String> ids) {
+    final seen = <String>{};
+    return List<String>.unmodifiable([
+      for (final id in ids)
+        if (id.trim().isNotEmpty && seen.add(id)) id,
+    ]);
+  }
+
+  static bool sameIdOrder(List<String> left, List<String> right) {
+    if (left.length != right.length) return false;
+    for (var i = 0; i < left.length; i++) {
+      if (left[i] != right[i]) return false;
+    }
+    return true;
   }
 
   static bool validText(String value, int max, {bool optional = false}) {
