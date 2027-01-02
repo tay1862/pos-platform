@@ -10,6 +10,8 @@ import 'package:pos_backoffice/catalog/owner_catalog_configuration.dart';
 import 'package:pos_backoffice/products/owner_product_catalog.dart';
 import 'package:pos_backoffice/products/owner_product_detail.dart';
 import 'package:pos_backoffice/products/owner_product_route.dart';
+import 'package:pos_backoffice/products/owner_products.dart';
+import 'package:pos_design_system/pos_design_system.dart';
 
 const _business = OwnerBusiness('tenant-fixture', 'Fixture business');
 const _original = OwnerStore(
@@ -781,4 +783,346 @@ void main() {
       });
     }
   });
+
+  testWidgets(
+    'B03 local product draft discard confirms cancel, restores latest baseline on reopen, and keeps other drafts intact',
+    (tester) async {
+      var curryDetail = _detail('Fixture details', id: 'curry');
+      final noodlesDetail = ProductSettings(
+        id: 'noodles',
+        name: 'Fixture noodles detail',
+        sku: 'fixture-noodles',
+        barcode: null,
+        categoryId: 'prepared-food',
+        basePriceLak: 10000,
+        hasImage: false,
+        modifierGroupIds: const [],
+        archived: false,
+        version: 3,
+        branch: const BranchProductSettings(
+          version: 1,
+          available: true,
+          priceOverrideLak: null,
+        ),
+      );
+      final gateway = _Gateway()
+        ..response = (id) async => id == 'curry' ? curryDetail : noodlesDetail;
+      await _desktop(tester, gateway);
+
+      final discardButton = find.byKey(const ValueKey('product-discard-draft'));
+      final dialogConfirm = find.descendant(
+        of: find.byType(AlertDialog),
+        matching: find.text('ລຶບແບບຮ່າງ'),
+      );
+
+      // Unchanged form does not offer discard; editing enables it, reverting clears it.
+      await tester.tap(find.widgetWithText(TextButton, 'Fixture curry'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('ຮ່າງແກ້ໄຂ'));
+      await tester.pumpAndSettle();
+      expect(discardButton, findsNothing);
+
+      final fields = find.byType(TextFormField);
+      await tester.enterText(fields.at(0), 'Draft curry');
+      await tester.pumpAndSettle();
+      expect(discardButton, findsOneWidget);
+
+      await tester.enterText(fields.at(0), 'Fixture details');
+      await tester.pumpAndSettle();
+      expect(discardButton, findsNothing);
+
+      // Edit curry, go Back to details (must retain draft), then edit noodles too.
+      await tester.enterText(fields.at(0), 'Draft curry');
+      await tester.enterText(fields.at(1), 'DRAFT-CURRY');
+      await tester.enterText(fields.at(2), '007');
+      await tester.enterText(fields.at(3), '42000');
+      await tester.tap(find.text('Prepared food'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Drinks fixture').last);
+      await tester.pumpAndSettle();
+      expect(discardButton, findsOneWidget);
+
+      await tester.tap(find.text('ກັບຫາລາຍລະອຽດ'));
+      await tester.pumpAndSettle();
+      expect(find.text('Fixture details'), findsOneWidget);
+      await tester.tap(find.text('ຮ່າງແກ້ໄຂ'));
+      await tester.pumpAndSettle();
+      expect(find.text('Draft curry'), findsOneWidget);
+      expect(find.text('42000'), findsOneWidget);
+      expect(discardButton, findsOneWidget);
+
+      await tester.tap(find.text('ກັບຫາລາຍລະອຽດ'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(_back));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.widgetWithText(TextButton, 'Fixture noodles'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('ຮ່າງແກ້ໄຂ'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextFormField).at(0), 'Draft noodles');
+      await tester.enterText(find.byType(TextFormField).at(3), '19500');
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('ກັບຫາລາຍລະອຽດ'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(_back));
+      await tester.pumpAndSettle();
+
+      // Advance curry's server baseline before reopening curry's retained draft.
+      curryDetail = ProductSettings(
+        id: 'curry',
+        name: 'Updated server curry',
+        sku: 'server-curry-v8',
+        barcode: '998877',
+        categoryId: 'prepared-food',
+        basePriceLak: 55000,
+        hasImage: true,
+        modifierGroupIds: const ['modifier-1'],
+        archived: false,
+        version: 8,
+        branch: const BranchProductSettings(
+          version: 3,
+          available: true,
+          priceOverrideLak: null,
+        ),
+      );
+
+      await tester.tap(find.widgetWithText(TextButton, 'Fixture curry'));
+      await tester.pumpAndSettle();
+      expect(find.text('Updated server curry'), findsOneWidget);
+      await tester.tap(find.text('ຮ່າງແກ້ໄຂ'));
+      await tester.pumpAndSettle();
+      expect(find.text('Draft curry'), findsOneWidget);
+      expect(find.text('ສິນຄ້າຖືກປ່ຽນຫຼັງຈາກເລີ່ມຮ່າງ.'), findsOneWidget);
+      expect(discardButton, findsOneWidget);
+
+      // Cancel discard keeps all edits in place.
+      await tester.tap(discardButton);
+      await tester.pumpAndSettle();
+      expect(find.text('ລຶບແບບຮ່າງ?'), findsOneWidget);
+      expect(
+        find.text('ລຶບສະເພາະແບບຮ່າງນີ້ · ບໍ່ປ່ຽນຂໍ້ມູນໃນເຊີບເວີ'),
+        findsOneWidget,
+      );
+      await tester.tap(find.text('ຍົກເລີກ'));
+      await tester.pumpAndSettle();
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(find.text('Draft curry'), findsOneWidget);
+      expect(find.text('DRAFT-CURRY'), findsOneWidget);
+      expect(find.text('007'), findsOneWidget);
+      expect(find.text('42000'), findsOneWidget);
+      expect(find.text('Drinks fixture'), findsOneWidget);
+
+      // Confirm discard from local review returns to detail read and restores latest baseline.
+      await tester.tap(find.text('ກວດຮ່າງ'));
+      await tester.pumpAndSettle();
+      expect(find.text('42.000 ₭'), findsOneWidget);
+      expect(discardButton, findsOneWidget);
+      final readsBeforeDiscard = gateway.productReads.length;
+      await tester.tap(discardButton);
+      await tester.pumpAndSettle();
+      await tester.tap(dialogConfirm);
+      await tester.pumpAndSettle();
+
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(find.text(_heading), findsOneWidget);
+      expect(find.text('Updated server curry'), findsOneWidget);
+      expect(find.text('55.000 ₭'), findsWidgets);
+      expect(find.text('Draft curry'), findsNothing);
+      expect(gateway.productReads.length, readsBeforeDiscard + 1);
+      expect(gateway.productReads.last, 'curry');
+
+      // Reopening curry uses the fresh server baseline with no stale warning or discard button.
+      await tester.tap(find.text('ຮ່າງແກ້ໄຂ'));
+      await tester.pumpAndSettle();
+      expect(find.text('Updated server curry'), findsOneWidget);
+      expect(find.text('server-curry-v8'), findsOneWidget);
+      expect(find.text('998877'), findsOneWidget);
+      expect(find.text('55000'), findsOneWidget);
+      expect(find.text('Prepared food'), findsOneWidget);
+      expect(find.text('Draft curry'), findsNothing);
+      expect(find.text('ສິນຄ້າຖືກປ່ຽນຫຼັງຈາກເລີ່ມຮ່າງ.'), findsNothing);
+      expect(discardButton, findsNothing);
+
+      // Noodles draft stayed completely intact.
+      await tester.tap(find.text('ກັບຫາລາຍລະອຽດ'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(_back));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(TextButton, 'Fixture noodles'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('ຮ່າງແກ້ໄຂ'));
+      await tester.pumpAndSettle();
+      expect(find.text('Draft noodles'), findsOneWidget);
+      expect(find.text('19500'), findsOneWidget);
+      expect(discardButton, findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'B03 stale discard confirmation is ignored after hiding the page or switching branch',
+    (tester) async {
+      final gateway = _Gateway();
+      final visible = ValueNotifier<bool>(true);
+      final scope = ValueNotifier<StoreRef>(_original.id);
+      addTearDown(visible.dispose);
+      addTearDown(scope.dispose);
+
+      Widget harness({required Locale locale}) => MaterialApp(
+        locale: locale,
+        supportedLocales: PosLocale.supported,
+        localizationsDelegates: PosLocale.delegates,
+        theme: PosTheme.build(PosBrand.forest, Brightness.light, locale),
+        home: Scaffold(
+          body: ValueListenableBuilder<StoreRef>(
+            valueListenable: scope,
+            builder: (context, currentScope, _) => ValueListenableBuilder<bool>(
+              valueListenable: visible,
+              builder: (context, isVisible, _) => Offstage(
+                offstage: !isVisible,
+                child: TickerMode(
+                  enabled: isVisible,
+                  child: SingleChildScrollView(
+                    child: OwnerProducts(
+                      key: ValueKey(currentScope),
+                      scope: currentScope,
+                      reader: gateway,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      // Case 1: Page goes offstage (tab switch) while confirmation dialog is open.
+      await tester.pumpWidget(harness(locale: const Locale('lo')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(TextButton, 'Fixture curry'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('ຮ່າງແກ້ໄຂ'));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byType(TextFormField).at(0),
+        'Retained hidden draft',
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('product-discard-draft')));
+      await tester.pumpAndSettle();
+      expect(find.byType(AlertDialog), findsOneWidget);
+
+      visible.value = false;
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.descendant(
+          of: find.byType(AlertDialog),
+          matching: find.text('ລຶບແບບຮ່າງ'),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byType(AlertDialog), findsNothing);
+
+      visible.value = true;
+      await tester.pumpAndSettle();
+      expect(find.text('Retained hidden draft'), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('product-discard-draft')),
+        findsOneWidget,
+      );
+
+      // Case 2: Branch scope switches (unmounts OwnerProducts) while dialog is open.
+      await tester.tap(find.byKey(const ValueKey('product-discard-draft')));
+      await tester.pumpAndSettle();
+      expect(find.byType(AlertDialog), findsOneWidget);
+
+      scope.value = _replacement.id;
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.descendant(
+          of: find.byType(AlertDialog),
+          matching: find.text('ລຶບແບບຮ່າງ'),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(find.text('Fixture curry'), findsOneWidget);
+      expect(find.text('Retained hidden draft'), findsNothing);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'B03 local draft discard renders localized English and Thai confirmations',
+    (tester) async {
+      final gateway = _Gateway();
+      for (final spec in const [
+        (
+          locale: Locale('en'),
+          openDraft: 'Open edit draft',
+          discard: 'Discard draft',
+          title: 'Discard local draft?',
+          body: 'Discard only this local draft. Server data is unchanged.',
+          cancel: 'Cancel',
+        ),
+        (
+          locale: Locale('th'),
+          openDraft: 'เปิดฉบับร่างแก้ไข',
+          discard: 'ทิ้งฉบับร่าง',
+          title: 'ทิ้งฉบับร่าง?',
+          body: 'ทิ้งเฉพาะฉบับร่างนี้ ข้อมูลเซิร์ฟเวอร์ไม่เปลี่ยน',
+          cancel: 'ยกเลิก',
+        ),
+      ]) {
+        await tester.pumpWidget(
+          MaterialApp(
+            locale: spec.locale,
+            supportedLocales: PosLocale.supported,
+            localizationsDelegates: PosLocale.delegates,
+            theme: PosTheme.build(
+              PosBrand.forest,
+              Brightness.light,
+              spec.locale,
+            ),
+            home: Scaffold(
+              body: SingleChildScrollView(
+                child: OwnerProducts(
+                  key: ValueKey(spec.locale.languageCode),
+                  scope: _original.id,
+                  reader: gateway,
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.widgetWithText(TextButton, 'Fixture curry'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text(spec.openDraft));
+        await tester.pumpAndSettle();
+        await tester.enterText(
+          find.byType(TextFormField).at(0),
+          'Edited draft',
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const ValueKey('product-discard-draft')));
+        await tester.pumpAndSettle();
+        expect(find.text(spec.title), findsOneWidget);
+        expect(find.text(spec.body), findsOneWidget);
+        expect(find.text(spec.cancel), findsOneWidget);
+        expect(
+          find.descendant(
+            of: find.byType(AlertDialog),
+            matching: find.text(spec.discard),
+          ),
+          findsOneWidget,
+        );
+        await tester.tap(find.text(spec.cancel));
+        await tester.pumpAndSettle();
+        expect(find.text('Edited draft'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      }
+    },
+  );
 }

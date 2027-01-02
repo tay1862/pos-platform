@@ -927,6 +927,72 @@ try {
       'B04 catalog inspection and local drafts made a mutating request');
     console.log('PASS compiled B04 real category and modifier reads, visible order/version/min/max/signed option status, and return to Products without writes');
 
+    // Exercise B03 local-only product draft discard on the existing second
+    // synthetic product without new fixtures or mutations, then verify the
+    // first product's retained draft stays intact right after.
+    const discardProductStart = events.length;
+    const discardDraftLabel = 'Synthetic local draft B';
+    const discardDraftAmount = '54321';
+    await poll(async () => {
+      const tree = await cdp('Accessibility.getFullAXTree');
+      return tree.nodes.some(node => !node.ignored && node.role?.value === 'button' && node.name?.value === 'Synthetic Product B');
+    }, 'B03 discard scenario did not find Synthetic Product B in the product list', 400);
+    await clickVisibleSemantics('Synthetic Product B', 'button');
+    await poll(() => draftShows(['ລາຍລະອຽດສິນຄ້າ','Synthetic Product B','browser-b','20.000 ₭']),
+      'B03 discard scenario did not open real Synthetic Product B details', 400);
+    await clickVisibleSemantics('ຮ່າງແກ້ໄຂ', 'button');
+    await poll(async () => await draftShows(['ຮ່າງແກ້ໄຂສິນຄ້າ','ໝວດໝູ່ຍັງໃຊ້ງານ']) &&
+      !await draftShows(['ລຶບແບບຮ່າງ']),
+      'Unchanged B03 draft unexpectedly offered local discard or missed active category', 400);
+    await replaceDraftText('ຊື່ສິນຄ້າ', discardDraftLabel);
+    await replaceDraftText('ລາຄາພື້ນຖານ (ກີບ)', discardDraftAmount);
+    await poll(() => draftShows(['ລຶບແບບຮ່າງ']),
+      'Editing B03 local product draft did not reveal the discard control', 400);
+    await clickVisibleSemantics('ລຶບແບບຮ່າງ', 'button');
+    await poll(() => draftShows(['ລຶບແບບຮ່າງ?','ລຶບສະເພາະແບບຮ່າງນີ້']),
+      'B03 local discard confirmation dialog did not appear', 400);
+    await clickVisibleSemantics('ຍົກເລີກ', 'button');
+    await poll(async () => !await draftShows(['ລຶບແບບຮ່າງ?']) && await draftShows(['ກວດຮ່າງ','ລຶບແບບຮ່າງ']),
+      'Cancelling B03 local discard did not stay in the draft editor', 400);
+    await clickVisibleSemantics('ກວດຮ່າງ', 'button');
+    await poll(() => draftShows([discardDraftLabel,'browser-b','54.321 ₭','ແກ້ໄຂຕໍ່','ລຶບແບບຮ່າງ']),
+      'Cancelling B03 local discard did not keep the edited draft fields', 400);
+    const confirmDiscardStart = events.length;
+    await clickVisibleSemantics('ລຶບແບບຮ່າງ', 'button');
+    await poll(() => draftShows(['ລຶບແບບຮ່າງ?']),
+      'B03 local discard confirmation did not appear from preview', 400);
+    await clickVisibleSemantics('ລຶບແບບຮ່າງ', 'button');
+    await poll(() => events.slice(confirmDiscardStart).some(event =>
+      event.path === `/v1/products/${second}` && event.method === 'GET' && event.status === 200),
+      'Confirmed B03 local discard did not reload the actual product detail read', 400);
+    await poll(async () => await draftShows(['ລາຍລະອຽດສິນຄ້າ','Synthetic Product B','20.000 ₭']) &&
+      !await draftShows([discardDraftLabel,'54.321 ₭']),
+      'Confirmed B03 local discard did not return to actual Synthetic Product B details', 400);
+    await clickVisibleSemantics('ຮ່າງແກ້ໄຂ', 'button');
+    await poll(async () => await draftShows(['ຮ່າງແກ້ໄຂສິນຄ້າ','ໝວດໝູ່ຍັງໃຊ້ງານ']) &&
+      !await draftShows(['ລຶບແບບຮ່າງ']),
+      'Reopening B03 after discard still showed a discardable draft', 400);
+    await clickVisibleSemantics('ກວດຮ່າງ', 'button');
+    await poll(async () => await draftShows(['Synthetic Product B','browser-b','20.000 ₭','ແກ້ໄຂຕໍ່']) &&
+      !await draftShows([discardDraftLabel,'54.321 ₭']),
+      'Reopening B03 after discard did not restore the current server baseline', 400);
+    await clickVisibleSemantics('ກັບຫາລາຍລະອຽດ', 'button');
+    await poll(() => draftShows(['ລາຍລະອຽດສິນຄ້າ','Synthetic Product B']),
+      'B03 discard baseline check did not return to Synthetic Product B detail', 400);
+    await clickVisibleSemantics('ກັບຫາລາຍການ', 'button');
+    await poll(async () => {
+      const tree = await cdp('Accessibility.getFullAXTree');
+      const visible = tree.nodes.filter(node => !node.ignored);
+      return visible.some(node => node.role?.value === 'button' && node.name?.value === 'Synthetic Product A')
+        && visible.some(node => node.role?.value === 'button' && node.name?.value === 'Synthetic Product B')
+        && !visible.some(node => node.name?.value === 'ລາຍລະອຽດສິນຄ້າ');
+    }, 'B03 discard scenario did not return to the product list', 400);
+    assert.deepEqual(await api(`/v1/products/${first}`, 200), restored);
+    assert.deepEqual(await api(`/v1/products/${second}`, 200), afterSecond);
+    assert(!events.slice(discardProductStart).some(event => ['POST','PATCH','PUT','DELETE'].includes(event.method)),
+      'B03 local product draft discard made a mutating request');
+    console.log('PASS compiled B03 local product draft discard confirmed cancel, returned to actual detail read, restored server baseline on reopen, and left server products unchanged with no writes');
+
     // Reopen the same product in the same workspace after branch-price changes
     // and switching B04 sections. The preview must still be local only.
     const reopenedDraftStart = events.length;

@@ -24,6 +24,14 @@ final class ProductBasicDraft {
   final int version;
   final String name, sku, barcode, price, categoryId;
 
+  bool matchesProduct(ProductSettings product) =>
+      version == product.version &&
+      name == product.name &&
+      sku == product.sku &&
+      barcode == (product.barcode ?? '') &&
+      price == '${product.basePriceLak}' &&
+      categoryId == product.categoryId;
+
   String get normalizedSku => sku.trim().toLowerCase();
 
   int? get wholeLak {
