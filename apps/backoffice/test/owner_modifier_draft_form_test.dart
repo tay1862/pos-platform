@@ -127,9 +127,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(draft.value.preview(), isNull);
       final errors = find.byKey(const ValueKey('modifier-selection-errors'));
-      final activeError = find.text(
-        'ເປີດໃຊ້ຕົວເລືອກໃຫ້ພໍຕາມຈຳນວນຕ່ຳສຸດ',
-      );
+      final activeError = find.text('ເປີດໃຊ້ຕົວເລືອກໃຫ້ພໍຕາມຈຳນວນຕ່ຳສຸດ');
       final rangeError = find.text(
         'ຕ່ຳສຸດຕ້ອງບໍ່ເກີນສູງສຸດ ແລະສູງສຸດບໍ່ເກີນຈຳນວນຕົວເລືອກ',
       );
