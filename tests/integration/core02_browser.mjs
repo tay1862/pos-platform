@@ -1196,6 +1196,34 @@ try {
       'ເສັ້ນທາງໝວດທີ່ເລືອກ: Synthetic Browser Kitchen']),
     'B03 station draft did not distinguish actual inheritance from the category destination', 400);
     assert(!await draftShows(['ລຶບແບບຮ່າງ']), 'B03 station-only draft did not start clean after the workspace reload');
+    const chooseStationRoute = 'ເລືອກເສັ້ນທາງຮ່າງ';
+    const inheritStationRoute = 'ໃຊ້ເສັ້ນທາງຕາມໝວດໝູ່';
+    const stationProposal = `ຮ່າງທີ່ເລືອກ: ${routeStation.name}`;
+    await clickVisibleSemantics(chooseStationRoute, 'button');
+    await clickVisibleSemantics(routeStation.name);
+    await poll(() => draftShows([stationProposal, 'ລຶບແບບຮ່າງ']),
+      'B03 active station selection did not create a local proposal', 400);
+    await clickVisibleSemantics('ກວດຮ່າງ', 'button');
+    await poll(() => draftShows([stationProposal, 'ແກ້ໄຂຕໍ່']),
+      'B03 active station proposal did not appear in review', 400);
+    await clickVisibleSemantics('ລຶບແບບຮ່າງ', 'button');
+    await poll(() => draftShows(['ລຶບແບບຮ່າງ?']), 'B03 active station discard confirmation did not open', 400);
+    await clickVisibleSemantics('ຍົກເລີກ', 'button');
+    await poll(() => draftShows([stationProposal, 'ແກ້ໄຂຕໍ່'], {absent: ['ລຶບແບບຮ່າງ?']}),
+      'B03 cancelling discard did not retain the active station proposal in review', 400);
+    await clickVisibleSemantics('ກັບຫາລາຍລະອຽດ', 'button');
+    await poll(() => draftShows(['ລາຍລະອຽດສິນຄ້າ', 'Synthetic Product A']),
+      'B03 leaving active station review did not return to product details', 400);
+    await clickVisibleSemantics('ຮ່າງແກ້ໄຂ', 'button');
+    await poll(() => draftShows([chooseStationRoute, stationProposal, 'ລຶບແບບຮ່າງ']),
+      'B03 reopening the draft did not retain the active station proposal', 400);
+    await clickVisibleSemantics(chooseStationRoute, 'button');
+    await clickVisibleSemantics(inheritStationRoute);
+    await poll(() => draftShows([chooseStationRoute, `ເສັ້ນທາງສິນຄ້າປັດຈຸບັນ: ${inheritStationRoute}`,
+      `ເສັ້ນທາງໝວດທີ່ເລືອກ: ${routeStation.name}`], {absent: ['ຮ່າງທີ່ເລືອກ:', 'ລຶບແບບຮ່າງ']}),
+      'B03 selecting the explicit inheritance baseline did not clear the local proposal', 400);
+    console.log('PASS compiled B03 active station proposal survived review, cancel and reopen, then explicit inheritance cleared it');
+
     await clickVisibleSemantics('ເລືອກເສັ້ນທາງຮ່າງ', 'button');
     await clickVisibleSemantics('ບໍ່ຕ້ອງຜະລິດ');
     await clickVisibleSemantics('ກວດຮ່າງ', 'button');
