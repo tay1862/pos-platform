@@ -25,9 +25,7 @@ class _AppState extends State<App> {
 
   @override
   Widget build(BuildContext context) => PosGallery(
-    navigatorObservers: [
-      if (widget.enableQaRunner) _qaRoutes,
-    ],
+    navigatorObservers: [if (widget.enableQaRunner) _qaRoutes],
     salesWorkspaceBuilder: (identity, request) => LocalSalesWorkspace(
       identity: identity,
       openSession: widget.openSalesSession,
