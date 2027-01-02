@@ -302,6 +302,13 @@ void main() {
     await tap(find.text('ລອງໃໝ່'));
     expect(gateway.routeReads, 2);
     expect(gateway.stationReads, 2);
+    final semantics = tester.ensureSemantics();
+    try {
+      await tester.pumpAndSettle();
+      expect(find.bySemanticsLabel('ເລືອກເສັ້ນທາງຮ່າງ'), findsOneWidget);
+    } finally {
+      semantics.dispose();
+    }
     expect(tester.widget<Text>(baseline).data, contains('ບໍ່ຕ້ອງຜະລິດ'));
     expect(tester.widget<Text>(category).data, contains('Fixture kitchen'));
     expect(

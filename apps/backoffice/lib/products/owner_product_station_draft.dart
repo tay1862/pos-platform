@@ -176,12 +176,13 @@ class OwnerProductStationDraft extends StatelessWidget {
         ),
         if (!review)
           Semantics(
+            container: true,
             label: label,
             child: DropdownButton<ProductStationDraft>(
               key: const ValueKey('product-station-choice'),
               isExpanded: true,
               itemHeight: largeText ? null : PosLayout.target,
-              hint: Text(label),
+              hint: ExcludeSemantics(child: Text(label)),
               value: choices.containsKey(proposal) ? proposal : null,
               items: [
                 for (final entry in choices.entries)

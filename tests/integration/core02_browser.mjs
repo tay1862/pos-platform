@@ -1196,7 +1196,7 @@ try {
       'ເສັ້ນທາງໝວດທີ່ເລືອກ: Synthetic Browser Kitchen']),
     'B03 station draft did not distinguish actual inheritance from the category destination', 400);
     assert(!await draftShows(['ລຶບແບບຮ່າງ']), 'B03 station-only draft did not start clean after the workspace reload');
-    await clickVisibleSemantics('ເລືອກເສັ້ນທາງຮ່າງ');
+    await clickVisibleSemantics('ເລືອກເສັ້ນທາງຮ່າງ', 'button');
     await clickVisibleSemantics('ບໍ່ຕ້ອງຜະລິດ');
     await clickVisibleSemantics('ກວດຮ່າງ', 'button');
     await poll(() => draftShows(['ແກ້ໄຂຕໍ່','ຮ່າງທີ່ເລືອກ: ບໍ່ຕ້ອງຜະລິດ']),
