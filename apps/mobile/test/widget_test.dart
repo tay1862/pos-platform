@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/widgets.dart';
+import 'package:flutter/material.dart' show ChoiceChip, MaterialPageRoute;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pos_design_system/pos_design_system.dart';
 import 'package:pos_local_store/pos_local_store.dart';
