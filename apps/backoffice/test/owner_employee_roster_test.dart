@@ -122,6 +122,7 @@ void main() {
       return Future.value(path.contains('after=') ? _second() : _first());
     });
     await tester.pumpWidget(_app(reader));
+    await tester.pumpAndSettle();
     expect(requests, isEmpty);
     await _tap(tester, 'Employees');
     expect(find.text('Page 1'), findsOneWidget);
