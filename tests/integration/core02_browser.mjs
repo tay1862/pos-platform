@@ -638,10 +638,11 @@ try {
     const draftStart = events.length;
     const draftLabel = 'Synthetic local draft A';
     const draftAmount = '12345';
-    const draftShows = async labels => {
+    const draftShows = async (labels, {absent = []} = {}) => {
       const tree = await cdp('Accessibility.getFullAXTree');
       const names = tree.nodes.filter(node => !node.ignored).map(node => node.name?.value || '');
-      return labels.every(label => names.some(name => typeof name === 'string' && name.includes(label)));
+      const includes = label => names.some(name => typeof name === 'string' && name.includes(label));
+      return labels.every(includes) && !absent.some(includes);
     };
     const validationFeedbackInViewport = async label => {
       const {nodes} = await cdp('Accessibility.getFullAXTree');
@@ -971,16 +972,16 @@ try {
     await poll(() => events.slice(confirmDiscardStart).some(event =>
       event.path === `/v1/products/${second}` && event.method === 'GET' && event.status === 200),
       'Confirmed B03 local discard did not reload the actual product detail read', 400);
-    await poll(async () => await draftShows(['ລາຍລະອຽດສິນຄ້າ','Synthetic Product B','20.000 ₭']) &&
-      !await draftShows([discardDraftLabel,'54.321 ₭']),
+    await poll(() => draftShows(['ລາຍລະອຽດສິນຄ້າ','Synthetic Product B','20.000 ₭'],
+      {absent:[discardDraftLabel,'54.321 ₭']}),
       'Confirmed B03 local discard did not return to actual Synthetic Product B details', 400);
     await clickVisibleSemantics('ຮ່າງແກ້ໄຂ', 'button');
-    await poll(async () => await draftShows(['ຮ່າງແກ້ໄຂສິນຄ້າ','ໝວດໝູ່ຍັງໃຊ້ງານ','ຍັງບໍ່ໄດ້ເລືອກກຸ່ມຕົວເລືອກ','ເພີ່ມກຸ່ມ']) &&
-      !await draftShows(['ລຶບແບບຮ່າງ','1. Browser Fixture Modifier']),
+    await poll(() => draftShows(['ຮ່າງແກ້ໄຂສິນຄ້າ','ໝວດໝູ່ຍັງໃຊ້ງານ','ຍັງບໍ່ໄດ້ເລືອກກຸ່ມຕົວເລືອກ','ເພີ່ມກຸ່ມ'],
+      {absent:['ລຶບແບບຮ່າງ','1. Browser Fixture Modifier']}),
       'Reopening B03 after discard did not restore empty modifier baseline or still showed discard', 400);
     await clickVisibleSemantics('ກວດຮ່າງ', 'button');
-    await poll(async () => await draftShows(['Synthetic Product B','browser-b','20.000 ₭','ຍັງບໍ່ໄດ້ເລືອກກຸ່ມຕົວເລືອກ','ແກ້ໄຂຕໍ່']) &&
-      !await draftShows([discardDraftLabel,'54.321 ₭','1. Browser Fixture Modifier']),
+    await poll(() => draftShows(['Synthetic Product B','browser-b','20.000 ₭','ຍັງບໍ່ໄດ້ເລືອກກຸ່ມຕົວເລືອກ','ແກ້ໄຂຕໍ່'],
+      {absent:[discardDraftLabel,'54.321 ₭','1. Browser Fixture Modifier','ລຶບແບບຮ່າງ']}),
       'Reopening B03 after discard did not restore the current server baseline', 400);
     await clickVisibleSemantics('ກັບຫາລາຍລະອຽດ', 'button');
     await poll(() => draftShows(['ລາຍລະອຽດສິນຄ້າ','Synthetic Product B']),

@@ -1,16 +1,16 @@
 import 'owner_product_detail.dart';
 
-/// Local-only product edit inputs. The original ProductSettings stays untouched.
+/// Local-only product edit inputs with a snapshot of the ordered modifier IDs.
 final class ProductBasicDraft {
-  const ProductBasicDraft({
+  ProductBasicDraft({
     required this.version,
     required this.name,
     required this.sku,
     required this.barcode,
     required this.price,
     required this.categoryId,
-    this.modifierGroupIds = const [],
-  });
+    Iterable<String> modifierGroupIds = const [],
+  }) : modifierGroupIds = distinctModifierGroupIds(modifierGroupIds);
 
   factory ProductBasicDraft.fromProduct(ProductSettings product) =>
       ProductBasicDraft(
@@ -20,7 +20,7 @@ final class ProductBasicDraft {
         barcode: product.barcode ?? '',
         price: '${product.basePriceLak}',
         categoryId: product.categoryId,
-        modifierGroupIds: distinctModifierGroupIds(product.modifierGroupIds),
+        modifierGroupIds: product.modifierGroupIds,
       );
 
   final int version;

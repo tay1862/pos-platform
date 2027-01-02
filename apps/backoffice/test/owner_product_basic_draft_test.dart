@@ -42,6 +42,24 @@ ProductSettings _product({
 );
 
 void main() {
+  test('direct drafts snapshot distinct modifier IDs in first-seen order', () {
+    final source = ['group-b', '', 'group-a', 'group-b', '  ', 'group-c'];
+    final draft = ProductBasicDraft(
+      version: 4,
+      name: 'ອາຫານ',
+      sku: 'fixture',
+      barcode: '',
+      price: '25000',
+      categoryId: 'fixture-category',
+      modifierGroupIds: source,
+    );
+
+    source[0] = 'changed';
+    source.add('group-d');
+    expect(draft.modifierGroupIds, ['group-b', 'group-a', 'group-c']);
+    expect(() => draft.modifierGroupIds.add('group-e'), throwsUnsupportedError);
+  });
+
   test('whole-LAK price accepts zero and the exact amount bound', () {
     expect(_draft('0').wholeLak, 0);
     expect(_draft('9007199254740991').wholeLak, 9007199254740991);
