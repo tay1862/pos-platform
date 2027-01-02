@@ -38,5 +38,8 @@ class LocalPerformanceProbe {
     );
   }
 
+  List<int> samplesUs(LocalMetric metric) =>
+      List<int>.unmodifiable(_samples[metric] ?? const <int>[]);
+
   void reset() => _samples.clear();
 }

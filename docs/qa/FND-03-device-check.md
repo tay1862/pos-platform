@@ -15,7 +15,15 @@ flutter --suppress-analytics build apk --release --no-pub \
   --dart-define=POS_BUILD_SHA="$SHA"
 ```
 
-This unified diagnostic APK starts with 157 synthetic products. In its timing sheet, select 5,000 products (or return to 157); fixture replacement resets timing samples and search, preserves the acknowledged draft, and retains the choice across restart. Wait for the fixture change acknowledgment before measuring. Retain this APK's SHA-256 digest and signing certificate, together with the device compatibility details. Do not install a differently signed variant. The exact unified candidate's full CI and signature need to pass before device distribution. For iOS a real compatible signed device installation requires the owner's authorized signing/provisioning; simulator builds are not physical proof.
+For a separate automated synthetic run, add `--dart-define=POS_FND03_AUTOMATED=true`
+to the same command. In Sales, open **FND-03 QA timings**, choose the fixture
+size, then select **Run 120 automated searches**. The report identifies its build,
+fixture, completed count, percentiles and raw samples. Stopping, hiding Sales or
+leaving the active app ends the sequence and marks a partial run incomplete.
+The automated metric is programmatic query to Flutter framework frame. Use the
+physical procedure below for input-to-display timing and draft recovery.
+
+This unified diagnostic APK starts with 157 synthetic products. In its timing sheet, select 5,000 products (or return to 157); fixture replacement resets timing samples and search, preserves the acknowledged draft, and retains the choice across restart. Wait for the fixture change acknowledgment before measuring. Retain this APK's SHA-256 digest and signing certificate, together with the device compatibility details. Do not install a differently signed variant. Unlike the earlier separate QA Runner APK, this candidate keeps the normal Android application ID (`com.kanghanvalley.pos_mobile`); matching signatures can replace an existing installation. Use an approved test-only device with no existing installation of this package; do not install over an existing POS or remove its data. The exact unified candidate's full CI and signature need to pass before device distribution. For iOS a real compatible signed device installation requires the owner's authorized signing/provisioning; simulator builds are not physical proof.
 
 ## On the actual phone
 

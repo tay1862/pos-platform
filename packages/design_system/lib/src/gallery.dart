@@ -82,9 +82,11 @@ class PosGallery extends StatefulWidget {
     super.key,
     this.backOffice = false,
     this.salesWorkspaceBuilder,
+    this.navigatorObservers = const [],
   });
   final bool backOffice;
   final SalesWorkspaceBuilder? salesWorkspaceBuilder;
+  final List<NavigatorObserver> navigatorObservers;
 
   @override
   State<PosGallery> createState() => _PosGalleryState();
@@ -99,6 +101,7 @@ class _PosGalleryState extends State<PosGallery> {
   @override
   Widget build(BuildContext context) => MaterialApp(
     debugShowCheckedModeBanner: false,
+    navigatorObservers: widget.navigatorObservers,
     title: widget.backOffice
         ? 'Kanghan Valley Back Office'
         : 'Kanghan Valley POS',

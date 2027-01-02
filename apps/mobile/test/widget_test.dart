@@ -1,10 +1,12 @@
+import 'dart:async';
 import 'dart:io';
 
-import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:pos_design_system/pos_design_system.dart';
 import 'package:pos_local_store/pos_local_store.dart';
 import 'package:pos_mobile/local_sales.dart';
+import 'package:pos_mobile/local_search_benchmark.dart';
 import 'package:pos_mobile/main.dart';
 
 void main() {
@@ -134,8 +136,183 @@ void main() {
     expect(firstTwelve.map((r) => r.width.round()).toSet(), hasLength(1));
     expect(firstTwelve.map((r) => r.height.round()).toSet(), hasLength(1));
     expect(find.byType(LocalSalesWorkspace), findsOneWidget);
+    expect(find.byTooltip('FND-03 QA timings'), findsNothing);
+    expect(find.byTooltip('Stop automated searches'), findsNothing);
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pumpAndSettle();
+  });
+
+  group('Automated synthetic Sales QA', () {
+    testWidgets(
+      'QA zero-result frame preserves the scrolled operator catalog',
+      (tester) async {
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = const Size(390, 844);
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+        tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.resumed,
+        );
+
+        final cases = fixtureSearchCases(157);
+        final pending = Completer<List<CachedProduct>>();
+        final reads = <String>[];
+        await tester.pumpWidget(
+          App(
+            openSalesSession: (_) async => session,
+            enableQaRunner: true,
+            qaBenchmarkRead: (_, query) {
+              final testCase = cases[reads.length];
+              expect(query, testCase.query);
+              reads.add(query);
+              return reads.length == 10
+                  ? pending.future
+                  : Future.value(
+                      session.products.take(testCase.expectedCount).toList(),
+                    );
+            },
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final category = find.byType(ChoiceChip).at(1);
+        await tester.tap(category);
+        await tester.pumpAndSettle();
+        expect(tester.widget<ChoiceChip>(category).selected, isTrue);
+
+        final grid = find.byType(GridView);
+        final scrollable = find.descendant(
+          of: grid,
+          matching: find.byType(Scrollable),
+        );
+        ScrollPosition position() =>
+            tester.state<ScrollableState>(scrollable).position;
+
+        position().jumpTo(480);
+        await tester.pumpAndSettle();
+        final originalOffset = position().pixels;
+        expect(originalOffset, greaterThan(0));
+        final gridRect = tester.getRect(grid);
+        final operatorCard = tester
+            .widget<PosProductCard>(find.byType(PosProductCard).first)
+            .key;
+
+        await tester.tap(find.byTooltip('FND-03 QA timings'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Run 120 automated searches'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 400));
+        expect(grid, findsOneWidget);
+        expect(tester.getRect(grid), gridRect);
+        expect(position().pixels, 0);
+
+        // Pump the actual Sales frames until the ninth case displays no match
+        // and the tenth query is deliberately waiting on the read seam.
+        for (var i = 0; i < 20 && reads.length < 10; i++) {
+          await tester.pump();
+        }
+        expect(reads, hasLength(10));
+        expect(find.text('ບໍ່ພົບເມນູ'), findsOneWidget);
+        expect(grid, findsNothing);
+        await tester.tap(find.byTooltip('Stop automated searches'));
+        await tester.pumpAndSettle();
+
+        pending.complete([session.products.first]);
+        await tester.pumpAndSettle();
+        expect(tester.getRect(grid), gridRect);
+        expect(position().pixels, originalOffset);
+        expect(tester.widget<ChoiceChip>(category).selected, isTrue);
+        expect(
+          tester.widget<PosProductCard>(find.byType(PosProductCard).first).key,
+          operatorCard,
+        );
+        expect(find.text('2 ລາຍການ'), findsOneWidget);
+
+        await tester.tap(find.byTooltip('FND-03 QA timings'));
+        await tester.pumpAndSettle();
+        expect(
+          find.text('Automated searches: 9/120 INCOMPLETE'),
+          findsOneWidget,
+        );
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pumpAndSettle();
+      },
+    );
+
+    testWidgets(
+      'QA search stops on background, route cover and operator stop',
+      (tester) async {
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = const Size(390, 844);
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+        tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.resumed,
+        );
+        await tester.pumpWidget(
+          App(openSalesSession: (_) async => session, enableQaRunner: true),
+        );
+        await tester.pumpAndSettle();
+
+        final sheetButton = find.byTooltip('FND-03 QA timings');
+        final start = find.text('Run 120 automated searches');
+        final stop = find.byTooltip('Stop automated searches');
+        final sales = find.byType(LocalSalesWorkspace);
+        final firstCard = find.byType(PosProductCard).first;
+        final originalCard = tester.widget<PosProductCard>(firstCard).key;
+
+        Future<void> startRun() async {
+          await tester.tap(sheetButton);
+          await tester.pumpAndSettle();
+          await tester.tap(start);
+          await tester.pump();
+          expect(stop, findsOneWidget);
+        }
+
+        Future<void> checkCancelled() async {
+          await tester.pumpAndSettle();
+          await tester.pump(const Duration(milliseconds: 450));
+          expect(stop, findsNothing);
+          expect(tester.widget<PosProductCard>(firstCard).key, originalCard);
+          expect(find.text('2 ລາຍການ'), findsOneWidget);
+          await tester.tap(sheetButton);
+          await tester.pumpAndSettle();
+          expect(
+            find.text('Automated searches: 0/120 INCOMPLETE'),
+            findsOneWidget,
+          );
+          Navigator.of(tester.element(sales)).pop();
+          await tester.pumpAndSettle();
+        }
+
+        await startRun();
+        tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.inactive,
+        );
+        tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.resumed,
+        );
+        await checkCancelled();
+
+        await startRun();
+        final navigator = Navigator.of(tester.element(sales));
+        unawaited(
+          navigator.push<void>(
+            MaterialPageRoute<void>(
+              builder: (_) => const Text('Covering QA route'),
+            ),
+          ),
+        );
+        navigator.pop();
+        await checkCancelled();
+
+        await startRun();
+        await tester.tap(stop);
+        await checkCancelled();
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pumpAndSettle();
+      },
+    );
   });
 }
