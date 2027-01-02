@@ -6,6 +6,7 @@ import 'package:web/web.dart' as browser;
 
 import 'owner_business_catalog.dart';
 import '../settings/owner_branch_settings.dart';
+import '../employees/owner_employee_roster.dart';
 import '../registers/owner_register_inventory.dart';
 import '../stations/owner_station_inventory.dart';
 import '../stations/owner_station_routes.dart';
@@ -43,6 +44,7 @@ final class _BrowserOwnerGateway
         OwnerStoreProfileReader,
         OwnerBranchSettingsReader,
         OwnerRegisterInventoryReader,
+        OwnerEmployeeRosterReader,
         OwnerStationInventoryReader,
         OwnerStationRoutesReader,
         OwnerBulkAvailabilityWriter,
@@ -176,6 +178,10 @@ final class _BrowserOwnerGateway
   @override
   Future<BranchSettings> readBranchSettings(StoreRef store) =>
       OwnerBranchSettings(_request).readBranchSettings(store);
+
+  @override
+  Future<EmployeeRosterPage> readEmployees({String? after}) =>
+      OwnerEmployeeRoster(_request).readEmployees(after: after);
 
   @override
   Future<RegisterInventoryPage> readRegisters({String? after}) =>

@@ -9,6 +9,8 @@ import '../catalog/owner_catalog_workspace.dart';
 import 'owner_branch_label.dart';
 import '../settings/owner_branch_settings.dart';
 import '../settings/owner_branch_settings_panel.dart';
+import '../employees/owner_employee_roster.dart';
+import '../employees/owner_employee_roster_panel.dart';
 import '../registers/owner_register_inventory.dart';
 import '../registers/owner_register_inventory_panel.dart';
 import '../stations/owner_station_inventory.dart';
@@ -483,6 +485,17 @@ class _OwnerAppState extends State<OwnerApp> {
                 ),
             ],
             branch: [
+              if (widget.gateway case final OwnerEmployeeRosterReader reader)
+                OwnerEmployeeRosterPanel(
+                  key: ValueKey((
+                    OwnerEmployeeRosterPanel,
+                    userId,
+                    selectedStore,
+                    reader,
+                  )),
+                  scope: selectedStore,
+                  reader: reader,
+                ),
               if (widget.gateway case final OwnerBranchSettingsReader reader)
                 OwnerBranchSettingsPanel(
                   key: ValueKey((
