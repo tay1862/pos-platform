@@ -1,6 +1,7 @@
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:pos_backoffice/catalog/owner_catalog_configuration.dart';
 import 'package:pos_backoffice/products/owner_product_basic_draft.dart';
 import 'package:pos_backoffice/products/owner_product_catalog.dart';
 import 'package:pos_backoffice/products/owner_product_draft_form.dart';
@@ -192,4 +193,171 @@ void main() {
       expect(tester.takeException(), isNull);
     });
   }
+
+  for (final width in [320.0, 390.0]) {
+    testWidgets(
+      'B03 Lao modifier assignment wraps cleanly at 200% on $width dp and preserves draft across review',
+      (tester) async {
+        tester.view.physicalSize = Size(width, 568);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+        const spice = 'ລະດັບຄວາມເຜັດພິເສດສຳລັບເມນູອາຫານຕາມສັ່ງ ຮ້ານກັງຫັນ ເຜັດ';
+        const toppings =
+            'ທັອບປິ້ງເສີມພິເສດສຳລັບເມນູອາຫານຕາມສັ່ງ ຮ້ານກັງຫັນ ໄຂ່';
+        final catalog = _ModifierCatalog(const [
+          ModifierGroupSettings(
+            'mod-spice',
+            spice,
+            1,
+            minSelect: 1,
+            maxSelect: 1,
+            options: [ModifierOptionSettings('opt-1', 'ເຜັດ', 0, true)],
+          ),
+          ModifierGroupSettings(
+            'mod-toppings',
+            toppings,
+            2,
+            minSelect: 0,
+            maxSelect: 2,
+            options: [
+              ModifierOptionSettings('opt-2', 'ໄຂ່ດາວ', 5000, true),
+              ModifierOptionSettings('opt-3', 'ຊີສ', 8000, true),
+            ],
+          ),
+        ]);
+        final draft = ValueNotifier(
+          const ProductBasicDraft(
+            version: 7,
+            name: 'ອາຫານ',
+            sku: 'fixture',
+            barcode: '',
+            price: '25000',
+            categoryId: 'coffee',
+            modifierGroupIds: ['mod-spice'],
+          ),
+        );
+        addTearDown(draft.dispose);
+        await tester.pumpWidget(_appWithModifiers(draft, catalog, 2));
+        await tester.pumpAndSettle();
+
+        final selectedSpice = find.text('1. $spice');
+        await tester.ensureVisible(selectedSpice);
+        await tester.pumpAndSettle();
+        _expectVisibleSuffix(tester, selectedSpice, '1. $spice');
+
+        final addToppings = find.byKey(
+          const ValueKey(('product-modifier-add', 'mod-toppings')),
+        );
+        await tester.ensureVisible(addToppings);
+        await tester.pumpAndSettle();
+        _expectVisibleSuffix(tester, find.text(toppings), toppings);
+        expect(
+          tester.getSize(addToppings).height,
+          greaterThanOrEqualTo(PosLayout.target),
+        );
+        await tester.tap(addToppings);
+        await tester.pumpAndSettle();
+        expect(draft.value.modifierGroupIds, ['mod-spice', 'mod-toppings']);
+
+        final moveUpToppings = find.byKey(
+          const ValueKey(('product-modifier-up', 'mod-toppings')),
+        );
+        await tester.ensureVisible(moveUpToppings);
+        await tester.pumpAndSettle();
+        expect(
+          tester.getSize(moveUpToppings).height,
+          greaterThanOrEqualTo(PosLayout.target),
+        );
+        await tester.tap(moveUpToppings);
+        await tester.pumpAndSettle();
+        expect(draft.value.modifierGroupIds, ['mod-toppings', 'mod-spice']);
+
+        // Failed review keeps modifier selection intact and shows on-screen summary.
+        final name = find.byType(TextFormField).at(0);
+        await tester.ensureVisible(name);
+        await tester.pumpAndSettle();
+        await tester.enterText(name, ' ');
+        await tester.pumpAndSettle();
+        final review = find.text('ກວດຮ່າງ');
+        await tester.ensureVisible(review);
+        await tester.pumpAndSettle();
+        await tester.tap(review.hitTestable());
+        await tester.pumpAndSettle();
+        final summary = find.byKey(
+          const ValueKey('product-draft-review-error'),
+        );
+        expect(summary, findsOneWidget);
+        expect(draft.value.modifierGroupIds, ['mod-toppings', 'mod-spice']);
+
+        // Fix name and verify review renders wrapped Lao modifier names in order.
+        await tester.ensureVisible(name);
+        await tester.pumpAndSettle();
+        await tester.enterText(name, 'ເຂົ້າປຸ້ນພິເສດ');
+        await tester.pumpAndSettle();
+        await tester.ensureVisible(review);
+        await tester.pumpAndSettle();
+        await tester.tap(review.hitTestable());
+        await tester.pumpAndSettle();
+        expect(find.text('ແກ້ໄຂຕໍ່'), findsOneWidget);
+        expect(
+          find.text('ເລືອກແລ້ວ 2 ກຸ່ມ · ແບບຮ່າງເທົ່ານັ້ນ'),
+          findsOneWidget,
+        );
+        final reviewFirst = find.text('1. $toppings');
+        await tester.ensureVisible(reviewFirst);
+        await tester.pumpAndSettle();
+        _expectVisibleSuffix(tester, reviewFirst, '1. $toppings');
+        expect(draft.value.modifierGroupIds, ['mod-toppings', 'mod-spice']);
+        expect(draft.value.price, '25000');
+        expect(draft.value.categoryId, 'coffee');
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
+}
+
+class _ModifierCatalog extends _Catalog
+    implements OwnerCatalogConfigurationReader {
+  _ModifierCatalog(this.groups);
+
+  final List<ModifierGroupSettings> groups;
+
+  @override
+  Future<CatalogConfigurationPage> readCatalogConfiguration(
+    CatalogConfigurationKind kind, {
+    String? after,
+    int? limit,
+  }) async => CatalogConfigurationPage(groups, null);
+}
+
+Widget _appWithModifiers(
+  ValueNotifier<ProductBasicDraft> draft,
+  _ModifierCatalog catalog,
+  double scale,
+) {
+  const locale = Locale('lo');
+  return MaterialApp(
+    locale: locale,
+    supportedLocales: PosLocale.supported,
+    localizationsDelegates: PosLocale.delegates,
+    theme: PosTheme.build(PosBrand.forest, Brightness.light, locale),
+    builder: (context, child) => MediaQuery(
+      data: MediaQuery.of(context)
+          .copyWith(textScaler: TextScaler.linear(scale)),
+      child: child!,
+    ),
+    home: Scaffold(
+      body: SingleChildScrollView(
+        child: OwnerProductDraftForm(
+          initial: draft.value,
+          currentVersion: 7,
+          catalog: catalog,
+          modifierGroups: catalog,
+          onChanged: (value) => draft.value = value,
+          close: () {},
+        ),
+      ),
+    ),
+  );
 }

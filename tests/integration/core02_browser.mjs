@@ -668,8 +668,11 @@ try {
       await delay(100);
     };
     await clickVisibleSemantics('ຮ່າງແກ້ໄຂ', 'button');
-    await poll(() => draftShows(['ຮ່າງແກ້ໄຂສິນຄ້າ','ໝວດໝູ່ຍັງໃຊ້ງານ']),
-      'B03 draft did not show the local form and actual active category', 400);
+    await poll(() => events.slice(draftStart).some(event =>
+      event.path === '/v1/modifier-groups?limit=5' && event.method === 'GET' && event.status === 200),
+      'B03 draft did not fetch actual modifier groups via the bounded API', 400);
+    await poll(() => draftShows(['ຮ່າງແກ້ໄຂສິນຄ້າ','ໝວດໝູ່ຍັງໃຊ້ງານ','1. Browser Fixture Modifier','ເລືອກແລ້ວ 1 ກຸ່ມ · ແບບຮ່າງເທົ່ານັ້ນ']),
+      'B03 draft did not show the local form, active category, and assigned modifier group', 400);
     const reviewError = 'ກວດຮ່າງບໍ່ສຳເລັດ';
     await replaceDraftText('ຊື່ສິນຄ້າ', ' ');
     await replaceDraftText('ລາຄາພື້ນຖານ (ກີບ)', draftAmount);
@@ -679,14 +682,16 @@ try {
       'B03 invalid product name did not show on-screen Lao review feedback without opening a preview', 400);
     await replaceDraftText('ຊື່ສິນຄ້າ', draftLabel);
     await clickVisibleSemantics('ກວດຮ່າງ', 'button');
-    await poll(async () => await draftShows([draftLabel,'browser-a','12.345 ₭','Browser Fixture Category','ແກ້ໄຂຕໍ່']) &&
+    await poll(async () => await draftShows([draftLabel,'browser-a','12.345 ₭','Browser Fixture Category','1. Browser Fixture Modifier','ເລືອກແລ້ວ 1 ກຸ່ມ · ແບບຮ່າງເທົ່ານັ້ນ','ແກ້ໄຂຕໍ່']) &&
       !await draftShows([reviewError]),
-      'B03 corrected local preview did not retain name, SKU, whole-LAK price and category or clear the review error', 400);
+      'B03 corrected local preview did not retain name, SKU, whole-LAK price, category and assigned modifier or clear the review error', 400);
     assert.deepEqual(await api(`/v1/products/${first}`, 200), afterFirst,
       'Reviewing a draft must not change the actual product');
+    assert.deepEqual(await api(`/v1/modifier-groups/${modifier}`, 200), beforeDetailGroup,
+      'Reviewing a draft must not change the actual modifier group');
     assert(!events.slice(draftStart).some(event => ['POST','PATCH','PUT','DELETE'].includes(event.method)),
       'Local product draft made a mutating request');
-    console.log('PASS compiled B03 invalid name blocked review with on-screen Lao feedback, corrected preview retained local fields, unchanged product/no writes');
+    console.log('PASS compiled B03 invalid name blocked review with on-screen Lao feedback, corrected preview retained local fields and assigned modifier group, unchanged product/group and no writes');
     await captureOwnerWebDiagnostic();
     await clickVisibleSemantics('ກັບຫາລາຍລະອຽດ', 'button');
     await poll(() => draftShows(['ລາຍລະອຽດສິນຄ້າ','Synthetic Product A']),
@@ -941,22 +946,23 @@ try {
     await poll(() => draftShows(['ລາຍລະອຽດສິນຄ້າ','Synthetic Product B','browser-b','20.000 ₭']),
       'B03 discard scenario did not open real Synthetic Product B details', 400);
     await clickVisibleSemantics('ຮ່າງແກ້ໄຂ', 'button');
-    await poll(async () => await draftShows(['ຮ່າງແກ້ໄຂສິນຄ້າ','ໝວດໝູ່ຍັງໃຊ້ງານ']) &&
+    await poll(async () => await draftShows(['ຮ່າງແກ້ໄຂສິນຄ້າ','ໝວດໝູ່ຍັງໃຊ້ງານ','ຍັງບໍ່ໄດ້ເລືອກກຸ່ມຕົວເລືອກ','Browser Fixture Modifier','ເພີ່ມກຸ່ມ']) &&
       !await draftShows(['ລຶບແບບຮ່າງ']),
-      'Unchanged B03 draft unexpectedly offered local discard or missed active category', 400);
+      'Unchanged B03 draft unexpectedly offered local discard or missed active category/available modifier group', 400);
+    await clickVisibleSemantics('ເພີ່ມກຸ່ມ', 'button');
+    await poll(() => draftShows(['1. Browser Fixture Modifier','ເລືອກແລ້ວ 1 ກຸ່ມ · ແບບຮ່າງເທົ່ານັ້ນ','ລຶບແບບຮ່າງ']),
+      'Adding a local modifier group did not update selection or reveal local discard', 400);
     await replaceDraftText('ຊື່ສິນຄ້າ', discardDraftLabel);
     await replaceDraftText('ລາຄາພື້ນຖານ (ກີບ)', discardDraftAmount);
-    await poll(() => draftShows(['ລຶບແບບຮ່າງ']),
-      'Editing B03 local product draft did not reveal the discard control', 400);
     await clickVisibleSemantics('ລຶບແບບຮ່າງ', 'button');
     await poll(() => draftShows(['ລຶບແບບຮ່າງ?','ລຶບສະເພາະແບບຮ່າງນີ້']),
       'B03 local discard confirmation dialog did not appear', 400);
     await clickVisibleSemantics('ຍົກເລີກ', 'button');
-    await poll(async () => !await draftShows(['ລຶບແບບຮ່າງ?']) && await draftShows(['ກວດຮ່າງ','ລຶບແບບຮ່າງ']),
-      'Cancelling B03 local discard did not stay in the draft editor', 400);
+    await poll(async () => !await draftShows(['ລຶບແບບຮ່າງ?']) && await draftShows(['ກວດຮ່າງ','1. Browser Fixture Modifier','ລຶບແບບຮ່າງ']),
+      'Cancelling B03 local discard did not stay in the draft editor with the selected modifier group', 400);
     await clickVisibleSemantics('ກວດຮ່າງ', 'button');
-    await poll(() => draftShows([discardDraftLabel,'browser-b','54.321 ₭','ແກ້ໄຂຕໍ່','ລຶບແບບຮ່າງ']),
-      'Cancelling B03 local discard did not keep the edited draft fields', 400);
+    await poll(() => draftShows([discardDraftLabel,'browser-b','54.321 ₭','1. Browser Fixture Modifier','ເລືອກແລ້ວ 1 ກຸ່ມ · ແບບຮ່າງເທົ່ານັ້ນ','ແກ້ໄຂຕໍ່','ລຶບແບບຮ່າງ']),
+      'Cancelling B03 local discard did not keep the edited draft fields and modifier assignment', 400);
     const confirmDiscardStart = events.length;
     await clickVisibleSemantics('ລຶບແບບຮ່າງ', 'button');
     await poll(() => draftShows(['ລຶບແບບຮ່າງ?']),
@@ -969,12 +975,12 @@ try {
       !await draftShows([discardDraftLabel,'54.321 ₭']),
       'Confirmed B03 local discard did not return to actual Synthetic Product B details', 400);
     await clickVisibleSemantics('ຮ່າງແກ້ໄຂ', 'button');
-    await poll(async () => await draftShows(['ຮ່າງແກ້ໄຂສິນຄ້າ','ໝວດໝູ່ຍັງໃຊ້ງານ']) &&
-      !await draftShows(['ລຶບແບບຮ່າງ']),
-      'Reopening B03 after discard still showed a discardable draft', 400);
+    await poll(async () => await draftShows(['ຮ່າງແກ້ໄຂສິນຄ້າ','ໝວດໝູ່ຍັງໃຊ້ງານ','ຍັງບໍ່ໄດ້ເລືອກກຸ່ມຕົວເລືອກ','ເພີ່ມກຸ່ມ']) &&
+      !await draftShows(['ລຶບແບບຮ່າງ','1. Browser Fixture Modifier']),
+      'Reopening B03 after discard did not restore empty modifier baseline or still showed discard', 400);
     await clickVisibleSemantics('ກວດຮ່າງ', 'button');
-    await poll(async () => await draftShows(['Synthetic Product B','browser-b','20.000 ₭','ແກ້ໄຂຕໍ່']) &&
-      !await draftShows([discardDraftLabel,'54.321 ₭']),
+    await poll(async () => await draftShows(['Synthetic Product B','browser-b','20.000 ₭','ຍັງບໍ່ໄດ້ເລືອກກຸ່ມຕົວເລືອກ','ແກ້ໄຂຕໍ່']) &&
+      !await draftShows([discardDraftLabel,'54.321 ₭','1. Browser Fixture Modifier']),
       'Reopening B03 after discard did not restore the current server baseline', 400);
     await clickVisibleSemantics('ກັບຫາລາຍລະອຽດ', 'button');
     await poll(() => draftShows(['ລາຍລະອຽດສິນຄ້າ','Synthetic Product B']),
@@ -989,9 +995,10 @@ try {
     }, 'B03 discard scenario did not return to the product list', 400);
     assert.deepEqual(await api(`/v1/products/${first}`, 200), restored);
     assert.deepEqual(await api(`/v1/products/${second}`, 200), afterSecond);
+    assert.deepEqual(await api(`/v1/modifier-groups/${modifier}`, 200), baselineGroup);
     assert(!events.slice(discardProductStart).some(event => ['POST','PATCH','PUT','DELETE'].includes(event.method)),
       'B03 local product draft discard made a mutating request');
-    console.log('PASS compiled B03 local product draft discard confirmed cancel, returned to actual detail read, restored server baseline on reopen, and left server products unchanged with no writes');
+    console.log('PASS compiled B03 local modifier assignment and product draft discard confirmed cancel, returned to actual detail read, restored server baseline on reopen, and left server products/groups unchanged with no writes');
 
     // Reopen the same product in the same workspace after branch-price changes
     // and switching B04 sections. The preview must still be local only.
@@ -1000,17 +1007,18 @@ try {
     await poll(() => draftShows(['ລາຍລະອຽດສິນຄ້າ','Synthetic Product A','20.000 ₭','ໃຊ້ລາຄາພື້ນຖານ']),
       'Reopened B03 detail did not show the actual unchanged shared base', 400);
     await clickVisibleSemantics('ຮ່າງແກ້ໄຂ', 'button');
-    await poll(() => draftShows(['ຮ່າງແກ້ໄຂສິນຄ້າ','ໝວດໝູ່ຍັງໃຊ້ງານ']),
-      'Reopened B03 draft did not load its real category', 400);
+    await poll(() => draftShows(['ຮ່າງແກ້ໄຂສິນຄ້າ','ໝວດໝູ່ຍັງໃຊ້ງານ','1. Browser Fixture Modifier']),
+      'Reopened B03 draft did not load its real category and assigned modifier group', 400);
     await clickVisibleSemantics('ກວດຮ່າງ', 'button');
-    await poll(() => draftShows([draftLabel,'12.345 ₭','ແກ້ໄຂຕໍ່']),
+    await poll(() => draftShows([draftLabel,'12.345 ₭','1. Browser Fixture Modifier','ແກ້ໄຂຕໍ່']),
       'Local B03 draft was not retained after B02 price actions and B04 navigation', 400);
     assert.deepEqual(await api(`/v1/products/${first}`, 200), restored);
     assert.deepEqual(await api(`/v1/products/${second}`, 200), afterSecond);
+    assert.deepEqual(await api(`/v1/modifier-groups/${modifier}`, 200), baselineGroup);
     assert(!events.slice(reopenedDraftStart).some(event => ['POST','PATCH','PUT','DELETE'].includes(event.method)),
       'Reopened local product draft made a mutating request');
     await captureOwnerWebDiagnostic();
-    console.log('PASS compiled B03 local product draft retained name and whole-LAK price through B02 price override/reset and B04 navigation without modifying either synthetic product');
+    console.log('PASS compiled B03 local product draft retained name, whole-LAK price and assigned modifier through B02 price override/reset and B04 navigation without modifying either synthetic product');
 
     // Workspace-only saved filter: actual submitted query, reset and restore.
     const savedViewStart = events.length;

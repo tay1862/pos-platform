@@ -1125,4 +1125,422 @@ void main() {
       }
     },
   );
+
+  testWidgets(
+    'B03 local modifier assignment handles loading, error, empty, bounded paging, ordering, review, cancel, discard, and other drafts',
+    (tester) async {
+      final firstLoad = Completer<CatalogConfigurationPage>();
+      var phase = 0;
+      var page2Failed = false;
+      const group1 = ModifierGroupSettings(
+        'modifier-1',
+        'Spice level',
+        1,
+        minSelect: 1,
+        maxSelect: 1,
+        options: [ModifierOptionSettings('o1', 'Medium', 0, true)],
+      );
+      const group2 = ModifierGroupSettings(
+        'modifier-2',
+        'Extra toppings',
+        2,
+        minSelect: 0,
+        maxSelect: 2,
+        options: [
+          ModifierOptionSettings('o2', 'Egg', 5000, true),
+          ModifierOptionSettings('o3', 'Cheese', 8000, true),
+        ],
+      );
+      const group3 = ModifierGroupSettings(
+        'modifier-3',
+        'Ice level',
+        1,
+        minSelect: 0,
+        maxSelect: 1,
+        options: [ModifierOptionSettings('o4', 'Less ice', 0, true)],
+      );
+
+      final curryBaseline = _detail(
+        'Fixture curry detail',
+        id: 'curry',
+        groups: 2,
+      );
+      final noodlesBaseline = ProductSettings(
+        id: 'noodles',
+        name: 'Fixture noodles detail',
+        sku: 'fixture-noodles',
+        barcode: null,
+        categoryId: 'prepared-food',
+        basePriceLak: 10000,
+        hasImage: false,
+        modifierGroupIds: const [],
+        archived: false,
+        version: 3,
+        branch: const BranchProductSettings(
+          version: 1,
+          available: true,
+          priceOverrideLak: null,
+        ),
+      );
+      final gateway = _CatalogConfigGateway()
+        ..response = (id) async =>
+            id == 'curry' ? curryBaseline : noodlesBaseline;
+      gateway.configResponse = (kind, after, limit) async {
+        if (phase == 0) return firstLoad.future;
+        if (phase == 1) {
+          throw const OwnerAuthFailure(OwnerAuthIssue.unavailable);
+        }
+        if (phase == 2) {
+          return const CatalogConfigurationPage([], null);
+        }
+        if (after == null) {
+          return const CatalogConfigurationPage([group1], 'cursor-1');
+        }
+        if (!page2Failed) {
+          page2Failed = true;
+          throw const OwnerAuthFailure(OwnerAuthIssue.unavailable);
+        }
+        return const CatalogConfigurationPage([group2, group3], null);
+      };
+
+      await _desktop(tester, gateway);
+      final discardButton = find.byKey(const ValueKey('product-discard-draft'));
+      final dialogConfirm = find.descendant(
+        of: find.byType(AlertDialog),
+        matching: find.text('ລຶບແບບຮ່າງ'),
+      );
+
+      Future<void> tapVisible(Finder target) async {
+        await tester.ensureVisible(target);
+        await tester.pumpAndSettle();
+        await tester.tap(target);
+        await tester.pumpAndSettle();
+      }
+
+      await tester.tap(find.widgetWithText(TextButton, 'Fixture curry'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('ຮ່າງແກ້ໄຂ'));
+      await tester.pump();
+
+      // 1. Loading state preserves pre-assigned IDs without offering discard.
+      expect(gateway.configReads, [
+        (CatalogConfigurationKind.modifiers, null, 5),
+      ]);
+      expect(
+        find.byKey(const ValueKey('product-modifier-unresolved-status')),
+        findsOneWidget,
+      );
+      expect(find.text('ກຳລັງໂຫຼດກຸ່ມຕົວເລືອກທີ່ເລືອກ'), findsOneWidget);
+      expect(
+        find.text('1. ກຸ່ມຕົວເລືອກລໍຖ້າກວດສອບ · modifier-1'),
+        findsOneWidget,
+      );
+      expect(
+        find.text('2. ກຸ່ມຕົວເລືອກລໍຖ້າກວດສອບ · modifier-2'),
+        findsOneWidget,
+      );
+      expect(discardButton, findsNothing);
+
+      // 2. Error state preserves IDs and supports retry + 1-per-page restart.
+      phase = 1;
+      firstLoad.completeError(
+        const OwnerAuthFailure(OwnerAuthIssue.unavailable),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('product-modifiers-error')),
+        findsOneWidget,
+      );
+      expect(find.text('ໂຫຼດກຸ່ມຕົວເລືອກບໍ່ສຳເລັດ'), findsOneWidget);
+      expect(find.text('ໂຫຼດກຸ່ມຕົວເລືອກທີ່ເລືອກບໍ່ສຳເລັດ'), findsOneWidget);
+
+      phase = 2;
+      await tapVisible(
+        find.byKey(const ValueKey('product-modifiers-retry-single')),
+      );
+      expect(gateway.configReads.last, (
+        CatalogConfigurationKind.modifiers,
+        null,
+        1,
+      ));
+
+      // 3. Empty business configuration shows clear empty state & preserves current IDs.
+      expect(
+        find.byKey(const ValueKey('product-modifiers-empty')),
+        findsOneWidget,
+      );
+      expect(find.text('ຍັງບໍ່ມີກຸ່ມຕົວເລືອກໃນທຸລະກິດນີ້'), findsOneWidget);
+      expect(find.text('ບໍ່ພົບບາງກຸ່ມຕົວເລືອກທີ່ເລືອກ'), findsOneWidget);
+      expect(
+        find.text('1. ກຸ່ມຕົວເລືອກລໍຖ້າກວດສອບ · modifier-1'),
+        findsOneWidget,
+      );
+
+      // 4. Refresh loads bounded page 1 (resolves modifier-1; modifier-2 still off-page).
+      phase = 3;
+      await tapVisible(find.byKey(const ValueKey('product-modifiers-refresh')));
+      expect(find.text('1. Spice level'), findsOneWidget);
+      expect(
+        find.text('2. ກຸ່ມຕົວເລືອກລໍຖ້າກວດສອບ · modifier-2'),
+        findsOneWidget,
+      );
+      expect(
+        find.text('ໂຫຼດກຸ່ມຕົວເລືອກເພີ່ມເພື່ອກວດສອບລາຍການທີ່ເລືອກ'),
+        findsOneWidget,
+      );
+
+      // Page 2 fails once, then retry recovers modifier-2 & available modifier-3.
+      await tapVisible(find.byKey(const ValueKey('product-modifiers-more')));
+      expect(
+        find.byKey(const ValueKey('product-modifiers-error')),
+        findsOneWidget,
+      );
+      expect(find.text('1. Spice level'), findsOneWidget);
+
+      await tapVisible(find.byKey(const ValueKey('product-modifiers-retry')));
+      expect(find.text('1. Spice level'), findsOneWidget);
+      expect(find.text('2. Extra toppings'), findsOneWidget);
+      expect(find.text('Ice level'), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('product-modifier-unresolved-status')),
+        findsNothing,
+      );
+      expect(discardButton, findsNothing);
+
+      // 5. Modifier-only edits enable discard; reverting back to baseline hides discard.
+      await tapVisible(
+        find.byKey(const ValueKey(('product-modifier-add', 'modifier-3'))),
+      );
+      expect(find.text('3. Ice level'), findsOneWidget);
+      expect(find.text('ເລືອກແລ້ວ 3 ກຸ່ມ · ແບບຮ່າງເທົ່ານັ້ນ'), findsOneWidget);
+      expect(discardButton, findsOneWidget);
+
+      await tapVisible(
+        find.byKey(const ValueKey(('product-modifier-remove', 'modifier-3'))),
+      );
+      expect(find.text('3. Ice level'), findsNothing);
+      expect(discardButton, findsNothing);
+
+      // Reorder + add + edit name, then verify review & Keep editing.
+      await tapVisible(
+        find.byKey(const ValueKey(('product-modifier-down', 'modifier-1'))),
+      );
+      expect(find.text('1. Extra toppings'), findsOneWidget);
+      expect(find.text('2. Spice level'), findsOneWidget);
+      expect(discardButton, findsOneWidget);
+
+      await tapVisible(
+        find.byKey(const ValueKey(('product-modifier-add', 'modifier-3'))),
+      );
+      await tester.ensureVisible(find.byType(TextFormField).at(0));
+      await tester.enterText(
+        find.byType(TextFormField).at(0),
+        'Draft curry with modifiers',
+      );
+      await tester.pumpAndSettle();
+
+      await tapVisible(find.text('ກວດຮ່າງ'));
+      expect(find.text('Draft curry with modifiers'), findsOneWidget);
+      expect(find.text('1. Extra toppings'), findsOneWidget);
+      expect(find.text('2. Spice level'), findsOneWidget);
+      expect(find.text('3. Ice level'), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('product-review-modifier-summary')),
+        findsOneWidget,
+      );
+      expect(find.text('ບັນທຶກ'), findsNothing);
+
+      await tapVisible(find.text('ແກ້ໄຂຕໍ່'));
+      expect(find.text('Draft curry with modifiers'), findsOneWidget);
+      expect(find.text('1. Extra toppings'), findsOneWidget);
+      expect(find.text('3. Ice level'), findsOneWidget);
+
+      // 6. Back to details retains modifier draft and other fields.
+      await tapVisible(find.text('ກັບຫາລາຍລະອຽດ'));
+      expect(find.text('Fixture curry detail'), findsOneWidget);
+      await tapVisible(find.text('ຮ່າງແກ້ໄຂ'));
+      await tapVisible(find.byKey(const ValueKey('product-modifiers-more')));
+      expect(find.text('Draft curry with modifiers'), findsOneWidget);
+      expect(find.text('1. Extra toppings'), findsOneWidget);
+      expect(find.text('2. Spice level'), findsOneWidget);
+      expect(find.text('3. Ice level'), findsOneWidget);
+
+      // Edit another product's modifier draft too so discard isolation is proven.
+      await tapVisible(find.text('ກັບຫາລາຍລະອຽດ'));
+      await tapVisible(find.text(_back));
+      await tester.tap(find.widgetWithText(TextButton, 'Fixture noodles'));
+      await tester.pumpAndSettle();
+      await tapVisible(find.text('ຮ່າງແກ້ໄຂ'));
+      expect(find.text('ຍັງບໍ່ໄດ້ເລືອກກຸ່ມຕົວເລືອກ'), findsOneWidget);
+      await tapVisible(
+        find.byKey(const ValueKey(('product-modifier-add', 'modifier-1'))),
+      );
+      expect(find.text('1. Spice level'), findsOneWidget);
+      expect(discardButton, findsOneWidget);
+      await tapVisible(find.text('ກັບຫາລາຍລະອຽດ'));
+      await tapVisible(find.text(_back));
+
+      // 7. Reopen curry, cancel discard (keeps edits), then confirm discard.
+      await tester.tap(find.widgetWithText(TextButton, 'Fixture curry'));
+      await tester.pumpAndSettle();
+      await tapVisible(find.text('ຮ່າງແກ້ໄຂ'));
+      await tapVisible(discardButton);
+      await tester.tap(find.text('ຍົກເລີກ'));
+      await tester.pumpAndSettle();
+      expect(find.text('Draft curry with modifiers'), findsOneWidget);
+      expect(
+        find.text('1. ກຸ່ມຕົວເລືອກລໍຖ້າກວດສອບ · modifier-2'),
+        findsOneWidget,
+      );
+      expect(find.text('2. Spice level'), findsOneWidget);
+
+      final readsBeforeDiscard = gateway.productReads.length;
+      await tapVisible(discardButton);
+      await tester.tap(dialogConfirm);
+      await tester.pumpAndSettle();
+      expect(gateway.productReads.length, readsBeforeDiscard + 1);
+      expect(gateway.productReads.last, 'curry');
+      expect(find.text('Fixture curry detail'), findsOneWidget);
+
+      // Reopen curry restores original server baseline order [modifier-1, modifier-2].
+      await tapVisible(find.text('ຮ່າງແກ້ໄຂ'));
+      await tapVisible(find.byKey(const ValueKey('product-modifiers-more')));
+      expect(find.text('Fixture curry detail'), findsOneWidget);
+      expect(find.text('1. Spice level'), findsOneWidget);
+      expect(find.text('2. Extra toppings'), findsOneWidget);
+      expect(find.text('Ice level'), findsOneWidget);
+      expect(discardButton, findsNothing);
+
+      // Noodles' local modifier draft remained untouched.
+      await tapVisible(find.text('ກັບຫາລາຍລະອຽດ'));
+      await tapVisible(find.text(_back));
+      await tester.tap(find.widgetWithText(TextButton, 'Fixture noodles'));
+      await tester.pumpAndSettle();
+      await tapVisible(find.text('ຮ່າງແກ້ໄຂ'));
+      expect(find.text('1. Spice level'), findsOneWidget);
+      expect(discardButton, findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'B03 modifier-group assignment draft renders localized English and Thai states',
+    (tester) async {
+      const group = ModifierGroupSettings(
+        'modifier-1',
+        'Spice level',
+        1,
+        minSelect: 0,
+        maxSelect: 1,
+        options: [ModifierOptionSettings('o1', 'Mild', 0, true)],
+      );
+      for (final spec in const [
+        (
+          locale: Locale('en'),
+          openDraft: 'Open edit draft',
+          heading: 'Modifier groups',
+          selectedSummary: '1 selected · local draft only',
+          allSelected: 'All loaded modifier groups are selected',
+          remove: 'Remove',
+          emptySummary: 'No modifier groups assigned',
+          availableHeader: 'Available modifier groups',
+          add: 'Add group',
+          review: 'Review draft',
+        ),
+        (
+          locale: Locale('th'),
+          openDraft: 'เปิดฉบับร่างแก้ไข',
+          heading: 'กลุ่มตัวเลือก',
+          selectedSummary: 'เลือกแล้ว 1 กลุ่ม · ฉบับร่างเท่านั้น',
+          allSelected: 'เลือกครบทุกกลุ่มที่โหลดแล้ว',
+          remove: 'นำออก',
+          emptySummary: 'ยังไม่ได้เลือกกลุ่มตัวเลือก',
+          availableHeader: 'กลุ่มตัวเลือกที่เพิ่มได้',
+          add: 'เพิ่มกลุ่ม',
+          review: 'ตรวจสอบฉบับร่าง',
+        ),
+      ]) {
+        final gateway = _CatalogConfigGateway()
+          ..configResponse = (_, _, _) async =>
+              const CatalogConfigurationPage([group], null);
+        await tester.pumpWidget(
+          MaterialApp(
+            locale: spec.locale,
+            supportedLocales: PosLocale.supported,
+            localizationsDelegates: PosLocale.delegates,
+            theme: PosTheme.build(
+              PosBrand.forest,
+              Brightness.light,
+              spec.locale,
+            ),
+            home: Scaffold(
+              body: SingleChildScrollView(
+                child: OwnerProducts(
+                  key: ValueKey(('modifier-locale', spec.locale.languageCode)),
+                  scope: _original.id,
+                  reader: gateway,
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.widgetWithText(TextButton, 'Fixture curry'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text(spec.openDraft));
+        await tester.pumpAndSettle();
+
+        expect(find.text(spec.heading), findsOneWidget);
+        expect(find.text(spec.selectedSummary), findsOneWidget);
+        expect(find.text('1. Spice level'), findsOneWidget);
+        expect(find.text(spec.allSelected), findsOneWidget);
+
+        final remove = find.text(spec.remove);
+        await tester.ensureVisible(remove);
+        await tester.pumpAndSettle();
+        await tester.tap(remove);
+        await tester.pumpAndSettle();
+        expect(find.text(spec.emptySummary), findsOneWidget);
+        expect(find.text(spec.availableHeader), findsOneWidget);
+        expect(find.text(spec.add), findsOneWidget);
+
+        final add = find.text(spec.add);
+        await tester.ensureVisible(add);
+        await tester.pumpAndSettle();
+        await tester.tap(add);
+        await tester.pumpAndSettle();
+
+        final review = find.text(spec.review);
+        await tester.ensureVisible(review);
+        await tester.pumpAndSettle();
+        await tester.tap(review);
+        await tester.pumpAndSettle();
+        expect(find.text(spec.selectedSummary), findsOneWidget);
+        expect(find.text('1. Spice level'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      }
+    },
+  );
+}
+
+class _CatalogConfigGateway extends _Gateway
+    implements OwnerCatalogConfigurationReader {
+  final configReads = <(CatalogConfigurationKind, String?, int?)>[];
+  Future<CatalogConfigurationPage> Function(
+    CatalogConfigurationKind kind,
+    String? after,
+    int? limit,
+  )?
+  configResponse;
+
+  @override
+  Future<CatalogConfigurationPage> readCatalogConfiguration(
+    CatalogConfigurationKind kind, {
+    String? after,
+    int? limit,
+  }) async {
+    configReads.add((kind, after, limit));
+    if (configResponse case final read?) return read(kind, after, limit);
+    return const CatalogConfigurationPage([], null);
+  }
 }
