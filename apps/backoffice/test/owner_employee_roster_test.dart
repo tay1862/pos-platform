@@ -126,15 +126,21 @@ void main() {
     expect(requests, isEmpty);
     await _tap(tester, 'Employees');
     expect(find.text('Page 1'), findsOneWidget);
+    expect(
+      find.text(
+        'Confirm current branch assignment and work permissions separately.',
+      ),
+      findsOneWidget,
+    );
     expect(find.text('Example employee 1'), findsOneWidget);
-    expect(find.text('Status: Inactive'), findsOneWidget);
+    expect(find.text('Membership status: Inactive'), findsOneWidget);
     await _tap(tester, 'Next');
     expect(find.text('Could not load'), findsOneWidget);
     expect(find.text('Example employee 1'), findsNothing);
     await _tap(tester, 'Retry');
     expect(find.text('Page 2'), findsOneWidget);
     expect(find.text('Role: Kitchen'), findsOneWidget);
-    expect(find.text('Status: Revoked'), findsOneWidget);
+    expect(find.text('Membership status: Revoked'), findsOneWidget);
     expect(find.text('Version: 26'), findsOneWidget);
     expect(find.text(_id(26)), findsNothing);
     expect(requests[1], requests[2]);
@@ -191,10 +197,10 @@ void main() {
     expect(tester.getSize(toggle).height, greaterThanOrEqualTo(48));
     await _tap(tester, 'ພະນັກງານ');
     expect(find.text(_longLao), findsOneWidget);
-    expect(find.text('ສະຖານະ: ຖືກຖອນສິດ'), findsOneWidget);
+    expect(find.text('ສະຖານະສະມາຊິກ: ຖືກຖອນສິດ'), findsOneWidget);
     await tester.pumpWidget(_app(reader, locale: const Locale('th')));
     await tester.pumpAndSettle();
-    expect(find.text('สถานะ: ถูกเพิกถอน'), findsOneWidget);
+    expect(find.text('สถานะสมาชิก: ถูกเพิกถอน'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 }

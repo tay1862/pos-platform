@@ -100,6 +100,13 @@ class _EmployeePagesState extends State<_EmployeePages> {
             header: true,
             child: Text(title, style: Theme.of(context).textTheme.titleMedium),
           ),
+          Text(
+            context.tr(
+              'ກວດການມອບໝາຍໃຫ້ສາຂາ ແລະ ສິດເຮັດວຽກປັດຈຸບັນແຍກຕ່າງຫາກ.',
+              'Confirm current branch assignment and work permissions separately.',
+              'ตรวจสอบการมอบหมายสาขาและสิทธิ์ทำงานปัจจุบันแยกต่างหาก',
+            ),
+          ),
           FutureBuilder<EmployeeRosterPage?>(
             future: _page,
             builder: (context, snapshot) {
@@ -229,7 +236,11 @@ class _EmployeeRow extends StatelessWidget {
         Text(row.displayName, style: Theme.of(context).textTheme.titleSmall),
         Text(context.tr('ໜ້າທີ່: $role', 'Role: $role', 'หน้าที่: $role')),
         Text(
-          context.tr('ສະຖານະ: $status', 'Status: $status', 'สถานะ: $status'),
+          context.tr(
+            'ສະຖານະສະມາຊິກ: $status',
+            'Membership status: $status',
+            'สถานะสมาชิก: $status',
+          ),
         ),
         Text(
           context.tr(
