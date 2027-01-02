@@ -643,6 +643,22 @@ try {
       const names = tree.nodes.filter(node => !node.ignored).map(node => node.name?.value || '');
       return labels.every(label => names.some(name => typeof name === 'string' && name.includes(label)));
     };
+    const validationFeedbackInViewport = async label => {
+      const {nodes} = await cdp('Accessibility.getFullAXTree');
+      const {cssVisualViewport: viewport} = await cdp('Page.getLayoutMetrics');
+      for (const node of nodes) {
+        if (node.ignored || !node.backendDOMNodeId ||
+            !String(node.name?.value ?? '').startsWith(label)) continue;
+        try {
+          const {model} = await cdp('DOM.getBoxModel', {backendNodeId:node.backendDOMNodeId});
+          const q = model.border;
+          const x = (q[0] + q[4]) / 2, y = (q[1] + q[5]) / 2;
+          if (model.width > 0 && model.height > 0 &&
+              x >= 0 && x < viewport.clientWidth && y >= 0 && y < viewport.clientHeight) return true;
+        } catch { /* Wait for the semantics box to settle. */ }
+      }
+      return false;
+    };
     const replaceDraftText = async (label, value) => {
       await clickVisibleSemantics(label, 'textbox');
       await delay(100);
@@ -654,15 +670,23 @@ try {
     await clickVisibleSemantics('ຮ່າງແກ້ໄຂ', 'button');
     await poll(() => draftShows(['ຮ່າງແກ້ໄຂສິນຄ້າ','ໝວດໝູ່ຍັງໃຊ້ງານ']),
       'B03 draft did not show the local form and actual active category', 400);
-    await replaceDraftText('ຊື່ສິນຄ້າ', draftLabel);
+    const reviewError = 'ກວດຮ່າງບໍ່ສຳເລັດ';
+    await replaceDraftText('ຊື່ສິນຄ້າ', ' ');
     await replaceDraftText('ລາຄາພື້ນຖານ (ກີບ)', draftAmount);
     await clickVisibleSemantics('ກວດຮ່າງ', 'button');
-    await poll(() => draftShows([draftLabel,'12.345 ₭','ແກ້ໄຂຕໍ່']),
-      'B03 local preview did not retain the entered product name and whole-LAK base price', 400);
+    await poll(async () => await validationFeedbackInViewport(reviewError) &&
+      !await draftShows(['ແກ້ໄຂຕໍ່']),
+      'B03 invalid product name did not show on-screen Lao review feedback without opening a preview', 400);
+    await replaceDraftText('ຊື່ສິນຄ້າ', draftLabel);
+    await clickVisibleSemantics('ກວດຮ່າງ', 'button');
+    await poll(async () => await draftShows([draftLabel,'browser-a','12.345 ₭','Browser Fixture Category','ແກ້ໄຂຕໍ່']) &&
+      !await draftShows([reviewError]),
+      'B03 corrected local preview did not retain name, SKU, whole-LAK price and category or clear the review error', 400);
     assert.deepEqual(await api(`/v1/products/${first}`, 200), afterFirst,
       'Reviewing a draft must not change the actual product');
     assert(!events.slice(draftStart).some(event => ['POST','PATCH','PUT','DELETE'].includes(event.method)),
       'Local product draft made a mutating request');
+    console.log('PASS compiled B03 invalid name blocked review with on-screen Lao feedback, corrected preview retained local fields, unchanged product/no writes');
     await captureOwnerWebDiagnostic();
     await clickVisibleSemantics('ກັບຫາລາຍລະອຽດ', 'button');
     await poll(() => draftShows(['ລາຍລະອຽດສິນຄ້າ','Synthetic Product A']),
@@ -814,13 +838,22 @@ try {
     await poll(() => shows(['ແກ້ໄຂກຸ່ມຕົວເລືອກ',reloadedBusinessLabel,'ຍັງບໍ່ໄດ້ບັນທຶກ']),
       'B04 modifier draft did not open with business and local-only notice', 400);
     await replaceDraftText('ຊື່ກຸ່ມ', groupDraftName);
+    const selectionError = 'ຕ່ຳສຸດຕ້ອງບໍ່ເກີນສູງສຸດ';
+    await replaceDraftText('ເລືອກສູງສຸດ', '3');
+    await poll(async () => await validationFeedbackInViewport(selectionError) &&
+      !await shows(['ການປ່ຽນແປງ']),
+      'B04 maximum above the two-option fixture did not show on-screen Lao feedback without a preview', 400);
     await replaceDraftText('ເລືອກສູງສຸດ', '2');
     // Ordinary scroll to the proposed-change preview beneath the option rows.
     await cdp('Input.dispatchMouseEvent', {type:'mouseWheel',x:215,y:1200,deltaX:0,deltaY:1300});
     await delay(150);
-    await poll(() => shows([`${groupDraftName} · 0–2`,'ການປ່ຽນແປງ']),
-      'B04 modifier local preview did not show proposed name and maximum', 400);
+    await poll(async () => await shows([`${groupDraftName} · 0–2`,'ການປ່ຽນແປງ']) &&
+      !await shows([selectionError]),
+      'B04 corrected modifier preview did not retain the proposed name and maximum or clear the selection error', 400);
     assert.deepEqual(await api(`/v1/modifier-groups/${modifier}`, 200), baselineGroup);
+    assert(!events.slice(modifierStart).some(event => ['POST','PATCH','PUT','DELETE'].includes(event.method)),
+      'B04 modifier draft review and correction made a mutating request');
+    console.log('PASS compiled B04 invalid maximum suppressed preview with on-screen Lao feedback, corrected preview retained the draft, unchanged modifier group/no writes');
     await captureOwnerWebDiagnostic();
     await clickVisibleSemantics('ກັບຫາລາຍການ', 'button');
     await poll(() => shows(['Browser Fixture Modifier','ເລືອກ 0–1']),
