@@ -1183,6 +1183,8 @@ try {
       'B02 current page route inspection did not close', 400);
     console.log('PASS compiled B02 current product page route check one real GET, both names/destination, unchanged records/no UI writes');
 
+    // The configured route rehearsal reloaded the workspace after the earlier
+    // retained-product-draft assertions. Require a clean draft before editing.
     const stationDraftStart = events.length;
     await clickVisibleSemantics('Synthetic Product A', 'button');
     await clickVisibleSemantics('ຮ່າງແກ້ໄຂ', 'button');
@@ -1193,6 +1195,7 @@ try {
     await poll(() => draftShows(['ເສັ້ນທາງສິນຄ້າປັດຈຸບັນ: ໃຊ້ເສັ້ນທາງຕາມໝວດໝູ່',
       'ເສັ້ນທາງໝວດທີ່ເລືອກ: Synthetic Browser Kitchen']),
     'B03 station draft did not distinguish actual inheritance from the category destination', 400);
+    assert(!await draftShows(['ລຶບແບບຮ່າງ']), 'B03 station-only draft did not start clean after the workspace reload');
     await clickVisibleSemantics('ເລືອກເສັ້ນທາງຮ່າງ');
     await clickVisibleSemantics('ບໍ່ຕ້ອງຜະລິດ');
     await clickVisibleSemantics('ກວດຮ່າງ', 'button');

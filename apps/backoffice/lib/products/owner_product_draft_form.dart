@@ -117,13 +117,20 @@ class _OwnerProductDraftFormState extends State<OwnerProductDraftForm> {
     }
   }
 
+  void _loadStationInputs() {
+    final request = _readStationInputs();
+    setState(() {
+      _stationInputs = request;
+    });
+  }
+
   Widget _stationEditor() => OwnerProductStationDraft(
     productId: widget.productId!,
     categoryId: _category,
     request: _stationInputs,
     proposal: _station,
     review: _review,
-    load: () => setState(() => _stationInputs = _readStationInputs()),
+    load: _loadStationInputs,
     onChanged: (choice) {
       setState(() => _station = choice);
       widget.onChanged(_draft);
