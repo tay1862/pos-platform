@@ -5,8 +5,11 @@ import 'package:pos_design_system/pos_design_system.dart';
 import 'package:pos_localization/pos_localization.dart';
 
 import '../catalog/owner_catalog_configuration.dart';
+import '../stations/owner_station_inventory.dart';
+import '../stations/owner_station_routes.dart';
 import 'owner_product_basic_draft.dart';
 import 'owner_product_catalog.dart';
+import 'owner_product_station_draft.dart';
 
 class OwnerProductDraftForm extends StatefulWidget {
   const OwnerProductDraftForm({
@@ -17,11 +20,13 @@ class OwnerProductDraftForm extends StatefulWidget {
     required this.onChanged,
     required this.close,
     this.modifierGroups,
+    this.productId,
     this.discard,
   });
 
   final ProductBasicDraft initial;
   final int currentVersion;
+  final String? productId;
   final OwnerProductReader catalog;
   final OwnerCatalogConfigurationReader? modifierGroups;
   final ValueChanged<ProductBasicDraft> onChanged;
@@ -46,6 +51,8 @@ class _OwnerProductDraftFormState extends State<OwnerProductDraftForm> {
   late List<String> _modifierGroupIds = List<String>.of(
     widget.initial.modifierGroupIds,
   );
+  late ProductStationDraft? _station = widget.initial.stationDraft;
+  Future<ProductStationInputs?>? _stationInputs;
   String? _next;
   String? _modifierNext;
   int _modifierLimit = 5;
@@ -68,12 +75,16 @@ class _OwnerProductDraftFormState extends State<OwnerProductDraftForm> {
     price: _price.text,
     categoryId: _category,
     modifierGroupIds: _modifierGroupIds,
+    stationDraft: _station,
   );
 
   @override
   void initState() {
     super.initState();
     unawaited(_readCategories());
+    if (_hasStationReaders && _station != null) {
+      _stationInputs = _readStationInputs();
+    }
     if (_modifierReader != null) {
       unawaited(_readModifierGroups());
     }
@@ -86,6 +97,38 @@ class _OwnerProductDraftFormState extends State<OwnerProductDraftForm> {
     }
     super.dispose();
   }
+
+  bool get _hasStationReaders =>
+      widget.productId != null &&
+      widget.catalog is OwnerStationRoutesReader &&
+      widget.catalog is OwnerStationInventoryReader;
+
+  Future<ProductStationInputs?> _readStationInputs() async {
+    final routes = widget.catalog as OwnerStationRoutesReader;
+    final stations = widget.catalog as OwnerStationInventoryReader;
+    try {
+      final (configured, inventory) = await (
+        routes.readStationRoutes(),
+        stations.readStations(),
+      ).wait;
+      return (routes: configured, stations: inventory);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Widget _stationEditor() => OwnerProductStationDraft(
+    productId: widget.productId!,
+    categoryId: _category,
+    request: _stationInputs,
+    proposal: _station,
+    review: _review,
+    load: () => setState(() => _stationInputs = _readStationInputs()),
+    onChanged: (choice) {
+      setState(() => _station = choice);
+      widget.onChanged(_draft);
+    },
+  );
 
   Future<void> _readCategories() async {
     setState(() {
@@ -610,6 +653,7 @@ class _OwnerProductDraftFormState extends State<OwnerProductDraftForm> {
               if (_hasUnresolvedModifier)
                 Text(_unresolvedModifierStatus(context)),
             ],
+            if (_hasStationReaders && _station != null) _stationEditor(),
             PosButton(
               context.tr('ແກ້ໄຂຕໍ່', 'Keep editing', 'แก้ไขต่อ'),
               onPressed: () => setState(() => _review = false),
@@ -709,6 +753,7 @@ class _OwnerProductDraftFormState extends State<OwnerProductDraftForm> {
                       onPressed: () => unawaited(_readCategories()),
                     ),
                   if (_modifierReader != null) _modifierSection(context),
+                  if (_hasStationReaders) _stationEditor(),
                   Column(
                     key: _reviewControls,
                     crossAxisAlignment: CrossAxisAlignment.stretch,

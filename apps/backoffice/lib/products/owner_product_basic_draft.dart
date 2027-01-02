@@ -1,5 +1,9 @@
 import 'owner_product_detail.dart';
 
+enum ProductStationMode { inheritCategory, noProduction, station }
+
+typedef ProductStationDraft = ({ProductStationMode mode, String? stationId});
+
 /// Local-only product edit inputs with a snapshot of the ordered modifier IDs.
 final class ProductBasicDraft {
   ProductBasicDraft({
@@ -10,6 +14,7 @@ final class ProductBasicDraft {
     required this.price,
     required this.categoryId,
     Iterable<String> modifierGroupIds = const [],
+    this.stationDraft,
   }) : modifierGroupIds = distinctModifierGroupIds(modifierGroupIds);
 
   factory ProductBasicDraft.fromProduct(ProductSettings product) =>
@@ -26,8 +31,10 @@ final class ProductBasicDraft {
   final int version;
   final String name, sku, barcode, price, categoryId;
   final List<String> modifierGroupIds;
+  final ProductStationDraft? stationDraft;
 
   bool matchesProduct(ProductSettings product) =>
+      stationDraft == null &&
       version == product.version &&
       name == product.name &&
       sku == product.sku &&

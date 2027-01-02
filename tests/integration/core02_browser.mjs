@@ -1183,6 +1183,33 @@ try {
       'B02 current page route inspection did not close', 400);
     console.log('PASS compiled B02 current product page route check one real GET, both names/destination, unchanged records/no UI writes');
 
+    const stationDraftStart = events.length;
+    await clickVisibleSemantics('Synthetic Product A', 'button');
+    await clickVisibleSemantics('ຮ່າງແກ້ໄຂ', 'button');
+    await clickVisibleSemantics('ຮ່າງເສັ້ນທາງສະຖານີ', 'button');
+    await poll(() => [configuredPath, stationsPath].every(path =>
+      events.slice(stationDraftStart).some(event => event.path === path && event.method === 'GET' && event.status === 200)),
+    'B03 station draft did not read actual configured routes and stations', 400);
+    await poll(() => draftShows(['ເສັ້ນທາງສິນຄ້າປັດຈຸບັນ: ໃຊ້ເສັ້ນທາງຕາມໝວດໝູ່',
+      'ເສັ້ນທາງໝວດທີ່ເລືອກ: Synthetic Browser Kitchen']),
+    'B03 station draft did not distinguish actual inheritance from the category destination', 400);
+    await clickVisibleSemantics('ເລືອກເສັ້ນທາງຮ່າງ');
+    await clickVisibleSemantics('ບໍ່ຕ້ອງຜະລິດ');
+    await clickVisibleSemantics('ກວດຮ່າງ', 'button');
+    await poll(() => draftShows(['ແກ້ໄຂຕໍ່','ຮ່າງທີ່ເລືອກ: ບໍ່ຕ້ອງຜະລິດ']),
+    'B03 station proposal did not survive local review', 400);
+    await clickVisibleSemantics('ລຶບແບບຮ່າງ', 'button');
+    await poll(() => draftShows(['ລຶບແບບຮ່າງ?']), 'B03 station draft discard confirmation did not open', 400);
+    await clickVisibleSemantics('ລຶບແບບຮ່າງ', 'button');
+    await poll(() => draftShows(['ລາຍລະອຽດສິນຄ້າ','Synthetic Product A']), 'B03 station discard did not return to product details', 400);
+    await clickVisibleSemantics('ກັບຫາລາຍການ', 'button');
+    assert.deepEqual(await api(configuredPath, 200), configuredBaseline);
+    assert.deepEqual(await api(stationsPath, 200), stationBaseline);
+    assert.deepEqual(await api(productDetailPath, 200), restored);
+    assert(!events.slice(stationDraftStart).some(event => ['POST','PATCH','PUT','DELETE'].includes(event.method)),
+      'B03 local station choice made a mutating request');
+    console.log('PASS compiled B03 local station draft read actual inheritance and category station, proposed no production, discarded locally, unchanged records/no UI writes');
+
     // A second disposable fixture distinguishes deliberate no-production
     // from an explicit product destination that was later disabled.
     const bar = stationBaseline.find(station => station.name === 'Synthetic Browser Bar');

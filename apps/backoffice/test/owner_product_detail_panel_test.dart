@@ -7,10 +7,13 @@ import 'package:material_ui/material_ui.dart';
 import 'package:pos_backoffice/auth/owner_app.dart';
 import 'package:pos_backoffice/auth/owner_gateway.dart';
 import 'package:pos_backoffice/catalog/owner_catalog_configuration.dart';
+import 'package:pos_backoffice/products/owner_product_basic_draft.dart';
 import 'package:pos_backoffice/products/owner_product_catalog.dart';
 import 'package:pos_backoffice/products/owner_product_detail.dart';
 import 'package:pos_backoffice/products/owner_product_route.dart';
 import 'package:pos_backoffice/products/owner_products.dart';
+import 'package:pos_backoffice/stations/owner_station_inventory.dart';
+import 'package:pos_backoffice/stations/owner_station_routes.dart';
 import 'package:pos_design_system/pos_design_system.dart';
 
 const _business = OwnerBusiness('tenant-fixture', 'Fixture business');
@@ -193,6 +196,71 @@ class _RouteGateway extends _Gateway implements OwnerProductRouteReader {
   }
 }
 
+class _StationDraftGateway extends _Gateway
+    implements OwnerStationRoutesReader, OwnerStationInventoryReader {
+  int routeReads = 0;
+  int stationReads = 0;
+  bool failRoutes = true;
+
+  @override
+  Future<List<ConfiguredRoute>> readStationRoutes() async {
+    routeReads++;
+    if (failRoutes) throw StateError('Synthetic route read failure');
+    return const [
+      ConfiguredRoute(
+        RouteTargetKind.product,
+        'curry',
+        ConfiguredRouteKind.noProduction,
+        3,
+      ),
+      ConfiguredRoute(
+        RouteTargetKind.category,
+        'prepared-food',
+        ConfiguredRouteKind.station,
+        2,
+        stationId: 'kitchen',
+        stationName: 'Fixture kitchen',
+      ),
+      ConfiguredRoute(
+        RouteTargetKind.category,
+        'drinks',
+        ConfiguredRouteKind.inactiveStation,
+        2,
+        stationId: 'bar',
+        stationName: 'Fixture bar',
+      ),
+    ];
+  }
+
+  @override
+  Future<String> readRouteTargetName(ConfiguredRoute route) async => route.id;
+
+  @override
+  Future<List<StationInventoryRow>> readStations() async {
+    stationReads++;
+    return const [
+      StationInventoryRow(
+        id: 'kitchen',
+        name: 'Fixture kitchen',
+        iconKey: 'kitchen',
+        targetSeconds: 300,
+        kdsEnabled: true,
+        active: true,
+        version: 1,
+      ),
+      StationInventoryRow(
+        id: 'bar',
+        name: 'Fixture bar',
+        iconKey: 'bar',
+        targetSeconds: 120,
+        kdsEnabled: true,
+        active: false,
+        version: 1,
+      ),
+    ];
+  }
+}
+
 Future<void> _desktop(WidgetTester tester, _Gateway gateway) async {
   tester.view.physicalSize = const Size(1280, 950);
   tester.view.devicePixelRatio = 1;
@@ -203,6 +271,90 @@ Future<void> _desktop(WidgetTester tester, _Gateway gateway) async {
 }
 
 void main() {
+  testWidgets('B03 station draft keeps selected-branch routing local', (
+    tester,
+  ) async {
+    final gateway = _StationDraftGateway();
+    await _desktop(tester, gateway);
+
+    Future<void> tap(Finder target) async {
+      await tester.ensureVisible(target);
+      await tester.pumpAndSettle();
+      await tester.tap(target.hitTestable());
+      await tester.pumpAndSettle();
+    }
+
+    final opener = find.byKey(const ValueKey('open-product-station-draft'));
+    final choices = find.byKey(const ValueKey('product-station-choice'));
+    final proposal = find.byKey(const ValueKey('product-station-proposal'));
+    final discard = find.byKey(const ValueKey('product-discard-draft'));
+    final baseline = find.byKey(const ValueKey('product-station-baseline'));
+    final category = find.byKey(const ValueKey('product-station-category'));
+    final enter = find.text('ຮ່າງແກ້ໄຂ');
+    await tap(find.widgetWithText(TextButton, 'Fixture curry'));
+    await tap(enter);
+    expect(gateway.routeReads, 0);
+    expect(gateway.stationReads, 0);
+    await tap(opener);
+    expect(choices, findsNothing);
+    expect(find.text('ໂຫຼດບໍ່ສຳເລັດ'), findsOneWidget);
+    gateway.failRoutes = false;
+    await tap(find.text('ລອງໃໝ່'));
+    expect(gateway.routeReads, 2);
+    expect(gateway.stationReads, 2);
+    expect(tester.widget<Text>(baseline).data, contains('ບໍ່ຕ້ອງຜະລິດ'));
+    expect(tester.widget<Text>(category).data, contains('Fixture kitchen'));
+    expect(
+      tester
+          .widget<DropdownButton<ProductStationDraft>>(choices)
+          .items!
+          .map((item) => item.value?.stationId)
+          .whereType<String>(),
+      ['kitchen'],
+    );
+    await tap(choices);
+    await tap(find.text('Fixture kitchen').last);
+    expect(tester.widget<Text>(proposal).data, contains('Fixture kitchen'));
+    expect(discard, findsOneWidget);
+
+    await tap(find.text('ກັບຫາລາຍລະອຽດ'));
+    gateway.failRoutes = true;
+    await tap(enter);
+    expect(tester.widget<Text>(proposal).data, contains('kitchen'));
+    expect(choices, findsNothing);
+    gateway.failRoutes = false;
+    await tap(find.text('ລອງໃໝ່'));
+    expect(tester.widget<Text>(proposal).data, contains('Fixture kitchen'));
+    final picker = find.byType(DropdownButtonFormField<String>);
+    await tap(picker);
+    await tap(find.text('Drinks fixture').last);
+    expect(tester.widget<Text>(category).data, contains('Fixture bar'));
+    await tap(choices);
+    await tap(find.text('ໃຊ້ເສັ້ນທາງຕາມໝວດໝູ່').last);
+    await tap(find.text('ກວດຮ່າງ'));
+    expect(
+      tester.widget<Text>(proposal).data,
+      contains('ໃຊ້ເສັ້ນທາງຕາມໝວດໝູ່'),
+    );
+    expect(tester.widget<Text>(category).data, contains('Fixture bar'));
+    expect(choices, findsNothing);
+    await tap(discard);
+    await tap(
+      find.descendant(
+        of: find.byType(AlertDialog),
+        matching: find.text('ລຶບແບບຮ່າງ'),
+      ),
+    );
+    expect(find.text(_heading), findsOneWidget);
+    await tap(enter);
+    await tap(opener);
+    expect(proposal, findsNothing);
+    expect(discard, findsNothing);
+    expect(tester.widget<Text>(baseline).data, contains('ບໍ່ຕ້ອງຜະລິດ'));
+    expect(tester.widget<Text>(category).data, contains('Fixture kitchen'));
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets(
     'product name opens the read-only detail with independent prices and statuses',
     (tester) async {
