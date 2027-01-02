@@ -15,6 +15,7 @@ class OwnerProductDraftForm extends StatefulWidget {
     required this.catalog,
     required this.onChanged,
     required this.close,
+    this.discard,
   });
 
   final ProductBasicDraft initial;
@@ -22,6 +23,7 @@ class OwnerProductDraftForm extends StatefulWidget {
   final OwnerProductReader catalog;
   final ValueChanged<ProductBasicDraft> onChanged;
   final VoidCallback close;
+  final VoidCallback? discard;
 
   @override
   State<OwnerProductDraftForm> createState() => _OwnerProductDraftFormState();
@@ -349,6 +351,13 @@ class _OwnerProductDraftFormState extends State<OwnerProductDraftForm> {
             kind: PosButtonKind.secondary,
             onPressed: widget.close,
           ),
+          if (widget.discard case final discard?)
+            PosButton(
+              context.tr('ລຶບແບບຮ່າງ', 'Discard draft', 'ทิ้งฉบับร่าง'),
+              key: const ValueKey('product-discard-draft'),
+              kind: PosButtonKind.secondary,
+              onPressed: discard,
+            ),
         ],
       ),
     );

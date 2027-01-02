@@ -50,6 +50,7 @@ class _OwnerProductsState extends State<OwnerProducts> {
   String? _detailId;
   ProductSettings? _activeDraft;
   final _drafts = <String, ProductBasicDraft>{};
+  int _draftSession = 0;
   double? _catalogOffset;
   String? _category, _categoryCursor;
   String _submittedSearch = '';
@@ -79,6 +80,10 @@ class _OwnerProductsState extends State<OwnerProducts> {
     if (oldWidget.scope != widget.scope || oldWidget.reader != widget.reader) {
       _savedViews.clear();
       _showSavedViews = false;
+      _drafts.clear();
+      _detailId = null;
+      _activeDraft = null;
+      _draftSession++;
     }
   }
 
@@ -868,6 +873,8 @@ class _OwnerProductsState extends State<OwnerProducts> {
     setState(() {
       _selected.clear();
       _detailId = id;
+      _activeDraft = null;
+      _draftSession++;
     });
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted && _detailId == id) {
@@ -887,6 +894,7 @@ class _OwnerProductsState extends State<OwnerProducts> {
     setState(() {
       _detailId = null;
       _activeDraft = null;
+      _draftSession++;
     });
     if (offset == null) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -898,6 +906,106 @@ class _OwnerProductsState extends State<OwnerProducts> {
         );
       }
     });
+  }
+
+  void _openDraft(ProductSettings product) {
+    if (_editingLocked || _detailId != product.id) return;
+    setState(() {
+      _activeDraft = product;
+      _draftSession++;
+    });
+  }
+
+  void _closeDraft() {
+    if (_editingLocked || _activeDraft == null) return;
+    setState(() {
+      _activeDraft = null;
+      _draftSession++;
+    });
+  }
+
+  void _updateDraft(
+    String id,
+    ProductSettings product,
+    ProductBasicDraft draft,
+  ) {
+    if (_editingLocked ||
+        _detailId != id ||
+        !identical(_activeDraft, product)) {
+      return;
+    }
+    final hadDraft = _drafts.containsKey(id);
+    final changed = !draft.matchesProduct(product);
+    if (changed) {
+      _drafts[id] = draft;
+    } else {
+      _drafts.remove(id);
+    }
+    if (hadDraft != changed) {
+      setState(() {});
+    }
+  }
+
+  Future<void> _discardDraft(String id, ProductSettings product) async {
+    if (_editingLocked ||
+        _detailId != id ||
+        !identical(_activeDraft, product) ||
+        !_drafts.containsKey(id)) {
+      return;
+    }
+    final scope = widget.scope;
+    final reader = widget.reader;
+    final session = _draftSession;
+    setState(() => _confirming = true);
+    try {
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (dialog) => AlertDialog(
+          title: Text(
+            dialog.tr('ລຶບແບບຮ່າງ?', 'Discard local draft?', 'ทิ้งฉบับร่าง?'),
+          ),
+          content: Text(
+            dialog.tr(
+              'ລຶບສະເພາະແບບຮ່າງນີ້ · ບໍ່ປ່ຽນຂໍ້ມູນໃນເຊີບເວີ',
+              'Discard only this local draft. Server data is unchanged.',
+              'ทิ้งเฉพาะฉบับร่างนี้ ข้อมูลเซิร์ฟเวอร์ไม่เปลี่ยน',
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(dialog).pop(false),
+              child: Text(dialog.tr('ຍົກເລີກ', 'Cancel', 'ยกเลิก')),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(dialog).pop(true),
+              child: Text(
+                dialog.tr('ລຶບແບບຮ່າງ', 'Discard draft', 'ทิ้งฉบับร่าง'),
+              ),
+            ),
+          ],
+        ),
+      );
+      if (!mounted ||
+          confirmed != true ||
+          widget.scope != scope ||
+          !identical(widget.reader, reader) ||
+          _detailId != id ||
+          !identical(_activeDraft, product) ||
+          _draftSession != session ||
+          !_drafts.containsKey(id) ||
+          !TickerMode.getValuesNotifier(context).value.enabled) {
+        return;
+      }
+      setState(() {
+        _drafts.remove(id);
+        _activeDraft = null;
+        _draftSession++;
+      });
+    } finally {
+      if (mounted) {
+        setState(() => _confirming = false);
+      }
+    }
   }
 
   Widget _productName(
@@ -1094,13 +1202,17 @@ class _OwnerProductsState extends State<OwnerProducts> {
       final OwnerProductDetailReader reader,
     )) {
       if (_activeDraft case final product?) {
+        final hasDraft = _drafts.containsKey(id);
         return OwnerProductDraftForm(
           key: ValueKey(('draft', id)),
           initial: _drafts[id] ?? ProductBasicDraft.fromProduct(product),
           currentVersion: product.version,
           catalog: widget.reader,
-          onChanged: (draft) => _drafts[id] = draft,
-          close: () => setState(() => _activeDraft = null),
+          onChanged: (draft) => _updateDraft(id, product, draft),
+          close: _closeDraft,
+          discard: hasDraft && !_editingLocked
+              ? () => unawaited(_discardDraft(id, product))
+              : null,
         );
       }
       return OwnerProductDetailPanel(
@@ -1108,7 +1220,7 @@ class _OwnerProductsState extends State<OwnerProducts> {
         id: id,
         reader: reader,
         close: _closeDetails,
-        openDraft: (product) => setState(() => _activeDraft = product),
+        openDraft: _openDraft,
       );
     }
     final page = _page;
