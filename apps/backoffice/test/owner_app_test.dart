@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:pos_backoffice/auth/owner_app.dart';
 import 'package:pos_backoffice/auth/owner_business_catalog.dart';
 import 'package:pos_backoffice/auth/owner_gateway.dart';
+import 'package:pos_backoffice/employees/owner_employee_roster.dart';
 import 'package:pos_backoffice/products/owner_product_catalog.dart';
 
 const _business = OwnerBusiness('tenant-a', 'Synthetic business');
@@ -154,6 +155,17 @@ class _ProductGateway extends _OwnerGateway
       ProductCategoryPage(categories, null);
 }
 
+class _EmployeeGateway extends _ProductGateway
+    implements OwnerEmployeeRosterReader {
+  final rosterReads = <StoreRef>[];
+
+  @override
+  Future<EmployeeRosterPage> readEmployees({String? after}) async {
+    rosterReads.add(selected!);
+    return EmployeeRosterPage(const [], null);
+  }
+}
+
 ProductRow _product(String name) => ProductRow(
   id: name,
   name: name,
@@ -192,6 +204,32 @@ Future<void> _password(WidgetTester tester) async {
 }
 
 void main() {
+  testWidgets('selected Owner sees Employees only inside Branch management', (
+    tester,
+  ) async {
+    _desktop(tester);
+    final gateway = _EmployeeGateway()
+      ..signedIn = true
+      ..selected = _branch.id;
+    await tester.pumpWidget(OwnerApp(gateway: gateway));
+    await tester.pumpAndSettle();
+    expect(find.text('ພະນັກງານ'), findsNothing);
+    expect(gateway.rosterReads, isEmpty);
+
+    await tester.tap(find.text('ຈັດການສາຂາ'));
+    await tester.pumpAndSettle();
+    expect(gateway.rosterReads, isEmpty);
+    await tester.tap(find.text('ພະນັກງານ'));
+    await tester.pumpAndSettle();
+    expect(find.text('ບໍ່ມີພະນັກງານໃນໜ້ານີ້'), findsOneWidget);
+    expect(gateway.rosterReads, [_branch.id]);
+
+    await tester.tap(find.text('ເມນູສິນຄ້າ'));
+    await tester.pumpAndSettle();
+    expect(find.text('ບໍ່ມີພະນັກງານໃນໜ້ານີ້'), findsNothing);
+    expect(gateway.rosterReads, [_branch.id]);
+  });
+
   testWidgets(
     'Owner passkey and verified branch are required to enter Back Office',
     (tester) async {
