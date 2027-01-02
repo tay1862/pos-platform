@@ -1208,6 +1208,7 @@ class _OwnerProductsState extends State<OwnerProducts> {
           key: ValueKey(('draft', id)),
           initial: _drafts[id] ?? ProductBasicDraft.fromProduct(product),
           currentVersion: product.version,
+          productId: id,
           catalog: widget.reader,
           modifierGroups: widget.reader is OwnerCatalogConfigurationReader
               ? widget.reader as OwnerCatalogConfigurationReader
