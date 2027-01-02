@@ -31,7 +31,10 @@ Map<String, Object?> _first() => {
   'next_after': _id(OwnerEmployeeRoster.pageSize),
 };
 
-Map<String, Object?> _second() => {'items': [_row(26)], 'next_after': null};
+Map<String, Object?> _second() => {
+  'items': [_row(26)],
+  'next_after': null,
+};
 
 Widget _app(
   OwnerEmployeeRosterReader reader, {
