@@ -14,6 +14,7 @@ import 'package:pos_mobile/main.dart';
 void main() {
   late Directory dir;
   late LocalSalesSession session;
+  late LocalSalesSession largeSession;
 
   // Native SQLite I/O and isolate lifecycle run in the real test zone. The
   // widget test then reads the actual recovered session snapshot through the
@@ -62,47 +63,51 @@ void main() {
     expect(session.target.newName, 'ທົດລອງ 1');
   });
 
-  test('QA fixture switch survives reopening without losing draft', () async {
+  // Prepare the reopened 5,000-product snapshot outside widget fake time.
+  setUpAll(() async {
     final temp = await Directory.systemTemp.createTemp('pos-fixture-switch-');
-    final file = File('${temp.path}/fixture.sqlite');
-    final scope = LocalScope(
-      '20000000-0000-4000-8000-000000000011',
-      '20000000-0000-4000-8000-000000000012',
-      '20000000-0000-4000-8000-000000000013',
-    );
-    const draft = '20000000-0000-4000-8000-000000000014';
-    final store = SyntheticLocalStore.open(file, scope);
     try {
-      await store.ensureCatalog(157);
-      await store.resumeOrCreateDraft(draft);
-      final product = (await store.search('fixture-0001')).single;
-      await store.addLine(
-        draftId: draft,
-        lineId: '20000000-0000-4000-8000-000000000015',
-        productId: product.id,
-        quantity: 2,
+      final file = File('${temp.path}/fixture.sqlite');
+      final scope = LocalScope(
+        '20000000-0000-4000-8000-000000000011',
+        '20000000-0000-4000-8000-000000000012',
+        '20000000-0000-4000-8000-000000000013',
       );
-      await store.setDraftTarget(draft, newName: 'Fixture switch');
-      await store.ensureCatalog(5000);
-      expect(await store.catalogCount(), 5000);
+      const draft = '20000000-0000-4000-8000-000000000014';
+      final store = SyntheticLocalStore.open(file, scope);
+      try {
+        await store.ensureCatalog(157);
+        await store.resumeOrCreateDraft(draft);
+        final product = (await store.search('fixture-0001')).single;
+        await store.addLine(
+          draftId: draft,
+          lineId: '20000000-0000-4000-8000-000000000015',
+          productId: product.id,
+          quantity: 2,
+        );
+        await store.setDraftTarget(draft, newName: 'Fixture switch');
+        await store.ensureCatalog(5000);
+        expect(await store.catalogCount(), 5000);
+      } finally {
+        await store.close();
+      }
+      largeSession = await LocalSalesSession.open(
+        SyntheticLocalStore.open(file, scope),
+        draft,
+        157,
+        preserveExistingFixture: true,
+      );
+      await largeSession.close();
     } finally {
-      await store.close();
-    }
-    final reopened = await LocalSalesSession.open(
-      SyntheticLocalStore.open(file, scope),
-      draft,
-      157,
-      preserveExistingFixture: true,
-    );
-    try {
-      expect(reopened.products, hasLength(5000));
-      expect(reopened.reusedCache, isTrue);
-      expect(reopened.lines.single.totalLak, 20200);
-      expect(reopened.target.newName, 'Fixture switch');
-    } finally {
-      await reopened.close();
       await temp.delete(recursive: true);
     }
+  });
+
+  test('QA fixture switch survives reopening without losing draft', () {
+    expect(largeSession.products, hasLength(5000));
+    expect(largeSession.reusedCache, isTrue);
+    expect(largeSession.lines.single.totalLak, 20200);
+    expect(largeSession.target.newName, 'Fixture switch');
   });
 
   testWidgets('Entry point shows the recovered cached Lao Sales snapshot', (
@@ -146,97 +151,157 @@ void main() {
   });
 
   group('Automated synthetic Sales QA', () {
-    testWidgets('QA completes 120 searches and copies its frame report', (
-      tester,
-    ) async {
-      tester.view.devicePixelRatio = 1;
-      tester.view.physicalSize = const Size(390, 844);
-      addTearDown(tester.view.resetPhysicalSize);
-      addTearDown(tester.view.resetDevicePixelRatio);
-      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    for (final fixtureSize in [157, 5000]) {
+      testWidgets(
+        'QA completes and copies 120 queries at $fixtureSize products',
+        (tester) async {
+          tester.view.devicePixelRatio = 1;
+          tester.view.physicalSize = const Size(390, 844);
+          addTearDown(tester.view.resetPhysicalSize);
+          addTearDown(tester.view.resetDevicePixelRatio);
+          tester.binding.handleAppLifecycleStateChanged(
+            AppLifecycleState.resumed,
+          );
 
-      const fixtureSize = 157;
-      final cases = fixtureSearchCases(fixtureSize);
-      expect(cases, hasLength(120));
-      final countsByQuery = {
-        for (final testCase in cases) testCase.query: testCase.expectedCount,
-      };
-      final queriesAndCounts = <SearchCase>[];
-      await tester.pumpWidget(
-        App(
-          openSalesSession: (_) async => session,
-          enableQaRunner: true,
-          qaBenchmarkRead: (_, query) async {
-            // The native fixture suite separately verifies real SQLite results.
-            final count = countsByQuery[query];
-            expect(count, isNotNull, reason: 'Unexpected QA query: $query');
-            final products = session.products.take(count!).toList();
-            queriesAndCounts.add((
-              query: query,
-              expectedCount: products.length,
-            ));
-            return products;
-          },
-        ),
+          final operatorSession = fixtureSize == 157 ? session : largeSession;
+          final cases = fixtureSearchCases(fixtureSize);
+          expect(cases, hasLength(120));
+          final countsByQuery = {
+            for (final testCase in cases)
+              testCase.query: testCase.expectedCount,
+          };
+          final queriesAndCounts = <SearchCase>[];
+          await tester.pumpWidget(
+            App(
+              openSalesSession: (_) async => operatorSession,
+              enableQaRunner: true,
+              qaBenchmarkRead: (_, query) async {
+                // The native fixture suite separately verifies real SQLite results.
+                final count = countsByQuery[query];
+                expect(count, isNotNull, reason: 'Unexpected QA query: $query');
+                final products = operatorSession.products.take(count!).toList();
+                queriesAndCounts.add((
+                  query: query,
+                  expectedCount: products.length,
+                ));
+                return products;
+              },
+            ),
+          );
+          await tester.pumpAndSettle();
+
+          final category = find.byType(ChoiceChip).at(1);
+          await tester.tap(category);
+          await tester.pumpAndSettle();
+          expect(tester.widget<ChoiceChip>(category).selected, isTrue);
+          final grid = find.byType(GridView);
+          final scrollable = find.descendant(
+            of: grid,
+            matching: find.byType(Scrollable),
+          );
+          ScrollPosition position() =>
+              tester.state<ScrollableState>(scrollable).position;
+
+          position().jumpTo(480);
+          await tester.pumpAndSettle();
+          final originalOffset = position().pixels;
+          expect(originalOffset, greaterThan(0));
+          final originalCard = tester
+              .widget<PosProductCard>(find.byType(PosProductCard).first)
+              .key;
+          final draft = find.text('ຮ່າງບິນ ${operatorSession.target.newName}');
+          expect(draft, findsOneWidget);
+
+          final timings = find.byTooltip('FND-03 QA timings');
+          await tester.tap(timings);
+          await tester.pumpAndSettle();
+          await tester.tap(find.text('Run 120 automated searches'));
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 400));
+          for (var i = 0; i < cases.length; i++) {
+            await tester.pump(const Duration(milliseconds: 16));
+          }
+          await tester.pumpAndSettle();
+
+          expect(queriesAndCounts, orderedEquals(cases));
+          expect(find.byTooltip('Stop automated searches'), findsNothing);
+          expect(find.text('2 ລາຍການ'), findsOneWidget);
+          expect(draft, findsOneWidget);
+          expect(tester.widget<ChoiceChip>(category).selected, isTrue);
+          expect(position().pixels, originalOffset);
+          expect(
+            tester
+                .widget<PosProductCard>(find.byType(PosProductCard).first)
+                .key,
+            originalCard,
+          );
+
+          await tester.tap(timings);
+          await tester.pumpAndSettle();
+          expect(
+            find.text('Automated searches: 120/120 complete'),
+            findsOneWidget,
+          );
+          final copiedReports = <String>[];
+          final messenger = tester.binding.defaultBinaryMessenger;
+          messenger.setMockMethodCallHandler(SystemChannels.platform, (
+            call,
+          ) async {
+            if (call.method == 'Clipboard.setData') {
+              final arguments = call.arguments as Map<Object?, Object?>;
+              copiedReports.add(arguments['text'] as String);
+            }
+            return null;
+          });
+          addTearDown(
+            () => messenger.setMockMethodCallHandler(
+              SystemChannels.platform,
+              null,
+            ),
+          );
+          final copy = find.text('Copy automated report (raw samples)');
+          await tester.ensureVisible(copy);
+          await tester.pumpAndSettle();
+          await tester.tap(copy.hitTestable());
+          await tester.pumpAndSettle();
+
+          expect(copiedReports, hasLength(1));
+          final report =
+              jsonDecode(copiedReports.single) as Map<String, Object?>;
+          expect(
+            report['kind'],
+            'synthetic_automated_search_to_framework_frame',
+          );
+          expect(report['mode'], 'debug');
+          expect(
+            report['build'],
+            const String.fromEnvironment(
+              'POS_BUILD_SHA',
+              defaultValue: 'unrecorded',
+            ),
+          );
+          expect(
+            report['os'],
+            '${Platform.operatingSystem} ${Platform.operatingSystemVersion}',
+          );
+          expect(report['fixture_count'], fixtureSize);
+          expect(report['expected_samples'], 120);
+          expect(report['completed_samples'], 120);
+          expect(report['complete'], isTrue);
+          final raw = report['raw_us'] as List<Object?>;
+          expect(raw, hasLength(120));
+          expect(raw, everyElement(allOf(isA<int>(), greaterThanOrEqualTo(0))));
+          final sorted = raw.cast<int>().toList()..sort();
+          // Compare the reported nearest ranks with the samples in this test.
+          expect(report['p50_ms'], sorted[59] / 1000);
+          expect(report['p95_ms'], sorted[113] / 1000);
+          expect(report['p99_ms'], sorted[118] / 1000);
+          expect(tester.takeException(), isNull);
+          await tester.pumpWidget(const SizedBox.shrink());
+          await tester.pumpAndSettle();
+        },
       );
-      await tester.pumpAndSettle();
-
-      final timings = find.byTooltip('FND-03 QA timings');
-      await tester.tap(timings);
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Run 120 automated searches'));
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 400));
-      for (var i = 0; i < cases.length; i++) {
-        await tester.pump(const Duration(milliseconds: 16));
-      }
-      await tester.pumpAndSettle();
-
-      expect(queriesAndCounts, orderedEquals(cases));
-      expect(find.byTooltip('Stop automated searches'), findsNothing);
-      expect(find.text('2 ລາຍການ'), findsOneWidget);
-
-      await tester.tap(timings);
-      await tester.pumpAndSettle();
-      expect(find.text('Automated searches: 120/120 complete'), findsOneWidget);
-      final copiedReports = <String>[];
-      final messenger = tester.binding.defaultBinaryMessenger;
-      messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
-        if (call.method == 'Clipboard.setData') {
-          final arguments = call.arguments as Map<Object?, Object?>;
-          copiedReports.add(arguments['text'] as String);
-        }
-        return null;
-      });
-      addTearDown(
-        () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
-      );
-      final copy = find.text('Copy automated report (raw samples)');
-      await tester.ensureVisible(copy);
-      await tester.pumpAndSettle();
-      await tester.tap(copy.hitTestable());
-      await tester.pumpAndSettle();
-
-      expect(copiedReports, hasLength(1));
-      final report = jsonDecode(copiedReports.single) as Map<String, Object?>;
-      expect(report['kind'], 'synthetic_automated_search_to_framework_frame');
-      expect(report['mode'], 'debug');
-      expect(report['fixture_count'], fixtureSize);
-      expect(report['expected_samples'], 120);
-      expect(report['completed_samples'], 120);
-      expect(report['complete'], isTrue);
-      final raw = report['raw_us'] as List<Object?>;
-      expect(raw, hasLength(120));
-      expect(raw, everyElement(allOf(isA<int>(), greaterThanOrEqualTo(0))));
-      final sorted = raw.cast<int>().toList()..sort();
-      // Compare the reported nearest ranks with the samples in this test.
-      expect(report['p50_ms'], sorted[59] / 1000);
-      expect(report['p95_ms'], sorted[113] / 1000);
-      expect(report['p99_ms'], sorted[118] / 1000);
-      expect(tester.takeException(), isNull);
-      await tester.pumpWidget(const SizedBox.shrink());
-      await tester.pumpAndSettle();
-    });
+    }
 
     testWidgets(
       'QA zero-result frame preserves the scrolled operator catalog',
