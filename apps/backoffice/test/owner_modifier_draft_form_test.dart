@@ -126,7 +126,39 @@ void main() {
       await tester.enterText(min, '2');
       await tester.pumpAndSettle();
       expect(draft.value.preview(), isNull);
+      final errors = find.byKey(const ValueKey('modifier-selection-errors'));
+      final activeError = find.text(
+        'ເປີດໃຊ້ຕົວເລືອກໃຫ້ພໍຕາມຈຳນວນຕ່ຳສຸດ',
+      );
+      final rangeError = find.text(
+        'ຕ່ຳສຸດຕ້ອງບໍ່ເກີນສູງສຸດ ແລະສູງສຸດບໍ່ເກີນຈຳນວນຕົວເລືອກ',
+      );
+      expect(activeError, findsOneWidget);
+      expect(rangeError, findsNothing);
+
+      final max = find.byKey(const ValueKey('modifier-group-max'));
+      await tester.ensureVisible(max);
+      await tester.enterText(max, '1');
+      await tester.pumpAndSettle();
+      expect(rangeError, findsOneWidget);
+      expect(tester.widget<Semantics>(errors).properties.liveRegion, isTrue);
+      expect(
+        tester.getTopLeft(errors).dy,
+        greaterThanOrEqualTo(tester.getBottomLeft(max).dy),
+      );
+      final firstOption = find.byKey(const ValueKey(('modifier-row', 'a')));
+      expect(
+        tester.getBottomLeft(errors).dy,
+        lessThan(tester.getTopLeft(firstOption).dy),
+      );
+
+      await tester.enterText(max, '2');
+      await tester.pumpAndSettle();
+      expect(rangeError, findsNothing);
+      expect(activeError, findsOneWidget);
+      expect(draft.value.minSelectText, '2');
       await _tap(tester, const ValueKey(('modifier-active', 'b')));
+      expect(errors, findsNothing);
       expect(draft.value.preview(), isNotNull);
       final price = find.byKey(const ValueKey(('modifier-price', 'b')));
       await tester.ensureVisible(price);

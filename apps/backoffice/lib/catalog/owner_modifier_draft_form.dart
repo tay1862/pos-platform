@@ -28,6 +28,10 @@ class OwnerModifierDraftForm extends StatelessWidget {
   Widget build(BuildContext context) {
     final preview = draft.preview();
     final problems = draft.validate().map((issue) => issue.problem).toSet();
+    final invalidRange = problems.contains(CatalogDraftProblem.selectionRange);
+    final insufficientActiveOptions = problems.contains(
+      CatalogDraftProblem.inactiveRequirement,
+    );
     final invalidIdentities =
         problems.contains(CatalogDraftProblem.duplicateOption) ||
         problems.contains(CatalogDraftProblem.missingRetainedOption);
@@ -103,6 +107,39 @@ class OwnerModifierDraftForm extends StatelessWidget {
                 : null,
             keyboardType: TextInputType.number,
           ),
+          if (invalidRange || insufficientActiveOptions) ...[
+            const SizedBox(height: PosSpace.sm),
+            Semantics(
+              key: const ValueKey('modifier-selection-errors'),
+              container: true,
+              liveRegion: true,
+              child: DefaultTextStyle.merge(
+                style: TextStyle(color: Theme.of(context).colorScheme.error),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  spacing: PosCompact.gap,
+                  children: [
+                    if (invalidRange)
+                      Text(
+                        context.tr(
+                          'ຕ່ຳສຸດຕ້ອງບໍ່ເກີນສູງສຸດ ແລະສູງສຸດບໍ່ເກີນຈຳນວນຕົວເລືອກ',
+                          'Minimum must not exceed maximum; maximum must not exceed option count',
+                          'ขั้นต่ำต้องไม่เกินขั้นสูง และขั้นสูงต้องไม่เกินจำนวนตัวเลือก',
+                        ),
+                      ),
+                    if (insufficientActiveOptions)
+                      Text(
+                        context.tr(
+                          'ເປີດໃຊ້ຕົວເລືອກໃຫ້ພໍຕາມຈຳນວນຕ່ຳສຸດ',
+                          'Enable enough options to meet the minimum',
+                          'เปิดตัวเลือกให้พอสำหรับจำนวนขั้นต่ำ',
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+          ],
           const SizedBox(height: PosSpace.md),
           Text(
             context.tr('ຕົວເລືອກ', 'Options', 'ตัวเลือก'),
@@ -127,22 +164,6 @@ class OwnerModifierDraftForm extends StatelessWidget {
             onPressed: invalidIdentities ? null : onAddOption,
           ),
           const SizedBox(height: PosSpace.sm),
-          if (problems.contains(CatalogDraftProblem.selectionRange))
-            Text(
-              context.tr(
-                'ຕ່ຳສຸດຕ້ອງບໍ່ເກີນສູງສຸດ ແລະສູງສຸດບໍ່ເກີນຈຳນວນຕົວເລືອກ',
-                'Minimum must not exceed maximum; maximum must not exceed option count',
-                'ขั้นต่ำต้องไม่เกินขั้นสูง และขั้นสูงต้องไม่เกินจำนวนตัวเลือก',
-              ),
-            ),
-          if (problems.contains(CatalogDraftProblem.inactiveRequirement))
-            Text(
-              context.tr(
-                'ເປີດໃຊ້ຕົວເລືອກໃຫ້ພໍຕາມຈຳນວນຕ່ຳສຸດ',
-                'Enable enough options to meet the minimum',
-                'เปิดตัวเลือกให้พอสำหรับจำนวนขั้นต่ำ',
-              ),
-            ),
           if (preview == null)
             Text(
               context.tr(
