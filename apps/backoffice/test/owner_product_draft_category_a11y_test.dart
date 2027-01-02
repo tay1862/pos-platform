@@ -10,7 +10,7 @@ import 'package:pos_design_system/pos_design_system.dart';
 const _prefix = 'ເຄື່ອງດື່ມພິເສດສຳລັບລູກຄ້າຮ້ານອາຫານ';
 const _coffee = '$_prefix ກາເຟ';
 const _tea = '$_prefix ຊາ';
-const _original = ProductBasicDraft(
+final _original = ProductBasicDraft(
   version: 7,
   name: 'ອາຫານ',
   sku: 'fixture',
@@ -227,14 +227,14 @@ void main() {
           ),
         ]);
         final draft = ValueNotifier(
-          const ProductBasicDraft(
+          ProductBasicDraft(
             version: 7,
             name: 'ອາຫານ',
             sku: 'fixture',
             barcode: '',
             price: '25000',
             categoryId: 'coffee',
-            modifierGroupIds: ['mod-spice'],
+            modifierGroupIds: const ['mod-spice'],
           ),
         );
         addTearDown(draft.dispose);

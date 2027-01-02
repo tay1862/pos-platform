@@ -44,7 +44,7 @@ class _OwnerProductDraftFormState extends State<OwnerProductDraftForm> {
   late final _price = TextEditingController(text: widget.initial.price);
   late String _category = widget.initial.categoryId;
   late List<String> _modifierGroupIds = List<String>.of(
-    ProductBasicDraft.distinctModifierGroupIds(widget.initial.modifierGroupIds),
+    widget.initial.modifierGroupIds,
   );
   String? _next;
   String? _modifierNext;
@@ -67,7 +67,7 @@ class _OwnerProductDraftFormState extends State<OwnerProductDraftForm> {
     barcode: _barcode.text,
     price: _price.text,
     categoryId: _category,
-    modifierGroupIds: List<String>.unmodifiable(_modifierGroupIds),
+    modifierGroupIds: _modifierGroupIds,
   );
 
   @override
