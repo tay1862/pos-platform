@@ -64,7 +64,6 @@ class _EmployeePages extends StatefulWidget {
 }
 
 class _EmployeePagesState extends State<_EmployeePages> {
-  static const _maxPages = 50;
   List<String?> _cursors = const [null];
   late Future<EmployeeRosterPage?> _page = _read(null);
 
@@ -168,14 +167,6 @@ class _EmployeePagesState extends State<_EmployeePages> {
             context.tr('ໜ້າ $number', 'Page $number', 'หน้า $number'),
           ),
         ),
-        if (next != null && number == _maxPages)
-          Text(
-            context.tr(
-              'ຮອດຂອບເຂດການເລື່ອນໜ້າແລ້ວ',
-              'Page navigation limit reached',
-              'ถึงขีดจำกัดการเลื่อนหน้าแล้ว',
-            ),
-          ),
         Wrap(
           spacing: PosSpace.sm,
           runSpacing: PosCompact.gap,
@@ -190,9 +181,7 @@ class _EmployeePagesState extends State<_EmployeePages> {
             PosButton(
               context.tr('ໜ້າຕໍ່ໄປ', 'Next', 'หน้าถัดไป'),
               kind: PosButtonKind.secondary,
-              onPressed: next != null && number < _maxPages
-                  ? () => _load([..._cursors, next])
-                  : null,
+              onPressed: next == null ? null : () => _load([..._cursors, next]),
             ),
             PosButton(
               context.tr('ໂຫຼດຄືນ', 'Refresh', 'โหลดใหม่'),

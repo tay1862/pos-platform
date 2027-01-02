@@ -31,10 +31,7 @@ Map<String, Object?> _first() => {
   'next_after': _id(OwnerEmployeeRoster.pageSize),
 };
 
-Map<String, Object?> _second() => {
-  'items': [_row(26)],
-  'next_after': null,
-};
+Map<String, Object?> _second() => {'items': [_row(26)], 'next_after': null};
 
 Widget _app(
   OwnerEmployeeRosterReader reader, {
@@ -93,12 +90,12 @@ void main() {
       {'version': 9007199254740992},
       {'id': _id(0)},
     ]) {
-      final adapter = OwnerEmployeeRoster(
-        (_) async => {
+      final adapter = OwnerEmployeeRoster((_) async {
+        return {
           'items': [{..._row(1), ...patch}],
           'next_after': null,
-        },
-      );
+        };
+      });
       await expectLater(
         adapter.readEmployees(),
         throwsA(isA<OwnerAuthFailure>()),
@@ -109,9 +106,9 @@ void main() {
       adapter.readEmployees(after: _id(26)),
       throwsA(isA<OwnerAuthFailure>()),
     );
-    final badCursor = OwnerEmployeeRoster(
-      (_) async => {..._first(), 'next_after': _id(24)},
-    );
+    final badCursor = OwnerEmployeeRoster((_) async {
+      return {..._first(), 'next_after': _id(24)};
+    });
     await expectLater(
       badCursor.readEmployees(),
       throwsA(isA<OwnerAuthFailure>()),
@@ -160,9 +157,9 @@ void main() {
     await tester.pump();
     expect(find.byType(LinearProgressIndicator), findsOneWidget);
 
-    final empty = OwnerEmployeeRoster(
-      (_) async => {'items': [], 'next_after': null},
-    );
+    final empty = OwnerEmployeeRoster((_) async {
+      return {'items': [], 'next_after': null};
+    });
     await tester.pumpWidget(_app(empty, store: _other));
     await tester.pumpAndSettle();
     expect(find.text('Employees'), findsOneWidget);
@@ -182,12 +179,12 @@ void main() {
     addTearDown(tester.view.resetDevicePixelRatio);
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
-    final reader = OwnerEmployeeRoster(
-      (_) async => {
+    final reader = OwnerEmployeeRoster((_) async {
+      return {
         'items': [{..._row(26), 'display_name': _longLao}],
         'next_after': null,
-      },
-    );
+      };
+    });
     await tester.pumpWidget(_app(reader, locale: const Locale('lo')));
     await tester.pumpAndSettle();
     final toggle = find.widgetWithText(OutlinedButton, 'ພະນັກງານ');
