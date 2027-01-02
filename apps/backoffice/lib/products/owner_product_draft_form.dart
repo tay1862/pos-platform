@@ -29,6 +29,7 @@ class OwnerProductDraftForm extends StatefulWidget {
 
 class _OwnerProductDraftFormState extends State<OwnerProductDraftForm> {
   final _form = GlobalKey<FormState>();
+  final _reviewControls = GlobalKey();
   final _categories = <String, ProductCategory>{};
   late final _name = TextEditingController(text: widget.initial.name);
   late final _sku = TextEditingController(text: widget.initial.sku);
@@ -37,6 +38,7 @@ class _OwnerProductDraftFormState extends State<OwnerProductDraftForm> {
   late String _category = widget.initial.categoryId;
   String? _next;
   bool _loading = false, _failed = false, _review = false;
+  bool _reviewFailed = false;
 
   ProductBasicDraft get _draft => ProductBasicDraft(
     version: widget.initial.version,
@@ -79,6 +81,22 @@ class _OwnerProductDraftFormState extends State<OwnerProductDraftForm> {
       if (mounted) setState(() => _failed = true);
     } finally {
       if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  void _reviewDraft() {
+    final valid = _form.currentState!.validate();
+    setState(() {
+      _review = valid;
+      _reviewFailed = !valid;
+    });
+    if (!valid) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        final controls = _reviewControls.currentContext;
+        if (controls != null && _reviewFailed) {
+          unawaited(Scrollable.ensureVisible(controls, alignment: 1));
+        }
+      });
     }
   }
 
@@ -288,13 +306,36 @@ class _OwnerProductDraftFormState extends State<OwnerProductDraftForm> {
                       kind: PosButtonKind.secondary,
                       onPressed: () => unawaited(_readCategories()),
                     ),
-                  PosButton(
-                    context.tr('ກວດຮ່າງ', 'Review draft', 'ตรวจสอบฉบับร่าง'),
-                    onPressed: () {
-                      if (_form.currentState!.validate()) {
-                        setState(() => _review = true);
-                      }
-                    },
+                  Column(
+                    key: _reviewControls,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    spacing: PosSpace.sm,
+                    children: [
+                      if (_reviewFailed)
+                        Semantics(
+                          key: const ValueKey('product-draft-review-error'),
+                          container: true,
+                          liveRegion: true,
+                          child: Text(
+                            context.tr(
+                              'ກວດຮ່າງບໍ່ສຳເລັດ. ແກ້ໄຂຊ່ອງທີ່ມີຂໍ້ຜິດພາດ ແລ້ວກວດຮ່າງອີກຄັ້ງ.',
+                              'Review could not finish. Correct the highlighted fields and try again.',
+                              'ตรวจสอบฉบับร่างไม่สำเร็จ แก้ไขช่องที่มีข้อผิดพลาดแล้วลองอีกครั้ง',
+                            ),
+                            style: TextStyle(
+                              color: Theme.of(context).colorScheme.error,
+                            ),
+                          ),
+                        ),
+                      PosButton(
+                        context.tr(
+                          'ກວດຮ່າງ',
+                          'Review draft',
+                          'ตรวจสอบฉบับร่าง',
+                        ),
+                        onPressed: _reviewDraft,
+                      ),
+                    ],
                   ),
                 ],
               ),
