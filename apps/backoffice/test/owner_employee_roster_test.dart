@@ -82,6 +82,7 @@ void main() {
   });
 
   test('rejects invalid roster values and non-advancing cursors', () async {
+    final invalid = isA<OwnerAuthFailure>();
     for (final patch in <Map<String, Object?>>[
       {'role': 'OWNER'},
       {'status': 'UNKNOWN'},
@@ -92,27 +93,20 @@ void main() {
     ]) {
       final adapter = OwnerEmployeeRoster((_) async {
         return {
-          'items': [{..._row(1), ...patch}],
+          'items': [
+            {..._row(1), ...patch},
+          ],
           'next_after': null,
         };
       });
-      await expectLater(
-        adapter.readEmployees(),
-        throwsA(isA<OwnerAuthFailure>()),
-      );
+      await expectLater(adapter.readEmployees(), throwsA(invalid));
     }
     final adapter = OwnerEmployeeRoster((_) async => _second());
-    await expectLater(
-      adapter.readEmployees(after: _id(26)),
-      throwsA(isA<OwnerAuthFailure>()),
-    );
+    await expectLater(adapter.readEmployees(after: _id(26)), throwsA(invalid));
     final badCursor = OwnerEmployeeRoster((_) async {
       return {..._first(), 'next_after': _id(24)};
     });
-    await expectLater(
-      badCursor.readEmployees(),
-      throwsA(isA<OwnerAuthFailure>()),
-    );
+    await expectLater(badCursor.readEmployees(), throwsA(invalid));
   });
 
   testWidgets('lazy roster retries failed next page with its exact cursor', (
@@ -181,7 +175,9 @@ void main() {
     addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
     final reader = OwnerEmployeeRoster((_) async {
       return {
-        'items': [{..._row(26), 'display_name': _longLao}],
+        'items': [
+          {..._row(26), 'display_name': _longLao},
+        ],
         'next_after': null,
       };
     });
